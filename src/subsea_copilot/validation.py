@@ -27,9 +27,7 @@ from subsea_copilot.runtime.registry import (
 
 
 class ValidationError(ValueError):
-    def __init__(
-        self, code: str, message: str, *, details: dict[str, JsonValue] | None = None
-    ):
+    def __init__(self, code: str, message: str, *, details: dict[str, JsonValue] | None = None):
         super().__init__(message)
         self.code = code
         self.details = details
@@ -37,6 +35,7 @@ class ValidationError(ValueError):
 
 def parse_json(value: str) -> Any:
     """Reject duplicate fields and NaN/Infinity before schema validation can hide ambiguity."""
+
     def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
         parsed: dict[str, Any] = {}
         for key, item in items:
@@ -53,6 +52,9 @@ def parse_json(value: str) -> Any:
 
 def read_pinned_evidence(receipts: list[dict[str, Any]]) -> set[str]:
     """Collect actual evidence.get identities, excluding failed reads and search hits."""
+    # Harness guide section 10: existence in the snapshot is not proof of reading.
+    # Only successful receipt bodies authorize evidence-backed factual references;
+    # search snippets and failed requests cannot substitute for original reads.
     return {
         ref
         for receipt in receipts
@@ -67,19 +69,34 @@ def dependency_limitations(dependencies: list[AgentTask]) -> set[str]:
 
 def read_evidence_reference(snapshot_id: str, receipts: list[dict[str, Any]]) -> str | None:
     """Name the scoped successful-read set for prose citations, not for claim/evidence IDs."""
+    # This compact reference belongs to interpretation.references only. Putting
+    # the token into claim_refs or evidence_ids would confuse a source bundle with
+    # an individual ledger entry or immutable evidence item.
     read = read_pinned_evidence(receipts)
     if not read:
         return None
-    return "read-evidence-" + content_hash({
-        "snapshot_id": snapshot_id, "evidence_ids": [*sorted(read)],
-    })[:24]
+    return (
+        "read-evidence-"
+        + content_hash(
+            {
+                "snapshot_id": snapshot_id,
+                "evidence_ids": [*sorted(read)],
+            }
+        )[:24]
+    )
 
 
 def bind_read_claim_evidence(
-    result: AgentResult, snapshot: WindowSnapshot, receipts: list[dict[str, Any]],
-    *, include_read_kinds: frozenset[str] = frozenset(),
+    result: AgentResult,
+    snapshot: WindowSnapshot,
+    receipts: list[dict[str, Any]],
+    *,
+    include_read_kinds: frozenset[str] = frozenset(),
 ) -> AgentResult:
     """Bind existing claim sources without authorizing unread or foreign evidence."""
+    # Source binding completes bookkeeping for the model's existing selections;
+    # it does not invent claims, choose hypotheses or manufacture measurements.
+    # Fail before adding IDs if even one selected claim lacks a successful read.
     required: set[str] = set()
     for ref in result.claim_refs:
         claim = snapshot.claims.get(ref)
@@ -92,13 +109,12 @@ def bind_read_claim_evidence(
     if not required <= read:
         raise ValidationError("evidence_receipts", "Claim evidence must have been read.")
     required.update(
-        ref for ref in read
+        ref
+        for ref in read
         if ref in snapshot.evidence and snapshot.evidence[ref].kind in include_read_kinds
     )
     missing = required - set(result.evidence_ids)
-    return result.model_copy(
-        update={"evidence_ids": [*result.evidence_ids, *sorted(missing)]}
-    )
+    return result.model_copy(update={"evidence_ids": [*result.evidence_ids, *sorted(missing)]})
 
 
 def question_requires_location(question: str) -> bool:
@@ -127,7 +143,9 @@ def quality_facts_available(snapshot: WindowSnapshot) -> bool:
 
 
 def investigation_facts_available(
-    task: AgentTask, snapshot: WindowSnapshot, receipts: list[dict[str, Any]] | None = None,
+    task: AgentTask,
+    snapshot: WindowSnapshot,
+    receipts: list[dict[str, Any]] | None = None,
 ) -> bool:
     """Usable paired readings support an investigation, not a resolved physical cause."""
     if (
@@ -148,8 +166,10 @@ def investigation_facts_available(
     for evidence in snapshot.evidence.values():
         value = evidence.value
         if (
-            evidence.kind != "channel_summary" or not isinstance(value, dict)
-            or read is not None and evidence.id not in read
+            evidence.kind != "channel_summary"
+            or not isinstance(value, dict)
+            or read is not None
+            and evidence.id not in read
         ):
             continue
         quantities = [value.get("baseline_median"), value.get("recent_5s_pressure_drop_bar")]
@@ -159,19 +179,23 @@ def investigation_facts_available(
             if "recent_5s_usable_samples" in value
             else (
                 value.get("recent_usable_samples") == 20 / pack.sample_seconds
-                and value.get("recent_period_seconds") == [
-                    snapshot.end_seconds - 20, snapshot.end_seconds,
+                and value.get("recent_period_seconds")
+                == [
+                    snapshot.end_seconds - 20,
+                    snapshot.end_seconds,
                 ]
             )
         )
         if (
             evidence.sensor_id in sensors
-            and value.get("recent_5s_period_seconds") == [snapshot.end_seconds - 5,
-                                                        snapshot.end_seconds]
+            and value.get("recent_5s_period_seconds")
+            == [snapshot.end_seconds - 5, snapshot.end_seconds]
             and complete_recent
             and all(
-                isinstance(number, (int, float)) and not isinstance(number, bool)
-                and math.isfinite(number) for number in quantities
+                isinstance(number, (int, float))
+                and not isinstance(number, bool)
+                and math.isfinite(number)
+                for number in quantities
             )
         ):
             assert evidence.sensor_id is not None
@@ -180,17 +204,26 @@ def investigation_facts_available(
         (sensor.segment_id, sensor.station_id)
         for sensor in sensors.values()
         if sensor.id in complete
-        and len([
-            other for other in sensors.values()
-            if other.segment_id == sensor.segment_id
-            and other.station_id == sensor.station_id and other.id in complete
-        ]) >= 2
+        and len(
+            [
+                other
+                for other in sensors.values()
+                if other.segment_id == sensor.segment_id
+                and other.station_id == sensor.station_id
+                and other.id in complete
+            ]
+        )
+        >= 2
     }
     return len(paired_stations) >= pack.min_stations
 
 
 def compatible(task: AgentTask, other: AgentTask, snapshot: WindowSnapshot) -> bool:
     """Require accepted same-snapshot/mode/policy/history/guidance work, not just matching IDs."""
+    # Guide section 11: compatibility is broader than two matching window IDs.
+    # A different history/guidance/policy can change an interpretation despite
+    # identical pressures. Callers additionally enforce prompt catalog, lineage
+    # and reuse authorization, then revalidate original results and receipts.
     return (
         other.tenant_id == task.tenant_id
         and other.site_id == task.site_id
@@ -198,6 +231,8 @@ def compatible(task: AgentTask, other: AgentTask, snapshot: WindowSnapshot) -> b
         and other.snapshot_id == snapshot.id
         and other.mode == task.mode
         and other.decision_policy == task.decision_policy
+        and other.strategy == task.strategy
+        and other.report_schema == task.report_schema
         and other.history_version == task.history_version
         and (other.knowledge_packet.identity() if other.knowledge_packet else None)
         == (task.knowledge_packet.identity() if task.knowledge_packet else None)
@@ -215,13 +250,16 @@ def validate_result(
     dependencies: list[AgentTask] | None = None,
 ) -> AgentResult:
     """Apply the role's factual, dependency, history and interpretation acceptance contract."""
+    # Guide section 16: this gate can reject unsupported references, missing reads
+    # and invalid contracts, but citation identity alone does not establish prose
+    # entailment. Engineer-v2 separately requires review of the exact candidate.
     return _validate_with_policy(
         value,
         task,
         snapshot,
         receipts,
         dependencies,
-        policy=role_policy(task.role, task.decision_policy),
+        policy=role_policy(task.role, task.decision_policy, task.strategy),
         specialist_contract=True,
     )
 
@@ -258,13 +296,22 @@ def _validate_with_policy(
     specialist_contract: bool,
 ) -> AgentResult:
     """Validate schema and provenance first, then apply only the task's pinned decision policy."""
+    # Current-policy acceptance retains source/authority checks without forcing
+    # the archived numerical classifier or location fit. Do not repair a valid
+    # model-derived hypothesis by replacing it with a legacy "eligible" answer.
     llm_decides = task.decision_policy == "llm-diagnosis-v1"
+    investigator = task.strategy == "investigator-v1"
+    if investigator and (
+        task.role != "operator_response"
+        or task.parent_id is not None
+        or not llm_decides
+        or task.response_protocol != "engineer-v2"
+    ):
+        raise ValidationError("strategy_scope", "Investigator requires a reviewed current root.")
     if llm_decides:
         snapshot = measurement_snapshot(snapshot)
 
-    def reject(
-        code: str, message: str, *, details: dict[str, JsonValue] | None = None
-    ) -> NoReturn:
+    def reject(code: str, message: str, *, details: dict[str, JsonValue] | None = None) -> NoReturn:
         raise ValidationError(code, message, details=details)
 
     try:
@@ -300,14 +347,14 @@ def _validate_with_policy(
     received = {r["name"] for r in receipts if not r.get("error")}
     if not policy.required <= received:
         reject("required_receipts", "Required read-only checks are missing.")
-    if task.role == "sensor_quality" and not any(
+    if (task.role == "sensor_quality" or investigator) and not any(
         r["name"] == "ontology.neighbors"
         and not r.get("error")
         and r.get("result", {}).get("metadata")
         for r in receipts
     ):
         reject("required_metadata", "Quality needs pinned sensor/failure-domain metadata.")
-    if task.role == "sensor_quality":
+    if task.role == "sensor_quality" or investigator:
         if not llm_decides and quality_facts_available(snapshot) and result.outcome != "supported":
             reject(
                 "quality_outcome",
@@ -356,7 +403,12 @@ def _validate_with_policy(
             for r in receipts
         ):
             reject("quality_receipt", "Diagnosis must consume the linked quality child.")
-    if specialist_contract and task.role == "operator_response" and not dependencies:
+    if (
+        specialist_contract
+        and task.role == "operator_response"
+        and not investigator
+        and not dependencies
+    ):
         reject("dependencies", "Response requires an accepted scoped specialist.")
     if (
         specialist_contract
@@ -381,7 +433,8 @@ def _validate_with_policy(
             ]
             inherited_limits: list[JsonValue] = [code for code in sorted(required_limits)]
             reject(
-                "dependency_limitations", "Dependent task must retain specialist limitations.",
+                "dependency_limitations",
+                "Dependent task must retain specialist limitations.",
                 details={
                     "path": ["limitations"],
                     "missing_limitations": missing_limits,
@@ -408,7 +461,8 @@ def _validate_with_policy(
         claim = snapshot.claims.get(ref)
         if claim is None or claim.id != ref or claim.kind not in policy.claim_kinds:
             reject(
-                "citations", "Claim not in the pinned role ledger.",
+                "citations",
+                "Claim not in the pinned role ledger.",
                 details={
                     "path": ["claim_refs"],
                     "invalid_claim_ref": ref,
@@ -441,10 +495,16 @@ def _validate_with_policy(
         if c.kind == "limitation"
     }
     if not set(result.limitations) <= LIMITATIONS | ledger_codes:
-        reject("limitations", "Unknown uncertainty vocabulary.", details={
-            "path": ["limitations"],
-            "unknown_limitations": [*sorted(set(result.limitations) - LIMITATIONS - ledger_codes)],
-        })
+        reject(
+            "limitations",
+            "Unknown uncertainty vocabulary.",
+            details={
+                "path": ["limitations"],
+                "unknown_limitations": [
+                    *sorted(set(result.limitations) - LIMITATIONS - ledger_codes)
+                ],
+            },
+        )
     mandatory = set(ledger_codes)
     if any(receipt.get("error") == "context_budget_exceeded" for receipt in receipts):
         mandatory.add("context_budget_exceeded")
@@ -459,12 +519,17 @@ def _validate_with_policy(
     ):
         mandatory.add("location_ambiguous")
     if not mandatory <= set(result.limitations):
-        reject("limitations", "Material computed limitations cannot be omitted.", details={
-            "path": ["limitations"],
-            "missing_limitations": [*sorted(mandatory - set(result.limitations))],
-        })
+        reject(
+            "limitations",
+            "Material computed limitations cannot be omitted.",
+            details={
+                "path": ["limitations"],
+                "missing_limitations": [*sorted(mandatory - set(result.limitations))],
+            },
+        )
     if (
-        not llm_decides and task.role != "sensor_quality"
+        not llm_decides
+        and task.role != "sensor_quality"
         and question_requires_location(task.question)
     ):
         has_location = any(snapshot.claims[r].kind == "location" for r in result.claim_refs)
@@ -525,11 +590,12 @@ def _validate_with_policy(
     if not set(result.recommendation_ids) <= set(RECOMMENDATIONS):
         reject("recommendations", "Unknown or operational recommendation.")
     if (
-        not llm_decides and "review_location_fit" in result.recommendation_ids
+        not llm_decides
+        and "review_location_fit" in result.recommendation_ids
         and not snapshot.event.eligible_location
     ):
         reject("location", "Location recommendation requires eligible numerical fit.")
-    if specialist_contract and task.role == "operator_response":
+    if specialist_contract and task.role == "operator_response" and not investigator:
         supported = {r for d in dependencies if d.result is not None for r in d.result.claim_refs}
         if not set(result.claim_refs) <= supported:
             reject("specialist_claims", "Response cannot introduce unreviewed specialist claims.")
@@ -552,7 +618,7 @@ def _validate_with_policy(
                 reject("history_inheritance", "Response must retain the checked investigation.")
         elif result.investigation is not None:
             reject("history_inheritance", "A response cannot introduce unreviewed history.")
-    if task.role == "event_diagnosis" and task.history_version:
+    if (task.role == "event_diagnosis" or investigator) and task.history_version:
         from subsea_copilot.investigation import validate_investigation
 
         validate_investigation(result, task, snapshot, receipts)
@@ -560,7 +626,7 @@ def _validate_with_policy(
         reject("history_authority", "Only a history-enabled diagnosis can introduce context.")
     from subsea_copilot.interpretation import validate_interpretation
 
-    validate_interpretation(result, task, receipts)
+    validate_interpretation(result, task, receipts, snapshot)
     if task.response_protocol == "engineer-v2" and task.state in {"SUCCEEDED", "ABSTAINED"}:
         # Draft validation precedes review; final acceptance must bind the accepted review too.
         from subsea_copilot.grounding import validate_review
@@ -641,7 +707,8 @@ def render_result(result: AgentResult, task: AgentTask, snapshot: WindowSnapshot
                 if len(location.station_bracket_m) == 4:
                     before, first, last, after = location.station_bracket_m
                     boundary = (
-                        "weaker neighboring" if location.method == "pressure-peak-focus-v1"
+                        "weaker neighboring"
+                        if location.method == "pressure-peak-focus-v1"
                         else "unaffected"
                     )
                     lines.append(

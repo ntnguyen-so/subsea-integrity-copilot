@@ -2,7 +2,7 @@
 
 import json
 import math
-from datetime import datetime
+from datetime import datetime, timedelta
 from statistics import median
 from typing import Any
 
@@ -12,10 +12,12 @@ from .contracts import CanonicalObservation, SitePack
 from .localization import pipeline_distances
 
 
-def compact_evidence(
-    result: dict[str, Any], *, columnar_all_kinds: bool = False
-) -> dict[str, Any]:
+def compact_evidence(result: dict[str, Any], *, columnar_all_kinds: bool = False) -> dict[str, Any]:
     """Losslessly share repeated ledger values/columns to fit bounded tool context."""
+    # Harness guide section 12: compaction is a reversible encoding, not a
+    # summary. Only exactly equal repeated values/fields can be shared. Preserve
+    # original IDs, nulls and numeric precision; adding a causal label here would
+    # turn a context-size optimization into a hidden diagnostic decision.
     evidence = result["evidence"]
     claims = {}
     for identifier, claim in result["claims"].items():
@@ -36,18 +38,21 @@ def compact_evidence(
     items = list(evidence.values())
     if len(items) >= 8 and all(
         (columnar_all_kinds or item["kind"] == "channel_summary")
-        and item["kind"] == items[0]["kind"] and isinstance(item["value"], dict)
+        and item["kind"] == items[0]["kind"]
+        and isinstance(item["value"], dict)
         for item in items
     ):
         columns = list(items[0]["value"])
         if all(set(item["value"]) == set(columns) for item in items):
             shared_values = {
-                key: value for key, value in items[0]["value"].items()
+                key: value
+                for key, value in items[0]["value"].items()
                 if all(item["value"][key] == value for item in items)
             }
             columns = [column for column in columns if column not in shared_values]
             shared = {
-                key: value for key, value in items[0].items()
+                key: value
+                for key, value in items[0].items()
                 if key != "value" and all(key in item and item[key] == value for item in items)
             }
             compact.update(
@@ -68,6 +73,9 @@ def compact_evidence(
 
 def expanded_evidence(result: dict[str, Any]) -> dict[str, Any]:
     """Restore the full ledger before checking references or comparing values."""
+    # Validation/grounding operate on the original shape. strict zip rejects a
+    # malformed row rather than silently dropping columns and accepting a partial
+    # evidence object as a complete source.
     evidence = {
         identifier: {**result.get("evidence_shared_fields", {}), **item}
         for identifier, item in result["evidence"].items()
@@ -96,10 +104,14 @@ def expanded_evidence(result: dict[str, Any]) -> dict[str, Any]:
         )
     return {
         **{
-            key: value for key, value in result.items()
-            if key not in {
-                "encoding", "evidence_value_columns",
-                "evidence_shared_fields", "evidence_shared_values",
+            key: value
+            for key, value in result.items()
+            if key
+            not in {
+                "encoding",
+                "evidence_value_columns",
+                "evidence_shared_fields",
+                "evidence_shared_values",
             }
         },
         "evidence": evidence,
@@ -129,11 +141,15 @@ def comparison_documents(result: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def compact_comparison(comparison: dict[str, Any]) -> dict[str, Any]:
+    # Keep before/after periods and shared units with the comparison, and remove
+    # only repeated structure from individual sensor rows. Paired/coherent timing
+    # is measurement evidence, not independent proof of a physical leak.
     sensors = comparison.get("sensors", [])
     if not sensors:
         return comparison
     shared = {
-        key: value for key, value in sensors[0].items()
+        key: value
+        for key, value in sensors[0].items()
         if all(key in sensor and sensor[key] == value for sensor in sensors)
     }
     columns = [key for key in sensors[0] if key not in shared]
@@ -173,17 +189,21 @@ def joint_profiles(
     """Compute before-relative pressure profiles and paired-complete correlations.
 
     Buckets summarize at most about eight periods; gaps stay null. Correlation
-    requires >=10 shared timestamps and nonconstant series, not imputed samples.
+    requires >=10 exact shared event timestamps and nonconstant series, with no
+    timestamp rounding, resampling or imputed samples.
     """
+    start_at, split_at, end_at = (
+        epoch + timedelta(seconds=second) for second in (start, split, end)
+    )
     series = {
         identifier: {
-            int((row.observed_at - epoch).total_seconds()): row.value
+            row.observed_at: row.value
             for row in rows
             if row.sensor_id == identifier
             and row.channel == "pressure"
             and row.validity == "usable"
             and row.value is not None
-            and start <= (row.observed_at - epoch).total_seconds() < end
+            and start_at <= row.observed_at < end_at
         }
         for identifier in sensor_ids
     }
@@ -191,16 +211,20 @@ def joint_profiles(
     buckets = [(second, min(second + width, end)) for second in range(start, end, width)]
     profiles = {}
     for identifier, values in series.items():
-        before = [value for second, value in values.items() if second < split]
+        before = [value for timestamp, value in values.items() if timestamp < split_at]
         reference = median(before) if before else None
         grouped = [
-            [value for second, value in values.items() if lower <= second < upper]
+            [
+                value
+                for timestamp, value in values.items()
+                if lower <= (timestamp - epoch).total_seconds() < upper
+            ]
             for lower, upper in buckets
         ]
         steps = [
-            abs(value - values[second - 1])
-            for second, value in values.items()
-            if second - 1 in values
+            abs(value - values[timestamp - timedelta(seconds=1)])
+            for timestamp, value in values.items()
+            if timestamp - timedelta(seconds=1) in values
         ]
         profiles[identifier] = {
             "chainage_m": next(s.chainage_m for s in pack.sensors if s.id == identifier),

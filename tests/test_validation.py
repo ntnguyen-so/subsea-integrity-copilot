@@ -4,6 +4,7 @@ Synthetic ledgers and fake receipts test acceptance/rendering independently of
 live inference; a valid citation or supported fixture is not field confirmation.
 """
 
+import json
 from datetime import timedelta
 
 import pytest
@@ -65,11 +66,133 @@ def receipts():
     ]
 
 
+@pytest.fixture
+def structured_empty_result():
+    from subsea_copilot.contracts import EngineerInterpretation
+
+    result = valid_result()
+    result.interpretation = EngineerInterpretation.model_validate(
+        {
+            "focus": "sensor_quality",
+            "answer": {"text": "The monitoring window has coverage.", "references": ["coverage"]},
+            "competing_causes": [
+                {
+                    "cause": "leak",
+                    "stance": "not_established",
+                    "text": "Coverage alone does not determine the physical cause.",
+                    "references": ["coverage"],
+                }
+            ],
+            "follow_up_questions": ["Can independent measurements resolve the cause?"],
+            "map_findings": {
+                "version": "structured-map-v1",
+                "leaks": [],
+                "sensor_issues": [],
+                "instrumentation_concern": False,
+                "instrumentation_quote": None,
+                "references": ["health-e"],
+            },
+        }
+    )
+    return result
+
+
+def test_grounding_resolves_and_checks_sources_cited_only_by_structured_findings(
+    snapshot, structured_empty_result
+):
+    from subsea_copilot.grounding import source_texts
+
+    result = structured_empty_result
+    observed = [
+        {
+            "name": "evidence.get",
+            "result": {"evidence": {"health-e": snapshot.evidence["health-e"]}},
+        }
+    ]
+    sources = source_texts(result, snapshot, observed)
+    assert "health-e" in sources
+    assert sources["health-e"] == json.dumps(
+        snapshot.evidence["health-e"].model_dump(mode="json"), sort_keys=True
+    )
+    with pytest.raises(ValidationError) as rejected:
+        source_texts(result, snapshot, [])
+    assert rejected.value.code == "grounding_sources"
+
+
+def test_empty_typed_inventory_checks_quotes_without_reconstructing_unused_geometry(
+    snapshot, structured_empty_result
+):
+    from subsea_copilot.interpretation import validate_interpretation
+    from subsea_copilot.mapping_contracts import StructuredMapFindings
+
+    task = quality_task(snapshot).model_copy(
+        update={
+            "role": "operator_response",
+            "response_protocol": "engineer-v2",
+            "report_schema": "structured-map-v1",
+        }
+    )
+    unknown_geometry = snapshot.model_copy(update={"pack_version": "not-a-synthetic-pack"})
+    observed = [{"name": "evidence.get", "result": {"evidence": {"health-e": {}}}}]
+    validate_interpretation(structured_empty_result, task, observed, unknown_geometry)
+    findings = structured_empty_result.interpretation.map_findings.model_dump()
+    findings["instrumentation_concern"] = True
+    findings["instrumentation_quote"] = {
+        "path": "answer.text",
+        "text": "An instrumentation assertion absent from the actual report.",
+    }
+    structured_empty_result.interpretation.map_findings = StructuredMapFindings.model_validate(
+        findings
+    )
+    with pytest.raises(ValidationError, match="extraction_quote_mismatch"):
+        validate_interpretation(structured_empty_result, task, observed, unknown_geometry)
+
+
+def test_positive_typed_findings_fail_closed_when_pinned_geometry_cannot_resolve(
+    snapshot, structured_empty_result
+):
+    from subsea_copilot.interpretation import validate_interpretation
+    from subsea_copilot.mapping_contracts import StructuredMapFindings
+
+    task = quality_task(snapshot).model_copy(
+        update={
+            "role": "operator_response",
+            "response_protocol": "engineer-v2",
+            "report_schema": "structured-map-v1",
+        }
+    )
+    result = structured_empty_result
+    result.interpretation.answer.text = "P1-ST1-A has a suspected spike."
+    findings = result.interpretation.map_findings.model_dump()
+    quote = {"path": "answer.text", "text": result.interpretation.answer.text}
+    findings["instrumentation_concern"] = True
+    findings["instrumentation_quote"] = quote
+    findings["sensor_issues"] = [
+        {
+            "sensor_id": "P1-ST1-A",
+            "kind": "spike",
+            "assertion": "suspected",
+            "quote": quote,
+            "references": ["health-e"],
+        }
+    ]
+    result.interpretation.map_findings = StructuredMapFindings.model_validate(findings)
+    observed = [{"name": "evidence.get", "result": {"evidence": {"health-e": {}}}}]
+    unknown_geometry = snapshot.model_copy(update={"pack_version": "not-a-synthetic-pack"})
+    with pytest.raises(ValidationError) as rejected:
+        validate_interpretation(result, task, observed, unknown_geometry)
+    assert rejected.value.code == "map_findings_scope"
+
+
 def test_claim_evidence_binding_completes_only_read_sources_without_changing_the_draft(snapshot):
     draft = valid_result().model_copy(update={"evidence_ids": ["health-e"]})
-    observed = [{
-        "name": "evidence.get", "error": None, "result": {"evidence": snapshot.evidence},
-    }]
+    observed = [
+        {
+            "name": "evidence.get",
+            "error": None,
+            "result": {"evidence": snapshot.evidence},
+        }
+    ]
     bound = bind_read_claim_evidence(draft, snapshot, observed)
     assert bound.evidence_ids == ["health-e", "coverage-e", "limit-e"]
     assert draft.evidence_ids == ["health-e"]
@@ -82,19 +205,26 @@ def test_claim_evidence_binding_completes_only_read_sources_without_changing_the
 
 @pytest.mark.parametrize("error", [None, "context_budget_exceeded"])
 def test_claim_evidence_binding_rejects_unread_or_failed_source_receipts(snapshot, error):
-    observed = [{
-        "name": "evidence.get", "error": error,
-        "result": {"evidence": snapshot.evidence if error else {}},
-    }]
+    observed = [
+        {
+            "name": "evidence.get",
+            "error": error,
+            "result": {"evidence": snapshot.evidence if error else {}},
+        }
+    ]
     with pytest.raises(ValidationError) as rejected:
         bind_read_claim_evidence(valid_result(), snapshot, observed)
     assert rejected.value.code == "evidence_receipts"
 
 
 def test_claim_evidence_binding_does_not_legitimize_fabricated_claims_or_sources(snapshot):
-    observed = [{
-        "name": "evidence.get", "error": None, "result": {"evidence": snapshot.evidence},
-    }]
+    observed = [
+        {
+            "name": "evidence.get",
+            "error": None,
+            "result": {"evidence": snapshot.evidence},
+        }
+    ]
     with pytest.raises(ValidationError) as rejected:
         bind_read_claim_evidence(
             valid_result().model_copy(update={"claim_refs": ["fabricated"]}), snapshot, observed
@@ -111,14 +241,18 @@ def test_claim_evidence_binding_does_not_legitimize_fabricated_claims_or_sources
 def test_binding_forwards_only_successfully_read_requested_source_kinds(snapshot):
     draft = valid_result().model_copy(update={"claim_refs": ["coverage"], "evidence_ids": []})
     observed = [
-        {"name": "evidence.get", "error": None,
-         "result": {"evidence": {"coverage-e": {}, "health-e": {}}}},
-        {"name": "pressure.measurements", "error": None,
-         "result": {"evidence": {"limit-e": {}}}},
-        {"name": "task.result", "error": None,
-         "result": {"evidence": {"limit-e": {}}}},
-        {"name": "evidence.get", "error": "context_budget_exceeded",
-         "result": {"evidence": {"limit-e": {}}}},
+        {
+            "name": "evidence.get",
+            "error": None,
+            "result": {"evidence": {"coverage-e": {}, "health-e": {}}},
+        },
+        {"name": "pressure.measurements", "error": None, "result": {"evidence": {"limit-e": {}}}},
+        {"name": "task.result", "error": None, "result": {"evidence": {"limit-e": {}}}},
+        {
+            "name": "evidence.get",
+            "error": "context_budget_exceeded",
+            "result": {"evidence": {"limit-e": {}}},
+        },
     ]
     kinds = frozenset({snapshot.evidence["health-e"].kind, snapshot.evidence["limit-e"].kind})
     bound = bind_read_claim_evidence(draft, snapshot, observed, include_read_kinds=kinds)
@@ -151,17 +285,26 @@ def unresolved_pressure():
 
     source = generate_scenario("S7", 2026)
     snapshot = analyze_window(
-        source.pack, normalize_records(source.baseline, source.pack),
+        source.pack,
+        normalize_records(source.baseline, source.pack),
         normalize_records(source.records, source.pack),
-        generation_id="unresolved-pressure", end_seconds=150, clock_seconds=155,
+        generation_id="unresolved-pressure",
+        end_seconds=150,
+        clock_seconds=155,
         epoch=source.epoch,
     )
     task = AgentTask(
-        id="investigation", root_id="investigation", tenant_id=snapshot.tenant_id,
-        site_id=snapshot.site_id, generation_id=snapshot.generation_id,
-        snapshot_id=snapshot.id, role="operator_response",
-        purpose="evaluate_single_agent_baseline", question="Where is the pressure focus?",
-        mode="live", history_version="reviewed-history",
+        id="investigation",
+        root_id="investigation",
+        tenant_id=snapshot.tenant_id,
+        site_id=snapshot.site_id,
+        generation_id=snapshot.generation_id,
+        snapshot_id=snapshot.id,
+        role="operator_response",
+        purpose="evaluate_single_agent_baseline",
+        question="Where is the pressure focus?",
+        mode="live",
+        history_version="reviewed-history",
         deadline=utc_now() + timedelta(seconds=300),
     )
     return task, snapshot
@@ -172,34 +315,51 @@ def test_completed_unresolved_investigation_keeps_the_numerical_abstention(unres
     hypothesis = next(c for c in snapshot.claims.values() if c.kind == "hypothesis")
     observed = [{"name": "evidence.get", "result": {"evidence": snapshot.evidence}}]
     result = AgentResult(
-        outcome="supported", hypothesis="insufficient_evidence",
-        claim_refs=[hypothesis.id], evidence_ids=hypothesis.evidence_ids,
+        outcome="supported",
+        hypothesis="insufficient_evidence",
+        claim_refs=[hypothesis.id],
+        evidence_ids=hypothesis.evidence_ids,
         limitations=[
-            "location_withheld", "insufficient_evidence",
+            "location_withheld",
+            "insufficient_evidence",
             *[
                 str(c.value["code"]) if isinstance(c.value, dict) else str(c.value)
-                for c in snapshot.claims.values() if c.kind == "limitation"
+                for c in snapshot.claims.values()
+                if c.kind == "limitation"
             ],
         ],
     )
     assert investigation_facts_available(task, snapshot, observed)
     validate_grounded_result(
-        result, task, snapshot, observed, claim_kinds=frozenset({"hypothesis"}),
+        result,
+        task,
+        snapshot,
+        observed,
+        claim_kinds=frozenset({"hypothesis"}),
     )
     assert snapshot.event.hypothesis == "insufficient_evidence"
     assert snapshot.location is None
     with pytest.raises(ValidationError, match="screening abstention"):
         validate_grounded_result(
-            result.model_copy(update={
-                "limitations": [code for code in result.limitations
-                                if code != "insufficient_evidence"],
-            }),
-            task, snapshot, observed, claim_kinds=frozenset({"hypothesis"}),
+            result.model_copy(
+                update={
+                    "limitations": [
+                        code for code in result.limitations if code != "insufficient_evidence"
+                    ],
+                }
+            ),
+            task,
+            snapshot,
+            observed,
+            claim_kinds=frozenset({"hypothesis"}),
         )
     with pytest.raises(ValidationError) as rejected:
         validate_grounded_result(
             result.model_copy(update={"hypothesis": "suspected_leak"}),
-            task, snapshot, observed, claim_kinds=frozenset({"hypothesis"}),
+            task,
+            snapshot,
+            observed,
+            claim_kinds=frozenset({"hypothesis"}),
         )
     assert rejected.value.code == "hypothesis"
 
@@ -207,10 +367,13 @@ def test_completed_unresolved_investigation_keeps_the_numerical_abstention(unres
 @pytest.mark.parametrize("error", [None, "context_budget_exceeded"])
 def test_unresolved_investigation_cannot_use_unread_pressure_data(unresolved_pressure, error):
     task, snapshot = unresolved_pressure
-    observed = [{
-        "name": "evidence.get", "error": error,
-        "result": {"evidence": snapshot.evidence if error else {}},
-    }]
+    observed = [
+        {
+            "name": "evidence.get",
+            "error": error,
+            "result": {"evidence": snapshot.evidence if error else {}},
+        }
+    ]
     assert not investigation_facts_available(task, snapshot, observed)
 
 

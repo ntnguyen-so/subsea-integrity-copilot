@@ -7,8 +7,22 @@ import { test, expect } from "@playwright/test";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 
 const deck = pathToFileURL(path.join(process.cwd(), "docs", "INTERVIEW_DECK.html")).href;
+
+test("topology rendering preserves its source pack and exported evidence byte-for-byte", () => {
+  const inputs = [
+    path.join(process.cwd(), "packs", "northsea.json"),
+    path.join(process.cwd(), "fixtures", "synthetic", "brief-evidence.json"),
+  ].map(file => ({ file, before: readFileSync(file) }));
+  execFileSync(process.execPath, [path.join(process.cwd(), "scripts", "render-topology.cjs")], {
+    cwd: process.cwd(), timeout: 30_000, stdio: "pipe",
+  });
+  for (const { file, before } of inputs) {
+    expect(readFileSync(file).equals(before), `${path.relative(process.cwd(), file)} remains byte-identical`).toBe(true);
+  }
+});
 
 test("topology depicts the source pack's connectivity, station distribution and sensor identities", async ({ page }) => {
   const pack: {

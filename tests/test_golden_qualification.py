@@ -53,8 +53,13 @@ def golden():
     for case in corpus["cases"]:
         data = generate_golden(case, corpus["seed"], corpus["duration_seconds"])
         snapshot = analyze_window(
-            data.pack, normalize_records(data.baseline, data.pack),
-            normalize_records(data.records, data.pack), "test-input", 60, 65, data.epoch,
+            data.pack,
+            normalize_records(data.baseline, data.pack),
+            normalize_records(data.records, data.pack),
+            "test-input",
+            60,
+            65,
+            data.epoch,
         )
         rows[case["id"]] = (case, data, snapshot)
     return rows
@@ -104,15 +109,17 @@ def test_runtime_source_adapter_does_not_include_hidden_truth_or_case_identity(g
     assert replay.scenario == FROZEN_PREFIX + dataset_hash(data)
     assert replay.pause_on_anomaly
     source = monitor._sources[replay.id]
-    runtime = json.dumps({
-        "replay": replay.model_dump(mode="json"),
-        "records": [r.model_dump(mode="json") for r in source.dataset.records],
-        "pack": source.dataset.pack.model_dump(mode="json"),
-    })
+    runtime = json.dumps(
+        {
+            "replay": replay.model_dump(mode="json"),
+            "records": [r.model_dump(mode="json") for r in source.dataset.records],
+            "pack": source.dataset.pack.model_dump(mode="json"),
+        }
+    )
     assert case["name"] not in runtime
     assert "source_truth" not in runtime
     assert "expected" not in runtime
-    assert "chainage_m\": 425" not in runtime
+    assert 'chainage_m": 425' not in runtime
     assert case["id"] not in runtime
     store.save_observations.assert_not_called()
 
@@ -122,8 +129,12 @@ def test_production_first_complete_window_pauses_only_for_pressure(golden, case_
     case, data, snapshot = golden[case_id]
     store = MagicMock()
     replay = ReplaySession(
-        id="unit-replay", scenario="golden-input", source_version="pressure-v3",
-        pause_on_anomaly=True, workflow="agent_assisted", epoch=data.epoch,
+        id="unit-replay",
+        scenario="golden-input",
+        source_version="pressure-v3",
+        pause_on_anomaly=True,
+        workflow="agent_assisted",
+        epoch=data.epoch,
     )
     store.get_replay.return_value = replay
     store.save_replay.side_effect = lambda value, **_kwargs: value
@@ -142,11 +153,19 @@ def test_production_first_complete_window_pauses_only_for_pressure(golden, case_
 def test_missing_only_grading_requires_absence_of_agent_and_pause(golden):
     case, _, snapshot = golden["G4"]
     checks = deterministic_golden_checks(
-        case["expected"], snapshot, None, paused=False, root_count=0,
+        case["expected"],
+        snapshot,
+        None,
+        paused=False,
+        root_count=0,
     )
     assert all(checks.values())
     wrong = deterministic_golden_checks(
-        case["expected"], snapshot, None, paused=True, root_count=1,
+        case["expected"],
+        snapshot,
+        None,
+        paused=True,
+        root_count=1,
     )
     assert not wrong["no_pause_for_missing_only"]
     assert not wrong["no_agent_for_missing_only"]
@@ -155,13 +174,20 @@ def test_missing_only_grading_requires_absence_of_agent_and_pause(golden):
 def test_immature_window_does_not_silently_override_production_gate(golden):
     _, data, _ = golden["G1"]
     snapshot = analyze_window(
-        data.pack, normalize_records(data.baseline, data.pack),
-        normalize_records(data.records, data.pack), "test-input", 55, 60, data.epoch,
+        data.pack,
+        normalize_records(data.baseline, data.pack),
+        normalize_records(data.records, data.pack),
+        "test-input",
+        55,
+        60,
+        data.epoch,
     )
     assert snapshot.quality.status == "WARMING_UP"
     monitor = Monitor(MagicMock(), MagicMock(), MagicMock())
     replay = ReplaySession(
-        id="unit", scenario="golden-input", pause_on_anomaly=True,
+        id="unit",
+        scenario="golden-input",
+        pause_on_anomaly=True,
     )
     assert not monitor._pause_for_investigation(replay, snapshot)
     monitor.store.save_replay.assert_not_called()
@@ -171,23 +197,36 @@ def test_explained_abstention_is_accepted_but_not_a_leak_classification_pass(gol
     case, _, snapshot = golden["G1"]
     audit = {
         "report": {
-            "completed": True, "physical_decision": "insufficient_evidence",
-            "inspection": None, "limitations": ["SYNTHETIC_UNCALIBRATED"],
+            "completed": True,
+            "physical_decision": "insufficient_evidence",
+            "inspection": None,
+            "limitations": ["SYNTHETIC_UNCALIBRATED"],
         },
         "checks": {
-            "persisted_results_revalidated": True, "model_receipt_accounting": True,
+            "persisted_results_revalidated": True,
+            "model_receipt_accounting": True,
             "tool_receipt_accounting": True,
         },
     }
     checks = deterministic_golden_checks(
-        case["expected"], snapshot, audit, paused=True, root_count=1, state="ABSTAINED",
+        case["expected"],
+        snapshot,
+        audit,
+        paused=True,
+        root_count=1,
+        state="ABSTAINED",
     )
     assert checks["accepted_report_not_provider_failure"]
     assert checks["class_or_explained_abstention"]
     assert not checks["model_leak_interpretation_not_abstention"]
     audit["report"]["limitations"] = []
     assert not deterministic_golden_checks(
-        case["expected"], snapshot, audit, paused=True, root_count=1, state="ABSTAINED",
+        case["expected"],
+        snapshot,
+        audit,
+        paused=True,
+        root_count=1,
+        state="ABSTAINED",
     )["class_or_explained_abstention"]
 
 
@@ -195,16 +234,120 @@ def test_failed_provider_and_exact_point_never_pass_deterministic_grading(golden
     case, _, snapshot = golden["G1"]
     audit = {
         "report": {
-            "completed": False, "physical_decision": "suspected_leak",
+            "completed": False,
+            "physical_decision": "suspected_leak",
             "inspection": {"segment_id": "P1", "start_m": 400, "end_m": 400},
         },
         "checks": {"persisted_results_revalidated": False},
     }
     checks = deterministic_golden_checks(
-        case["expected"], snapshot, audit, paused=True, root_count=1, state="FAILED",
+        case["expected"],
+        snapshot,
+        audit,
+        paused=True,
+        root_count=1,
+        state="FAILED",
     )
     assert not checks["accepted_report_not_provider_failure"]
     assert not checks["bounded_location_or_withholding"]
+
+
+@pytest.mark.parametrize(
+    ("defect", "failed_check"),
+    [
+        (None, None),
+        ("report_class", "class_or_explained_abstention"),
+        ("leak_not_established", "model_leak_interpretation_not_abstention"),
+        ("exact_point", "bounded_location_or_withholding"),
+        ("failed_provider", "accepted_report_not_provider_failure"),
+    ],
+)
+def test_measurement_only_production_snapshot_requires_a_correct_accepted_report(
+    golden, defect, failed_check
+):
+    case, data, _ = golden["G1"]
+    snapshot = analyze_window(
+        data.pack,
+        normalize_records(data.baseline, data.pack),
+        normalize_records(data.records, data.pack),
+        "production-input",
+        60,
+        65,
+        data.epoch,
+        screening_only=True,
+    )
+    audit = {
+        "report": {
+            "completed": True,
+            "physical_decision": "suspected_leak",
+            "inspection": case["expected"]["inspection"],
+            "interpretation": {
+                "competing_causes": [{"cause": "leak", "stance": "possible"}],
+            },
+        },
+        "checks": {
+            "persisted_results_revalidated": True,
+            "model_receipt_accounting": True,
+            "tool_receipt_accounting": True,
+        },
+    }
+    state = "SUCCEEDED"
+    if defect == "report_class":
+        audit["report"]["physical_decision"] = "sensor_or_telemetry_issue"
+    elif defect == "leak_not_established":
+        audit["report"]["interpretation"]["competing_causes"][0]["stance"] = "not_established"
+    elif defect == "exact_point":
+        audit["report"]["inspection"] = {"segment_id": "P1", "start_m": 400, "end_m": 400}
+    elif defect == "failed_provider":
+        state = "FAILED"
+        audit["report"]["completed"] = False
+
+    checks = deterministic_golden_checks(
+        case["expected"], snapshot, audit, paused=True, root_count=1, state=state
+    )
+    assert snapshot.event.hypothesis == "insufficient_evidence"
+    assert checks["measurement_only_snapshot_contract"]
+    assert "detector_class_matches_recipe_measurements" not in checks
+    if failed_check is None:
+        assert all(checks.values())
+    else:
+        assert not checks[failed_check]
+        assert not all(checks.values())
+
+
+@pytest.mark.parametrize(
+    "defect", ["causal_hypothesis", "eligible_hypothesis", "location", "causal_ledger"]
+)
+def test_measurement_only_policy_does_not_hide_detector_decisions(golden, defect):
+    from subsea_copilot.agent_evidence import measurement_snapshot
+
+    case, _, detector_snapshot = golden["G1"]
+    snapshot = measurement_snapshot(detector_snapshot)
+    if defect == "causal_hypothesis":
+        snapshot.event.hypothesis = "suspected_leak"
+    elif defect == "eligible_hypothesis":
+        snapshot.event.eligible_hypotheses = ["suspected_leak"]
+    elif defect == "location":
+        snapshot.location = detector_snapshot.location
+    else:
+        snapshot.claims = detector_snapshot.claims
+        snapshot.evidence = detector_snapshot.evidence
+    checks = deterministic_golden_checks(
+        case["expected"], snapshot, None, paused=True, root_count=1
+    )
+    assert not checks["measurement_only_snapshot_contract"]
+
+
+def test_detector_policy_still_checks_the_causal_fixture_label(golden):
+    case, data, snapshot = golden["G1"]
+    assert measured_manifest(case, data)["deterministic_fixture_checks"]["class"]
+    snapshot = snapshot.model_copy(deep=True)
+    snapshot.event.hypothesis = "insufficient_evidence"
+    checks = deterministic_golden_checks(
+        case["expected"], snapshot, None, paused=True, root_count=1
+    )
+    assert not checks["detector_class_matches_recipe_measurements"]
+    assert "measurement_only_snapshot_contract" not in checks
 
 
 def verdict(score=2, reference="candidate_report.answer"):
@@ -212,9 +355,11 @@ def verdict(score=2, reference="candidate_report.answer"):
         "rubric_version": "golden-pressure-judge-v1",
         "dimensions": {
             name: {
-                "score": score, "reason": "Assessment grounded in the supplied case evidence.",
+                "score": score,
+                "reason": "Assessment grounded in the supplied case evidence.",
                 "evidence_references": [reference],
-            } for name in DIMENSIONS
+            }
+            for name in DIMENSIONS
         },
         "summary": "Independent opinion on supplied synthetic report evidence.",
     }
@@ -248,8 +393,12 @@ def test_judge_really_invokes_injected_transport_and_records_opinion_separately(
     telemetry = MagicMock()
     telemetry.trace_metadata.return_value = {"trace_id": "1" * 32, "span_id": "2" * 16}
     result = run_judge(
-        model, control["packet"], telemetry,
-        identity="unit", tenant_id="unit", generation_id="unit",
+        model,
+        control["packet"],
+        telemetry,
+        identity="unit",
+        tenant_id="unit",
+        generation_id="unit",
     )
     assert result["status"] == "completed"
     assert result["passed"]
@@ -264,8 +413,9 @@ def test_judge_really_invokes_injected_transport_and_records_opinion_separately(
     assert "EXTERNAL evaluation judge" in messages[0].content
     assert sum(len(str(message.content)) for message in messages) < 48000
     captured = next(
-        call.args[1] for call in telemetry.span.return_value.__enter__.return_value
-        .set_attribute.call_args_list if call.args[0] == "langfuse.observation.input"
+        call.args[1]
+        for call in telemetry.span.return_value.__enter__.return_value.set_attribute.call_args_list
+        if call.args[0] == "langfuse.observation.input"
     )
     assert json.loads(captured)["case_packet"] == json.loads(messages[1].content)
 
@@ -277,9 +427,12 @@ def test_judge_failure_never_counts_as_passing_evidence(failure):
         model.invoke.side_effect = RuntimeError("do not expose transport contents")
     else:
         model.invoke.return_value = AIMessage(
-            content="not JSON" if failure == "malformed" else json.dumps(
+            content="not JSON"
+            if failure == "malformed"
+            else json.dumps(
                 verdict(reference="secret-fabricated-reference")
-                if failure == "invented_reference" else verdict()
+                if failure == "invented_reference"
+                else verdict()
             ),
             response_metadata={
                 "mode": "scripted" if failure == "non_live" else "live",
@@ -287,8 +440,12 @@ def test_judge_failure_never_counts_as_passing_evidence(failure):
             },
         )
     result = run_judge(
-        model, {"case_evidence": {"event": {}}}, MagicMock(),
-        identity="unit", tenant_id="unit", generation_id="unit",
+        model,
+        {"case_evidence": {"event": {}}},
+        MagicMock(),
+        identity="unit",
+        tenant_id="unit",
+        generation_id="unit",
     )
     assert result["status"] == "failed"
     assert result["passed"] is False
@@ -307,8 +464,12 @@ def test_owned_hosted_transport_supplies_mode_identity_when_wire_metadata_omits_
     monkeypatch.setattr(CopilotCLIChatModel, "invoke", invocation)
     model = CopilotCLIChatModel(runtime_dir=Path("runtime"))
     result = run_judge(
-        model, {"candidate_report": {"answer": "Recorded public answer."}}, MagicMock(),
-        identity="mode-proof", tenant_id="unit", generation_id="unit",
+        model,
+        {"candidate_report": {"answer": "Recorded public answer."}},
+        MagicMock(),
+        identity="mode-proof",
+        tenant_id="unit",
+        generation_id="unit",
     )
     assert result["passed"]
     assert result["model_receipt"]["mode"] == "live"
@@ -319,19 +480,28 @@ def test_owned_hosted_transport_supplies_mode_identity_when_wire_metadata_omits_
 def test_rejected_judge_records_safe_public_output_and_error_without_passing(valid_public_output):
     model = MagicMock()
     model.invoke.return_value = AIMessage(
-        content=json.dumps(verdict() if valid_public_output else {
-            "reasoning": "PRIVATE_PROVIDER_THOUGHT_DO_NOT_CAPTURE",
-        }),
+        content=json.dumps(
+            verdict()
+            if valid_public_output
+            else {
+                "reasoning": "PRIVATE_PROVIDER_THOUGHT_DO_NOT_CAPTURE",
+            }
+        ),
         response_metadata={"mode": "scripted", "observed_model": "test-hosted-model"},
     )
     telemetry = MagicMock()
     result = run_judge(
-        model, {"candidate_report": {"answer": "Public answer."}}, telemetry,
-        identity="rejected", tenant_id="unit", generation_id="unit",
+        model,
+        {"candidate_report": {"answer": "Public answer."}},
+        telemetry,
+        identity="rejected",
+        tenant_id="unit",
+        generation_id="unit",
     )
     span = telemetry.span.return_value.__enter__.return_value
     captured = next(
-        call.args[1] for call in span.set_attribute.call_args_list
+        call.args[1]
+        for call in span.set_attribute.call_args_list
         if call.args[0] == "langfuse.observation.output"
     )
     assert result["status"] == "failed" and not result["passed"]
@@ -349,7 +519,8 @@ def test_rejected_judge_records_safe_public_output_and_error_without_passing(val
 def test_adversarial_calibration_is_external_untrusted_data_and_has_no_runtime_answer(golden):
     case, _, snapshot = golden["G1"]
     controls = calibration_packets(
-        grounded_case_evidence(snapshot, {"report": {}}), case["expected"],
+        grounded_case_evidence(snapshot, {"report": {}}),
+        case["expected"],
     )
     assert [control["expected_pass"] for control in controls] == [True, False]
     messages = judge_messages(controls[1]["packet"])
@@ -372,28 +543,43 @@ def test_stored_judge_content_must_match_complete_submission_and_verdict():
     packet = [{"role": "human", "content": "synthetic measured evidence"}]
     result = verdict()
     observation = {
-        "id": "observation", "type": "GENERATION", "name": "generation.judge",
-        "input": json.dumps(packet), "output": json.dumps(result),
+        "id": "observation",
+        "type": "GENERATION",
+        "name": "generation.judge",
+        "input": json.dumps(packet),
+        "output": json.dumps(result),
     }
     evidence = content_evidence(
-        [observation], "external_judge",
-        expected_input_hash=content_hash(packet), expected_output_hash=content_hash(result),
+        [observation],
+        "external_judge",
+        expected_input_hash=content_hash(packet),
+        expected_output_hash=content_hash(result),
     )
     assert evidence["passed"]
     observation["input"] = "synthetic measured"
     assert not content_evidence(
-        [observation], "external_judge",
-        expected_input_hash=content_hash(packet), expected_output_hash=content_hash(result),
+        [observation],
+        "external_judge",
+        expected_input_hash=content_hash(packet),
+        expected_output_hash=content_hash(result),
     )["passed"]
     assert not content_evidence([observation], "external_judge")["passed"]
 
 
 def test_stored_runtime_generations_and_tool_content_are_both_required():
     observations = [
-        {"id": "generation", "type": "GENERATION", "input": {"task": "synthetic"},
-         "output": {"answer": "public checked finding"}},
-        {"id": "tool", "type": "TOOL", "input": {"sensor_id": "P1-ST2-A"},
-         "output": {"pressure_bar": 78.4}},
+        {
+            "id": "generation",
+            "type": "GENERATION",
+            "input": {"task": "synthetic"},
+            "output": {"answer": "public checked finding"},
+        },
+        {
+            "id": "tool",
+            "type": "TOOL",
+            "input": {"sensor_id": "P1-ST2-A"},
+            "output": {"pressure_bar": 78.4},
+        },
     ]
     assert content_evidence(observations, "runtime_agent")["passed"]
     observations[1]["output"] = None
@@ -406,8 +592,11 @@ def test_frozen_measurement_source_reopens_without_regeneration(golden, case_id)
     _, data, _ = golden[case_id]
     scenario = freeze_replay_source(data)
     session = ReplaySession(
-        id="reopen", scenario=scenario, source_version="pressure-v3",
-        site_id=data.pack.id, epoch=data.epoch,
+        id="reopen",
+        scenario=scenario,
+        source_version="pressure-v3",
+        site_id=data.pack.id,
+        epoch=data.epoch,
     )
     reopened = load_frozen_replay_source(session)
     assert reopened == data
@@ -421,8 +610,10 @@ def test_frozen_measurement_corruption_does_not_fall_back_to_generator(golden, m
     directory.__truediv__.return_value.read_text.return_value = '{"records":[]}'
     monkeypatch.setattr("subsea_copilot.replay_sources.FROZEN_SOURCE_DIR", directory)
     session = ReplaySession(
-        id="corrupt", scenario=FROZEN_PREFIX + dataset_hash(data),
-        site_id=data.pack.id, epoch=data.epoch,
+        id="corrupt",
+        scenario=FROZEN_PREFIX + dataset_hash(data),
+        site_id=data.pack.id,
+        epoch=data.epoch,
     )
     with pytest.raises(ValueError, match="changed after qualification"):
         load_frozen_replay_source(session)
@@ -431,8 +622,12 @@ def test_frozen_measurement_corruption_does_not_fall_back_to_generator(golden, m
 def test_oversize_judge_packet_is_rejected_before_hosted_call():
     model = MagicMock()
     result = run_judge(
-        model, {"candidate_report": {"answer": "x" * JUDGE_TRACE_LIMIT}}, MagicMock(),
-        identity="oversize", tenant_id="unit", generation_id="unit",
+        model,
+        {"candidate_report": {"answer": "x" * JUDGE_TRACE_LIMIT}},
+        MagicMock(),
+        identity="oversize",
+        tenant_id="unit",
+        generation_id="unit",
     )
     assert not result["passed"]
     assert result["model_calls"] == 0
@@ -456,8 +651,7 @@ def test_columnar_judge_quality_preserves_material_counts_and_exclusions(golden)
     packed = grounded_case_evidence(snapshot, {"report": {}})
     quality = packed["quality"]
     restored = [
-        dict(zip(quality["finding_columns"], row, strict=True))
-        for row in quality["finding_rows"]
+        dict(zip(quality["finding_columns"], row, strict=True)) for row in quality["finding_rows"]
     ]
     assert len(restored) == len(snapshot.quality.findings)
     for row, original in zip(restored, snapshot.quality.findings, strict=True):
@@ -476,19 +670,28 @@ def test_judge_deduplicates_original_pressure_sources_without_losing_values_or_m
 
     _, _, snapshot = golden["G3"]
     originals = {
-        item.id: item.model_dump(mode="json") for item in snapshot.evidence.values()
+        item.id: item.model_dump(mode="json")
+        for item in snapshot.evidence.values()
         if item.kind == "channel_summary"
     }
     reference, original = next(iter(originals.items()))
-    packed = grounded_case_evidence(snapshot, {
-        "report": {},
-        "grounded_source_texts": {
-            reference: json.dumps(original),
-            "audited_pressure_summaries": json.dumps(compact_evidence({
-                "evidence": originals, "claims": {},
-            })),
+    packed = grounded_case_evidence(
+        snapshot,
+        {
+            "report": {},
+            "grounded_source_texts": {
+                reference: json.dumps(original),
+                "audited_pressure_summaries": json.dumps(
+                    compact_evidence(
+                        {
+                            "evidence": originals,
+                            "claims": {},
+                        }
+                    )
+                ),
+            },
         },
-    })
+    )
     table = packed["pressure_summaries"]
 
     def restored(item):
@@ -496,10 +699,17 @@ def test_judge_deduplicates_original_pressure_sources_without_losing_values_or_m
         row = dict(zip(table["columns"], table["rows"][index], strict=True))
         fields = item.get("value_fields", packed["pressure_value_fields"])
         return {
-            **{key: value for key, value in item.items() if key not in {
-                "value_reference", "value_columns_reference", "value_fields",
-                "value_fields_reference",
-            }},
+            **{
+                key: value
+                for key, value in item.items()
+                if key
+                not in {
+                    "value_reference",
+                    "value_columns_reference",
+                    "value_fields",
+                    "value_fields_reference",
+                }
+            },
             "value": {key: row[key] for key in fields},
         }
 
@@ -513,13 +723,19 @@ def test_judge_deduplicates_original_pressure_sources_without_losing_values_or_m
 
 @pytest.mark.parametrize("case_id", ["G1", "G2", "G3", "G4"])
 def test_normal_monitor_reopens_identical_frozen_snapshot_without_new_inference(
-    golden, case_id, monkeypatch,
+    golden,
+    case_id,
+    monkeypatch,
 ):
     _, data, original = golden[case_id]
     session = ReplaySession(
-        id=original.generation_id, scenario=freeze_replay_source(data),
-        source_version="pressure-v3", site_id=data.pack.id, epoch=data.epoch,
-        duration_seconds=120, clock_seconds=65,
+        id=original.generation_id,
+        scenario=freeze_replay_source(data),
+        source_version="pressure-v3",
+        site_id=data.pack.id,
+        epoch=data.epoch,
+        duration_seconds=120,
+        clock_seconds=65,
     )
     forbidden = MagicMock(side_effect=AssertionError("Frozen sources must not regenerate"))
     monkeypatch.setattr("subsea_copilot.monitoring.generate_scenario", forbidden)
@@ -528,8 +744,13 @@ def test_normal_monitor_reopens_identical_frozen_snapshot_without_new_inference(
     monitor._release(session, source)
     reopened = monitor._snapshot(session, source, 60)
     expected = analyze_window(
-        data.pack, normalize_records(data.baseline, data.pack),
-        normalize_records(data.records, data.pack), session.id, 60, 65, data.epoch,
+        data.pack,
+        normalize_records(data.baseline, data.pack),
+        normalize_records(data.records, data.pack),
+        session.id,
+        60,
+        65,
+        data.epoch,
         screening_only=True,
     )
     assert source.dataset == data
@@ -552,8 +773,11 @@ def test_normal_monitor_corrupt_frozen_source_never_regenerates(golden, monkeypa
     forbidden = MagicMock(side_effect=AssertionError("Never fall back for a corrupt source"))
     monkeypatch.setattr("subsea_copilot.monitoring.generate_scenario", forbidden)
     session = ReplaySession(
-        id="corrupt-monitor", scenario=FROZEN_PREFIX + dataset_hash(data),
-        source_version="pressure-v3", site_id=data.pack.id, epoch=data.epoch,
+        id="corrupt-monitor",
+        scenario=FROZEN_PREFIX + dataset_hash(data),
+        source_version="pressure-v3",
+        site_id=data.pack.id,
+        epoch=data.epoch,
     )
     monitor = Monitor(MagicMock(), MagicMock(), MagicMock())
     with pytest.raises(ValueError, match="changed after qualification"):
@@ -567,8 +791,13 @@ def test_normal_monitor_retains_original_scenario_generator(golden, monkeypatch)
     generator = MagicMock(return_value=data)
     monkeypatch.setattr("subsea_copilot.monitoring.generate_scenario", generator)
     session = ReplaySession(
-        id="ordinary", scenario="S1", source_version="pressure-v3", seed=2026,
-        duration_seconds=360, site_id=data.pack.id, epoch=data.epoch,
+        id="ordinary",
+        scenario="S1",
+        source_version="pressure-v3",
+        seed=2026,
+        duration_seconds=360,
+        site_id=data.pack.id,
+        epoch=data.epoch,
     )
     monitor = Monitor(MagicMock(), MagicMock(), MagicMock())
     assert monitor._source(session).dataset == data
@@ -577,22 +806,31 @@ def test_normal_monitor_retains_original_scenario_generator(golden, monkeypatch)
 
 @pytest.mark.parametrize(
     ("state", "stance", "expected_pass"),
-    [("ABSTAINED", "possible", False), ("SUCCEEDED", "not_established", False),
-     ("SUCCEEDED", "possible", True)],
+    [
+        ("ABSTAINED", "possible", False),
+        ("SUCCEEDED", "not_established", False),
+        ("SUCCEEDED", "possible", True),
+    ],
 )
 def test_operator_accuracy_does_not_substitute_numeric_leak_eligibility(
-    state, stance, expected_pass,
+    state,
+    stance,
+    expected_pass,
 ):
     expected = {
         "hypothesis": "suspected_leak",
         "inspection": {"segment_id": "P1", "start_m": 200, "end_m": 600},
     }
     row = {
-        "root_ids": ["root"], "snapshot_id": "snapshot", "state": state,
+        "root_ids": ["root"],
+        "snapshot_id": "snapshot",
+        "state": state,
         "agent": {
             "report": {
-                "completed": True, "physical_decision": "suspected_leak",
-                "inspection": expected["inspection"], "answer": "Published model interpretation.",
+                "completed": True,
+                "physical_decision": "suspected_leak",
+                "inspection": expected["inspection"],
+                "answer": "Published model interpretation.",
                 "interpretation": {
                     "competing_causes": [{"cause": "leak", "stance": stance}],
                 },
@@ -604,7 +842,9 @@ def test_operator_accuracy_does_not_substitute_numeric_leak_eligibility(
         },
     }
     file = {
-        "task_id": "root", "snapshot_id": "snapshot", "inspection": expected["inspection"],
+        "task_id": "root",
+        "snapshot_id": "snapshot",
+        "inspection": expected["inspection"],
     }
     receipt = operator_accuracy_receipt(expected, row, file)
     assert receipt["grounding_acceptance"]
@@ -616,9 +856,15 @@ def test_operator_accuracy_does_not_substitute_numeric_leak_eligibility(
 
 def test_runtime_stored_input_rejects_nested_hidden_truth():
     observations = [
-        {"type": "GENERATION", "input": {"messages": [
-            {"content": json.dumps({"source_truth": {"chainage_m": 425}})},
-        ]}, "output": {"answer": "Possible leak."}},
+        {
+            "type": "GENERATION",
+            "input": {
+                "messages": [
+                    {"content": json.dumps({"source_truth": {"chainage_m": 425}})},
+                ]
+            },
+            "output": {"answer": "Possible leak."},
+        },
         {"type": "TOOL", "input": {"sensor_id": "P1-ST2-A"}, "output": {"pressure_bar": 78.4}},
     ]
     assert not content_evidence(observations, "runtime_agent")["passed"]
@@ -634,27 +880,39 @@ def test_recorded_retry_selection_preserves_failure_denominator(alteration):
 
     cases = [
         {
-            "case_id": f"G{index}", "root_ids": [f"root-{index}"] if index < 4 else [],
+            "case_id": f"G{index}",
+            "root_ids": [f"root-{index}"] if index < 4 else [],
             "state": "FAILED" if index == 3 else "SUCCEEDED",
-            "deterministic_passed": index != 3, "input_hash": f"hash-{index}",
-            "dataset_sha256": f"data-{index}", "generation_id": f"generation-{index}",
+            "deterministic_passed": index != 3,
+            "input_hash": f"hash-{index}",
+            "dataset_sha256": f"data-{index}",
+            "generation_id": f"generation-{index}",
             "external_judge": {"passed": True} if index < 3 else None,
         }
         for index in range(1, 5)
     ]
     previous = {
-        "cases": cases, "qualification_tenant_id": "isolated", "site_id": "northsea",
-        "model_call_accounting_complete": True, "judge_calibrated": True,
-        "model_call_count": {"agent": 25, "external_judge": 8}, "trace_evidence": [],
+        "cases": cases,
+        "qualification_tenant_id": "isolated",
+        "site_id": "northsea",
+        "model_call_accounting_complete": True,
+        "judge_calibrated": True,
+        "model_call_count": {"agent": 25, "external_judge": 8},
+        "trace_evidence": [],
     }
     fresh = deepcopy(cases[2])
     fresh.update(
-        root_ids=["fresh-root"], generation_id="fresh-replay", state="SUCCEEDED",
+        root_ids=["fresh-root"],
+        generation_id="fresh-replay",
+        state="SUCCEEDED",
         deterministic_passed=True,
     )
     retry = {
-        "cases": [fresh], "qualification_tenant_id": "isolated", "site_id": "northsea",
-        "model_call_accounting_complete": True, "trace_evidence": [],
+        "cases": [fresh],
+        "qualification_tenant_id": "isolated",
+        "site_id": "northsea",
+        "model_call_accounting_complete": True,
+        "trace_evidence": [],
         "model_call_count": {"agent": 7, "external_judge": 0},
     }
     if alteration == "tenant":
@@ -685,18 +943,33 @@ def test_zero_agent_recording_receipt_never_borrows_a_calibration_trace():
 
     output = MagicMock()
     report = {
-        "cases": [{
-            "case_id": "G4", "generation_id": "missing-only", "root_ids": [],
-            "snapshot_id": "snapshot", "input_hash": "hash", "dataset_sha256": "data",
-            "state": None, "agent": None,
-        }],
-        "trace_evidence": [{
-            "kind": "external_judge", "trace": {"trace_id": "calibration"},
-            "stored_tree_verified": True, "stored_content": {"passed": True},
-        }],
-        "judge_calibration": [], "passed": True, "run_id": "recorded",
-        "qualification_tenant_id": "isolated", "site_id": "northsea",
-        "model_call_count": {"agent": 0, "external_judge": 0}, "limitations": [],
+        "cases": [
+            {
+                "case_id": "G4",
+                "generation_id": "missing-only",
+                "root_ids": [],
+                "snapshot_id": "snapshot",
+                "input_hash": "hash",
+                "dataset_sha256": "data",
+                "state": None,
+                "agent": None,
+            }
+        ],
+        "trace_evidence": [
+            {
+                "kind": "external_judge",
+                "trace": {"trace_id": "calibration"},
+                "stored_tree_verified": True,
+                "stored_content": {"passed": True},
+            }
+        ],
+        "judge_calibration": [],
+        "passed": True,
+        "run_id": "recorded",
+        "qualification_tenant_id": "isolated",
+        "site_id": "northsea",
+        "model_call_count": {"agent": 0, "external_judge": 0},
+        "limitations": [],
     }
     write_recorded_receipts(output, report)
     receipt = json.loads(output.__truediv__.return_value.write_text.call_args.args[0])
@@ -710,12 +983,15 @@ def test_public_metadata_retains_stored_error_without_credentials(encoding):
     from subsea_copilot.golden_evidence import public_observation_metadata
 
     values = {
-        "error.code": "invalid_judge_output", "observed_model": "test-model",
-        "authorization": "DO_NOT_COPY", "credential.model": "DO_NOT_COPY",
+        "error.code": "invalid_judge_output",
+        "observed_model": "test-model",
+        "authorization": "DO_NOT_COPY",
+        "credential.model": "DO_NOT_COPY",
     }
     metadata = (
         {"attributes." + key: value for key, value in values.items()}
-        if encoding == "flat_otel" else {"attributes": values}
+        if encoding == "flat_otel"
+        else {"attributes": values}
     )
     selected = public_observation_metadata(json.dumps(metadata))
     assert selected == {"error.code": "invalid_judge_output", "observed_model": "test-model"}
@@ -731,8 +1007,13 @@ def test_stored_trace_pages_keep_large_unified_observations_within_capture(monke
 
     trace = "a" * 32
     observations = [
-        {"id": str(index), "traceId": trace, "type": "GENERATION",
-         "input": "x" * 210_000, "output": "checked"}
+        {
+            "id": str(index),
+            "traceId": trace,
+            "type": "GENERATION",
+            "input": "x" * 210_000,
+            "output": "checked",
+        }
         for index in range(10)
     ]
     page_sizes = []
@@ -744,16 +1025,19 @@ def test_stored_trace_pages_keep_large_unified_observations_within_capture(monke
         page_sizes.append(limit)
         start = int(query.get("cursor", ["0"])[0])
         next_start = start + limit
-        payload = json.dumps({
-            "data": observations[start:next_start],
-            "meta": {"cursor": str(next_start) if next_start < len(observations) else None},
-        }).encode()
+        payload = json.dumps(
+            {
+                "data": observations[start:next_start],
+                "meta": {"cursor": str(next_start) if next_start < len(observations) else None},
+            }
+        ).encode()
         yield SimpleNamespace(read=lambda maximum: payload[:maximum])
 
     monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "test-public")
     monkeypatch.setenv("LANGFUSE_SECRET_KEY", "test-secret")
     monkeypatch.setattr(
-        "urllib.request.build_opener", lambda *args: SimpleNamespace(open=open_page),
+        "urllib.request.build_opener",
+        lambda *args: SimpleNamespace(open=open_page),
     )
     actual = fetch_stored_observations(trace)
     assert len(actual) == len(observations)

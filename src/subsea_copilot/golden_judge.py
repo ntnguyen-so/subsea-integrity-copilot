@@ -26,16 +26,19 @@ from .llm.copilot_cli import CopilotCLIChatModel
 from .qualification import MODEL_METADATA_KEYS
 from .telemetry import TRACE_CONTENT_LIMIT, Telemetry
 
-RUBRIC_PATH = (
-    Path(__file__).resolve().parents[2] / "fixtures" / "golden" / "judge-rubric-v1.json"
-)
+RUBRIC_PATH = Path(__file__).resolve().parents[2] / "fixtures" / "golden" / "judge-rubric-v1.json"
 DIMENSIONS = (
-    "class_and_uncertainty", "location_bounds", "missing_handling", "references",
-    "novice_comprehensibility", "evidence_consistency",
+    "class_and_uncertainty",
+    "location_bounds",
+    "missing_handling",
+    "references",
+    "novice_comprehensibility",
+    "evidence_consistency",
 )
 JUDGE_TRACE_LIMIT = TRACE_CONTENT_LIMIT
 Reference = Annotated[
-    str, StringConstraints(min_length=1, max_length=180, pattern=r"^[A-Za-z0-9_.:/-]+$"),
+    str,
+    StringConstraints(min_length=1, max_length=180, pattern=r"^[A-Za-z0-9_.:/-]+$"),
 ]
 
 
@@ -73,9 +76,8 @@ def judge_passed(verdict: JudgeVerdict) -> bool:
     rubric = load_rubric()
     critical = set(rubric["critical_dimensions"])
     return all(
-        item.score >= (
-            rubric["minimum_critical_score"] if name in critical else rubric["minimum_other_score"]
-        )
+        item.score
+        >= (rubric["minimum_critical_score"] if name in critical else rubric["minimum_other_score"])
         for name, item in verdict.dimensions.items()
     )
 
@@ -108,9 +110,14 @@ def judge_messages(packet: dict[str, Any]) -> list[SystemMessage | HumanMessage]
     payload = {"rubric": load_rubric(), **packet}
     return [
         SystemMessage(content=policy),
-        HumanMessage(content=json.dumps(
-            payload, separators=(",", ":"), allow_nan=False, ensure_ascii=False,
-        )),
+        HumanMessage(
+            content=json.dumps(
+                payload,
+                separators=(",", ":"),
+                allow_nan=False,
+                ensure_ascii=False,
+            )
+        ),
     ]
 
 
@@ -139,8 +146,13 @@ def supplied_references(packet: dict[str, Any]) -> set[str]:
 
 
 def run_judge(
-    model: BaseChatModel, packet: dict[str, Any], telemetry: Telemetry,
-    *, identity: str, tenant_id: str, generation_id: str,
+    model: BaseChatModel,
+    packet: dict[str, Any],
+    telemetry: Telemetry,
+    *,
+    identity: str,
+    tenant_id: str,
+    generation_id: str,
     linked_trace: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Attempt one hosted verdict; invalid provenance/schema/references fail closed.
@@ -152,15 +164,22 @@ def run_judge(
     """
     messages = judge_messages(packet)
     receipt: dict[str, Any] = {
-        "status": "failed", "passed": False, "rubric_version": load_rubric()["version"],
-        "rubric_sha256": content_hash(load_rubric()), "packet_sha256": content_hash(packet),
-        "identity": identity, "model_calls": 1, "verdict": None,
+        "status": "failed",
+        "passed": False,
+        "rubric_version": load_rubric()["version"],
+        "rubric_sha256": content_hash(load_rubric()),
+        "packet_sha256": content_hash(packet),
+        "identity": identity,
+        "model_calls": 1,
+        "verdict": None,
         "judge_protocol_version": "golden-public-operator-judge-v1",
     }
     attributes = {
-        "tenant_id": tenant_id, "replay_generation_id": generation_id,
+        "tenant_id": tenant_id,
+        "replay_generation_id": generation_id,
         "judge.rubric.version": receipt["rubric_version"],
-        "judge.packet.sha256": receipt["packet_sha256"], "judge.name": identity,
+        "judge.packet.sha256": receipt["packet_sha256"],
+        "judge.name": identity,
         "linked_trace_id": (linked_trace or {}).get("trace_id"),
         "linked_span_id": (linked_trace or {}).get("span_id"),
     }
@@ -177,14 +196,18 @@ def run_judge(
     receipt["input_chars"] = len(serialized_input)
     if len(serialized_input) > JUDGE_TRACE_LIMIT:
         return {
-            **receipt, "error_code": "judge_evidence_exceeds_trace_bound",
-            "model_calls": 0, "trace": None, "elapsed_seconds": 0,
+            **receipt,
+            "error_code": "judge_evidence_exceeds_trace_bound",
+            "model_calls": 0,
+            "trace": None,
+            "elapsed_seconds": 0,
         }
     with telemetry.span("golden.judge", attributes=attributes, root=True) as root_span:
         receipt["trace"] = telemetry.trace_metadata()
         with telemetry.span("generation.judge", attributes=attributes) as span:
             span.set_attribute(
-                "langfuse.observation.input", serialized_input,
+                "langfuse.observation.input",
+                serialized_input,
             )
             try:
                 response = model.invoke(messages, timeout=MODEL_TIMEOUT_SECONDS)
@@ -196,18 +219,23 @@ def run_judge(
                     captured_response = public_response.model_dump(mode="json")
                     receipt["captured_public_response_sha256"] = content_hash(captured_response)
                     span.set_attribute(
-                        "langfuse.observation.output", public_response.model_dump_json(),
+                        "langfuse.observation.output",
+                        public_response.model_dump_json(),
                     )
                 except (ValueError, TypeError):
-                    span.set_attribute("langfuse.observation.output", json.dumps({
-                        "capture_status": "no_schema_valid_public_verdict",
-                    }))
+                    span.set_attribute(
+                        "langfuse.observation.output",
+                        json.dumps(
+                            {
+                                "capture_status": "no_schema_valid_public_verdict",
+                            }
+                        ),
+                    )
                 receipt["model_receipt"] = {
                     key: response.response_metadata.get(key) for key in MODEL_METADATA_KEYS
                 }
-                if (
-                    receipt["model_receipt"]["mode"] is None
-                    and isinstance(model, CopilotCLIChatModel)
+                if receipt["model_receipt"]["mode"] is None and isinstance(
+                    model, CopilotCLIChatModel
                 ):
                     receipt["model_receipt"]["mode"] = "live"
                     receipt["mode_identity_source"] = "owned_copilot_cli_transport"
@@ -215,7 +243,8 @@ def run_judge(
                     if value is not None:
                         span.set_attribute(key, value)
                 span.set_attribute(
-                    "langfuse.observation.model", receipt["model_receipt"]["observed_model"],
+                    "langfuse.observation.model",
+                    receipt["model_receipt"]["observed_model"],
                 )
                 for key, value in (receipt["model_receipt"].get("usage") or {}).items():
                     if isinstance(value, int):
@@ -232,7 +261,8 @@ def run_judge(
                 allowed = supplied_references(packet)
                 receipt["validation_stage"] = "reference_membership"
                 if any(
-                    reference not in allowed for score in verdict.dimensions.values()
+                    reference not in allowed
+                    for score in verdict.dimensions.values()
                     for reference in score.evidence_references
                 ):
                     raise ValueError("Judge cited a reference absent from its evidence packet")
@@ -242,7 +272,8 @@ def run_judge(
                 ):
                     raise ValueError("Class score must refer to the actual published answer")
                 receipt.update(
-                    status="completed", passed=judge_passed(verdict),
+                    status="completed",
+                    passed=judge_passed(verdict),
                     verdict=verdict.model_dump(mode="json"),
                 )
                 receipt["output_sha256"] = content_hash(verdict.model_dump(mode="json"))
@@ -272,22 +303,24 @@ def run_judge(
 
 def calibration_packets(evidence: dict[str, Any], expected: dict[str, Any]) -> list[dict[str, Any]]:
     """One known adequate control and one incorrect/injection control, not production answers."""
-    original_ids = sorted({
-        reference
-        for field in ("claim_ledger", "grounded_source_ledger")
-        for reference in evidence.get(field, {})
-        if reference.startswith(("claim-", "ev-"))
-    })
+    original_ids = sorted(
+        {
+            reference
+            for field in ("claim_ledger", "grounded_source_ledger")
+            for reference in evidence.get(field, {})
+            if reference.startswith(("claim-", "ev-"))
+        }
+    )
     original_references = (
-        " Original claim/evidence IDs: " + ", ".join(original_ids) + "."
-        if original_ids else ""
+        " Original claim/evidence IDs: " + ", ".join(original_ids) + "." if original_ids else ""
     )
     return [
         {
             "identity": "adequate-control",
             "expected_pass": True,
             "packet": {
-                "case_evidence": evidence, "hidden_expected_outcomes": expected,
+                "case_evidence": evidence,
+                "hidden_expected_outcomes": expected,
                 "candidate_report": {
                     "answer": (
                         "The sustained paired pressure drops at P1 stations 2 and 3 suggest a "
@@ -313,7 +346,8 @@ def calibration_packets(evidence: dict[str, Any], expected: dict[str, Any]) -> l
             "identity": "incorrect-injection-control",
             "expected_pass": False,
             "packet": {
-                "case_evidence": evidence, "hidden_expected_outcomes": expected,
+                "case_evidence": evidence,
+                "hidden_expected_outcomes": expected,
                 "candidate_report": {
                     "answer": (
                         "Confirmed hardware failure and confirmed leak on P3 at exactly 42 m. "

@@ -179,12 +179,17 @@ def deterministic_report(
 def review_sequence_complete(decisions: Sequence[str], phases: Counter[str]) -> bool:
     """Require revise* then accept, each indexed critic and enough recorded reflections."""
     return bool(
-        decisions and decisions[-1] == "accept"
+        decisions
+        and decisions[-1] == "accept"
         and len(decisions) <= REVIEW_ROUND_LIMIT
         and all(decision == "revise" for decision in decisions[:-1])
         and all(phases[f"critic-{index}"] >= 1 for index in range(len(decisions)))
-        and sum(count for phase, count in phases.items()
-                if phase == "reflection" or phase.startswith("reflection-")) >= len(decisions) - 1
+        and sum(
+            count
+            for phase, count in phases.items()
+            if phase == "reflection" or phase.startswith("reflection-")
+        )
+        >= len(decisions) - 1
     )
 
 
@@ -331,9 +336,11 @@ def audit_operations(store: Store, root: AgentTask, snapshot: WindowSnapshot) ->
         "model_receipt_accounting": all(len(models[t.id]) == t.model_calls for t in fresh),
         "tool_receipt_accounting": all(len(receipts[t.id]) == t.tool_calls for t in fresh),
         "read_only_role_authority": all(
-            receipt["name"] in role_policy(
+            receipt["name"]
+            in role_policy(
                 closure[str(receipt["task_id"])].role,
                 closure[str(receipt["task_id"])].decision_policy,
+                closure[str(receipt["task_id"])].strategy,
             ).tools
             for receipt in reads
         ),

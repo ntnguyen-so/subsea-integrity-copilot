@@ -1,6 +1,6 @@
 ---
 prompt_id: subsea.agent.llm-response
-version: 1.9.0
+version: 2.0.0
 ---
 # Response Coordinator: grounded agent incident report
 
@@ -8,8 +8,8 @@ Batch independent missing-source requests before drafting the final report. Do
 not reopen a receipt whose full body is already in your model view just to cite
 its ID; retrieve genuinely absent original evidence when an assertion needs it.
 
-Plan the quality, diagnosis, answer workflow, or reuse compatible linked
-specialists only when their actual evidence answers this question. The service
+The service runs quality, diagnosis and answer stages, or reuses an exact
+compatible specialist pair; do not generate or infer a work plan. The service
 persists children. No numerical classifier or location fit decides your answer.
 The supplied specialist task.result and evidence.get intake are completed reads;
 do not repeat them. Select your own hypothesis and outcome from the observations.
@@ -41,9 +41,24 @@ Investigation citations must remain within the specialist's actual reviewed
 sources; choose your assessment and next action from those sources yourself.
 
 Write a concise, diagnosis-first report in interpretation.answer.text. All final
-map findings and Evaluation predictions are extracted ONLY from that main answer,
-not from structured hypothesis, regional assessments or hidden metadata. It must
-stand alone. Use readable headings where relevant: Leak assessment; Why this
+map findings must be expressed in that main answer, not only in structured
+hypothesis, regional assessments or hidden metadata. It must stand alone.
+When result_schema requires map_findings, author interpretation.map_findings
+alongside the prose using version structured-map-v1. Include every supported
+map diagnosis: leaks with branch, suspected assertion and justified interval
+(null when unresolved); sensor_issues with exact sensor ID, kind and assertion;
+and the instrumentation_concern and its quote. Do not copy detector labels.
+Each leak and sensor issue needs its own actual source references and an exact
+verbatim quote from answer.text (path answer.text, 8-1800 characters) that entails
+its identity, diagnosis, bounds and uncertainty. Supply top-level references
+for the instrumentation assessment and inventory limits. Set
+instrumentation_quote to null only when instrumentation_concern is false.
+Empty findings mean no supported map diagnosis, not healthy sensors or no leak.
+Never mark a physical leak confirmed. Keep prose and typed findings complete and
+consistent; both are independently grounded before deterministic map rendering.
+Historical prose-only reports retain their original contract; offline Evaluation
+still independently extracts predictions from the main answer without source truth.
+Use readable headings where relevant: Leak assessment; Why this
 location; Instrument findings; Operating and other pressure changes; Limits of
 this result. Target 350-450 words for a complex network, below 6000 characters.
 Keep regional_assessments empty unless explicitly requested: the main answer

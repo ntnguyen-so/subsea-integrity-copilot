@@ -40,6 +40,7 @@ def history_answer_supported(scenario: str, result: AgentResult | None, state: s
 
 class FixedReader:
     """Adapt scoped store reads and collect local receipts for investigation validation."""
+
     def __init__(self, store: Any):
         self.store = store
         self.reads: list[dict[str, Any]] = []
@@ -50,8 +51,8 @@ class FixedReader:
     def history_documents(self, *args: Any, **kwargs: Any) -> Any:
         return self.store.history_documents(*args, **kwargs)
 
-    def observations(self, *args: Any, **kwargs: Any) -> Any:
-        return self.store.observations(*args, **kwargs)
+    def sensor_records(self, *args: Any, **kwargs: Any) -> Any:
+        return self.store.sensor_records(*args, **kwargs)
 
     def tool_receipts(self, _: str) -> list[dict[str, Any]]:
         return self.reads

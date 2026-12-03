@@ -1,6 +1,7 @@
 """Run only against explicitly configured, independently owned PostgreSQL roles."""
 
 import os
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -14,6 +15,7 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from subsea_copilot import store as store_module
+from subsea_copilot.budgets import ROOT_DEADLINE_SECONDS, TASK_LEASE_SECONDS
 from subsea_copilot.config import Settings
 from subsea_copilot.contracts import (
     AgentResult,
@@ -27,6 +29,8 @@ from subsea_copilot.contracts import (
     WindowSnapshot,
     utc_now,
 )
+from subsea_copilot.ingest import normalize_records
+from subsea_copilot.knowledge import KnowledgePacket
 from subsea_copilot.store import (
     BudgetExceeded,
     Conflict,
@@ -36,6 +40,7 @@ from subsea_copilot.store import (
     Store,
     migrate,
 )
+from subsea_copilot.synthetic import generate_scenario
 
 pytestmark = pytest.mark.integration
 
@@ -149,6 +154,211 @@ def root(store: Store, id: str = "root", **updates: object) -> AgentTask:
     }
     values.update(updates)
     return AgentTask.model_validate(values)
+
+
+def test_replay_creation_retries_return_current_state_without_duplicate_events(
+    store: Store,
+) -> None:
+    proposal = ReplaySession(id="retry", tenant_id=store.tenant_id, scenario="S1")
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = list(workers.map(store.create_replay, [proposal, proposal]))
+    assert results == [proposal, proposal]
+    current = store.save_replay(proposal.model_copy(update={"clock_seconds": 5, "speed": 5}))
+    cursor = store.newest_event_id(proposal.id)
+    retry = proposal.model_copy(update={"created_at": utc_now(), "updated_at": utc_now()})
+    assert store.create_replay(retry) == current
+    assert store.newest_event_id(proposal.id) == cursor
+    with pytest.raises(Conflict, match="idempotency_conflict"):
+        store.create_replay(retry.model_copy(update={"seed": proposal.seed + 1}))
+    assert store.get_replay(proposal.id) == current
+
+
+def test_default_task_lease_allows_recovery_before_the_root_deadline(store: Store) -> None:
+    replay(store)
+    store.save_window(window(store))
+    admitted = store.create_task(
+        root(store, deadline=utc_now() + timedelta(seconds=ROOT_DEADLINE_SECONDS))
+    )
+    claimed = store.claim_task("default-worker")
+    assert claimed and claimed.lease_expires_at
+    assert claimed.lease_expires_at < admitted.deadline
+    assert claimed.lease_expires_at <= utc_now() + timedelta(seconds=TASK_LEASE_SECONDS)
+    assert claimed.deadline == admitted.deadline
+
+
+def test_lease_renewal_preserves_business_versions_spend_and_fencing(store: Store) -> None:
+    replay(store)
+    store.save_window(window(store))
+    store.create_task(root(store))
+    claimed = store.claim_task("renewing-worker", ttl_seconds=1)
+    assert claimed and claimed.lease_token
+    spent = store.reserve_tool_call(claimed.id, claimed.lease_token, 5)
+    store.record_tool_call(
+        claimed.id, "saved-read", "coverage", {}, {"coverage": 0}, lease_token=claimed.lease_token
+    )
+    store.renew_task_lease(claimed.id, claimed.lease_token, ttl_seconds=2)
+    renewed = store.get_task(claimed.id)
+    assert renewed.version == spent.version
+    assert renewed.tool_calls == spent.tool_calls == 1
+    assert renewed.model_calls == spent.model_calls == 0
+    assert renewed.deadline == spent.deadline
+    assert renewed.lease_expires_at > spent.lease_expires_at
+    with pytest.raises(Conflict):
+        with store._tx(action="renew", token=claimed.lease_token) as conn:
+            store._update_task(conn, renewed.model_copy(update={"tool_calls": 0}))
+    saved = store.save_task(spent.model_copy(update={"plan": ["answer"]}))
+    assert saved.lease_expires_at == renewed.lease_expires_at
+    time.sleep(2.05)
+    with pytest.raises(Conflict, match="stale_lease"):
+        store.renew_task_lease(claimed.id, claimed.lease_token)
+    reclaimed = store.claim_task("replacement-worker", ttl_seconds=2)
+    assert reclaimed and reclaimed.lease_token != claimed.lease_token
+    assert reclaimed.tool_calls == 1
+    assert [row["call_id"] for row in store.tool_receipts(claimed.id)] == ["saved-read"]
+    with pytest.raises(Conflict, match="stale_lease"):
+        store.renew_task_lease(claimed.id, claimed.lease_token)
+    store.save_task(reclaimed.model_copy(update={"state": "ABSTAINED"}))
+    with pytest.raises(Conflict, match="stale_lease"):
+        store.renew_task_lease(reclaimed.id, reclaimed.lease_token)
+
+
+def test_heartbeat_keeps_blocking_work_owned_without_changing_business_state(
+    store: Store, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from subsea_copilot.runtime import workflow
+
+    replay(store)
+    store.save_window(window(store))
+    store.create_task(root(store))
+    claimed = store.claim_task("blocking-worker", ttl_seconds=1)
+    assert claimed and claimed.lease_token
+    monkeypatch.setattr(workflow, "TASK_LEASE_SECONDS", 1)
+    original_renew = store.renew_task_lease
+    attempts = 0
+
+    def interrupted_renew(*args: object, **kwargs: object) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise psycopg.OperationalError("Simulated transient database interruption")
+        original_renew(*args, **kwargs)
+
+    monkeypatch.setattr(store, "renew_task_lease", interrupted_renew)
+    service = workflow.AgentService(store, lambda *_: None, None, None)
+    with service._maintain_task_lease(claimed):
+        for _ in range(3):
+            time.sleep(0.7)
+            assert store.claim_task("competing-worker") is None
+        current = store.get_task(claimed.id)
+        assert current.version == claimed.version
+        assert current.deadline == claimed.deadline
+        assert current.lease_expires_at > claimed.lease_expires_at
+        completed = store.save_task(claimed.model_copy(update={"state": "ABSTAINED"}))
+    assert not any(
+        thread.name == f"lease-{claimed.id}" and thread.is_alive()
+        for thread in threading.enumerate()
+    )
+    assert attempts > 1
+    assert "retrying while ownership is live" in caplog.text
+    assert store.get_task(claimed.id) == completed
+
+
+@pytest.mark.parametrize("schema", [None, "structured-map-v1"])
+def test_report_schema_is_pinned_and_inherited(store: Store, schema: str | None) -> None:
+    replay(store)
+    store.save_window(window(store))
+    created = store.create_task(root(store, response_protocol="engineer-v2", report_schema=schema))
+    claimed = store.claim_task("report-worker")
+    assert claimed and claimed.id == created.id and claimed.lease_token
+    changed = "structured-map-v1" if schema is None else None
+    altered = claimed.model_copy(update={"report_schema": changed})
+    with pytest.raises(Conflict, match="task_identity_conflict"):
+        store.save_task(altered, lease_token=claimed.lease_token)
+    with pytest.raises(Conflict, match="task_identity_conflict"):
+        with store._tx(token=claimed.lease_token) as conn:
+            store._update_task(conn, altered)
+    assert store.get_task(created.id).report_schema == schema
+    child = root(
+        store,
+        "child",
+        root_id=created.id,
+        parent_id=created.id,
+        role="sensor_quality",
+        deadline=created.deadline,
+        response_protocol=created.response_protocol,
+        report_schema=changed,
+    )
+    with pytest.raises(Conflict, match="task_identity_conflict"):
+        store.create_child(child, 0, lease_token=claimed.lease_token)
+    with pytest.raises(Conflict, match="task_identity_conflict"):
+        with store._tx(token=claimed.lease_token) as conn:
+            store._insert_task(conn, child, step_index=0, plan_revision=1)
+    assert len(store.list_tasks(created.generation_id)) == 1
+    saved = store.create_child(
+        child.model_copy(update={"report_schema": schema}), 0, lease_token=claimed.lease_token
+    )
+    assert saved.report_schema == schema
+
+
+@pytest.mark.parametrize("controlled", [False, True])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"source_version": "pressure-v3"},
+        {"investigation_context_policy": "early-pressure-context-v3"},
+    ],
+)
+def test_replay_updates_preserve_source_and_investigation_policy(
+    store: Store, controlled: bool, changes: dict[str, str]
+) -> None:
+    session = replay(store)
+    cursor = store.newest_event_id(session.id)
+    changed = session.model_copy(update=changes)
+    with pytest.raises(Conflict, match="generation_identity_conflict"):
+        if controlled:
+            store.save_controlled_replay(changed, "invalid", "invalid-hash", session.version)
+        else:
+            store.save_replay(changed)
+    assert store.get_replay(session.id) == session
+    assert store.newest_event_id(session.id) == cursor
+    assert not store.replay_control_applied(session.id, "invalid", "invalid-hash")
+
+
+def test_concurrent_retries_share_pinned_knowledge_identity(store: Store) -> None:
+    replay(store)
+    store.save_window(window(store))
+    packet = KnowledgePacket(
+        version="knowledge-" + "a" * 64,
+        authority="advisory_only",
+        selected_at=utc_now(),
+        site_id=store.site_id,
+        pack_version="pack-v1",
+        cards=[],
+        excluded={},
+    )
+    later = packet.model_copy(update={"selected_at": packet.selected_at + timedelta(seconds=1)})
+    proposed = [
+        root(store, "first", idempotency_key="same-question", knowledge_packet=packet),
+        root(store, "retry", idempotency_key="same-question", knowledge_packet=later),
+    ]
+    ready = Event()
+
+    def admit(task: AgentTask) -> AgentTask:
+        assert ready.wait(5)
+        return store.create_task(task)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(admit, task) for task in proposed]
+        ready.set()
+        saved = [future.result(timeout=10) for future in futures]
+    assert saved[0].id == saved[1].id
+    assert len(store.list_tasks("generation")) == 1
+
+    changed = later.model_copy(update={"version": "knowledge-" + "b" * 64})
+    with pytest.raises(Conflict, match="idempotency_conflict"):
+        store.create_task(
+            root(store, "changed", idempotency_key="same-question", knowledge_packet=changed)
+        )
 
 
 def test_real_roles_forced_tenant_site_and_checkpoint_boundary(
@@ -290,6 +500,69 @@ def test_observation_preparation_does_not_hold_generation_fence(
     assert store.observations("generation") == [record]
 
 
+def test_sensor_records_scope_work_without_hiding_conflicts_or_future_arrivals(
+    store: Store,
+) -> None:
+    replay(store)
+    dataset = generate_scenario("S1", 2026, duration_seconds=120)
+    at = dataset.epoch
+    first = dataset.records[0].model_copy(
+        update={
+            "observed_at": (at + timedelta(seconds=10)).isoformat(),
+            "received_at": (at + timedelta(seconds=10)).isoformat(),
+            "source_record_id": "shared",
+        }
+    )
+    other_sensor = next(
+        sensor.id for sensor in dataset.pack.sensors if sensor.id != first.sensor_id
+    )
+    conflict = first.model_copy(
+        update={
+            "sensor_id": other_sensor,
+            "observed_at": (at + timedelta(seconds=80)).isoformat(),
+            "received_at": (at + timedelta(seconds=90)).isoformat(),
+        }
+    )
+    unrelated = first.model_copy(
+        update={"sensor_id": other_sensor, "source_record_id": "unrelated"}
+    )
+    future = first.model_copy(
+        update={
+            "source_record_id": "future",
+            "received_at": (at + timedelta(seconds=110)).isoformat(),
+        }
+    )
+    store.save_observations(
+        "generation", normalize_records([first, conflict, unrelated, future], dataset.pack)
+    )
+    start, end = at + timedelta(seconds=5), at + timedelta(seconds=15)
+    before = store.sensor_records(
+        "generation", first.sensor_id, start, end, at + timedelta(seconds=15)
+    )
+    assert before == [first]
+    assert normalize_records(before, dataset.pack)[0].validity == "usable"
+    group = [first.sensor_id, other_sensor]
+    grouped_before = store.sensor_records(
+        "generation", group, start, end, at + timedelta(seconds=15)
+    )
+    assert len(grouped_before) == 2
+    assert first in grouped_before and unrelated in grouped_before
+    after = store.sensor_records(
+        "generation", first.sensor_id, start, end, at + timedelta(seconds=100)
+    )
+    assert {row.sensor_id for row in after} == {first.sensor_id, other_sensor}
+    assert len(after) == 2
+    checked = normalize_records(after, dataset.pack)
+    assert all(row.validity == "conflicted" for row in checked)
+    assert [row for row in checked if row.sensor_id == first.sensor_id][0].original == first
+    grouped_after = store.sensor_records(
+        "generation", group, start, end, at + timedelta(seconds=100)
+    )
+    assert len(grouped_after) == 3
+    assert all(row in grouped_after for row in [first, conflict, unrelated])
+    assert future not in grouped_after
+
+
 def test_observation_chunks_release_generation_fence_and_retry_idempotently(
     store: Store, settings: Settings
 ) -> None:
@@ -419,12 +692,17 @@ def test_fenced_leases_children_and_call_receipts(store: Store, settings: Settin
         store.reserve_model_call(created.id, stale_token, 3)
     with pytest.raises(Conflict):
         store.record_task_event(
-            created.id, stale_token, "validation.rejected", {"code": "stale-validator"},
+            created.id,
+            stale_token,
+            "validation.rejected",
+            {"code": "stale-validator"},
         )
     token = reclaimed.lease_token
     assert token
     store.record_task_event(
-        created.id, token, "validation.rejected",
+        created.id,
+        token,
+        "validation.rejected",
         {"code": "structure", "issues": [{"path": ["limitations"]}]},
     )
     assert store.task_harness_events(created.id)[0].payload["code"] == "structure"
@@ -497,6 +775,49 @@ def test_fenced_leases_children_and_call_receipts(store: Store, settings: Settin
     with pytest.raises(Conflict):
         store.record_tool_call(created.id, "stale-tool", "coverage", {}, {}, lease_token=token)
     assert settings.database_dsn
+
+
+@pytest.mark.parametrize("entry", ["child_completion", "waiting_save", "existing_child"])
+def test_completed_child_handoffs_preserve_parent_lease_lifecycle(store: Store, entry: str) -> None:
+    replay(store)
+    store.save_window(window(store))
+    created = store.create_task(root(store))
+    claimed = store.claim_task("coordinator")
+    assert claimed and claimed.lease_token
+    child = root(
+        store,
+        "child",
+        root_id=created.id,
+        parent_id=created.id,
+        role="sensor_quality",
+        deadline=created.deadline,
+    )
+    store.create_child(child, 0, lease_token=claimed.lease_token)
+    specialist = store.claim_task("specialist")
+    assert specialist and specialist.id == child.id and specialist.lease_token
+    store.save_task(
+        specialist.model_copy(update={"state": "ABSTAINED"}),
+        lease_token=specialist.lease_token,
+    )
+    if entry != "child_completion":
+        claimed = store.claim_task("coordinator")
+        assert claimed and claimed.id == created.id and claimed.lease_token
+        if entry == "waiting_save":
+            store.save_task(
+                claimed.model_copy(update={"state": "WAITING_ON_CHILD"}),
+                lease_token=claimed.lease_token,
+            )
+        else:
+            reused = store.create_child(child, 0, lease_token=claimed.lease_token)
+            assert reused == store.get_task(child.id)
+    resumed = store.get_task(created.id)
+    if entry == "existing_child":
+        assert resumed == claimed
+    else:
+        assert resumed.state == "QUEUED"
+        assert resumed.lease_token is None and resumed.lease_expires_at is None
+    assert resumed.deadline == created.deadline
+    assert store.get_task(child.id).state == "ABSTAINED"
 
 
 def test_atomic_event_cursor_and_pool_concurrency(store: Store) -> None:
@@ -600,6 +921,61 @@ def test_persisted_admission_and_role_budget(store: Store) -> None:
                 idempotency_key="cooldown",
             )
         )
+
+
+def test_investigator_strategy_and_root_budgets_are_database_enforced(store: Store) -> None:
+    replay(store)
+    store.save_window(window(store))
+    created = store.create_task(
+        root(
+            store,
+            strategy="investigator-v1",
+            decision_policy="llm-diagnosis-v1",
+            response_protocol="engineer-v2",
+        )
+    )
+    claimed = store.claim_task("investigator-worker")
+    assert claimed and claimed.id == created.id and claimed.lease_token
+    token = claimed.lease_token
+    # Bypass Store's identity/child checks to exercise PostgreSQL's own guards.
+    with pytest.raises(ScopeError):
+        with store._tx(token=token) as conn:
+            store._update_task(
+                conn,
+                claimed.model_copy(update={"strategy": "specialists-v1"}),
+            )
+    with pytest.raises(ScopeError):
+        with store._tx(token=token) as conn:
+            conn.execute(
+                "UPDATE subsea.tasks SET payload=jsonb_set(payload,'{strategy}','null'),"
+                "version=version+1 WHERE id=%s",
+                (created.id,),
+            )
+    with pytest.raises(ScopeError):
+        with store._tx(token=token) as conn:
+            store._insert_task(
+                conn,
+                root(
+                    store,
+                    "forbidden-child",
+                    root_id=created.id,
+                    parent_id=created.id,
+                    role="sensor_quality",
+                    deadline=created.deadline,
+                ),
+                step_index=0,
+                plan_revision=0,
+            )
+    for _ in range(30):
+        claimed = store.reserve_model_call(created.id, token, 99)
+    with pytest.raises(BudgetExceeded):
+        store.reserve_model_call(created.id, token, 99)
+    for _ in range(54):
+        claimed = store.reserve_tool_call(created.id, token, 99)
+    with pytest.raises(BudgetExceeded):
+        store.reserve_tool_call(created.id, token, 99)
+    saved = store.get_task(created.id)
+    assert (saved.model_calls, saved.tool_calls) == (30, 54)
 
 
 def test_root_queue_and_manual_admission_are_database_enforced(store: Store) -> None:
@@ -716,10 +1092,16 @@ def test_investigation_claim_is_scoped_to_root_and_its_children(store: Store) ->
     assert claimed and claimed.id == second.id and claimed.lease_token
     child = store.create_child(
         root(
-            store, "second-quality", root_id=second.id, parent_id=second.id,
-            role="sensor_quality", purpose="assess_sensor_health", deadline=claimed.deadline,
+            store,
+            "second-quality",
+            root_id=second.id,
+            parent_id=second.id,
+            role="sensor_quality",
+            purpose="assess_sensor_health",
+            deadline=claimed.deadline,
         ),
-        0, lease_token=claimed.lease_token,
+        0,
+        lease_token=claimed.lease_token,
     )
     selected = store.claim_task("second-worker", root_id=second.id)
     assert selected and selected.id == child.id

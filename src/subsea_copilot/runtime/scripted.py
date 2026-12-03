@@ -1,6 +1,6 @@
 """Offline contract transport, not evidence of live reasoning or model quality.
 
-Bound context and scoped tool outputs drive deterministic plan/read/result
+Bound context and scoped tool outputs drive deterministic stage/read/result
 fixtures through the real graph contracts. Scripted critiques deliberately
 recognize fixture language; neither these verdicts nor heuristic history labels
 measure semantic reasoning, provider availability or production reliability.
@@ -27,13 +27,15 @@ def decoded_output(content: str) -> dict[str, Any]:
     output: dict[str, Any] = json.loads(content)
     value = output.get("result")
     if isinstance(value, dict) and value.get("encoding") in {
-        "columnar-comparison-v1", "columnar-shared-comparison-v2",
+        "columnar-comparison-v1",
+        "columnar-shared-comparison-v2",
     }:
         output = {**output, "result": {**value, "sensors": comparison_sensors(value)}}
     elif isinstance(value, dict) and value.get("encoding") == "columnar-documents-v1":
         output = {**output, "result": {**value, "documents": comparison_documents(value)}}
     elif isinstance(value, dict) and value.get("encoding") in {
-        "referenced-evidence-v1", "columnar-referenced-evidence-v2",
+        "referenced-evidence-v1",
+        "columnar-referenced-evidence-v2",
         "columnar-shared-referenced-evidence-v3",
     }:
         output = {**output, "result": expanded_evidence(value)}
@@ -52,6 +54,7 @@ def decoded_output(content: str) -> dict[str, Any]:
 
 class ScriptedChatModel(BaseChatModel):
     """Exercise orchestration and acceptance contracts without provider inference."""
+
     role: str
     bound_schemas: list[dict[str, Any]] = Field(default_factory=list)
 
@@ -86,6 +89,16 @@ class ScriptedChatModel(BaseChatModel):
                     "Are the operating records complete for the incident?",
                     "Could the affected instruments share a communication or power failure?",
                 }
+                if identifier == "map_findings":
+                    findings = json.loads(paragraph["text"])
+                    answer = context["candidate_paragraphs"].get("answer", {})
+                    answer_text = answer.get("text", paragraph.get("answer_text", ""))
+                    supported = (
+                        answer_text.startswith("Offline contract example:")
+                        and not findings["leaks"]
+                        and not findings["sensor_issues"]
+                        and not findings["instrumentation_concern"]
+                    )
                 reference = (
                     next(iter(sources))
                     if identifier.startswith("question:")
@@ -124,17 +137,28 @@ class ScriptedChatModel(BaseChatModel):
             )
             return ChatResult(generations=[ChatGeneration(message=critic_message)])
         if context["phase"] == "reflection":
-            revised_interpretation = {"revisions": [
-                {
-                    "paragraph_id": identifier,
-                    "text": (
-                        "Offline contract example: review the cited measurements and records; "
-                        "physical causes remain unconfirmed."
-                    ) if not identifier.startswith("question:") else paragraph["text"],
-                    "references": paragraph["references"],
-                }
-                for identifier, paragraph in context["revision_targets"].items()
-            ]}
+            revised_interpretation = {
+                "revisions": [
+                    (
+                        {
+                            "paragraph_id": identifier,
+                            "map_findings": json.loads(paragraph["text"]),
+                        }
+                        if identifier == "map_findings"
+                        else {
+                            "paragraph_id": identifier,
+                            "text": (
+                                "Offline contract example: review the cited measurements "
+                                "and records; physical causes remain unconfirmed."
+                            )
+                            if not identifier.startswith("question:")
+                            else paragraph["text"],
+                            "references": paragraph["references"],
+                        }
+                    )
+                    for identifier, paragraph in context["revision_targets"].items()
+                ]
+            }
             return ChatResult(
                 generations=[
                     ChatGeneration(
@@ -166,45 +190,7 @@ class ScriptedChatModel(BaseChatModel):
                         for entry in data["application_intake"]
                     )
         history_action, history_review = self._history_action(messages, tool_outputs, context)
-        if context["phase"] == "plan":
-            question = context["question"].lower()
-            needs_diagnosis = (
-                any(
-                    word in question
-                    for word in (
-                        "cause",
-                        "leak",
-                        "where",
-                        "location",
-                        "happen",
-                        "diagnos",
-                        "event",
-                        "evidence",
-                        "unknown",
-                    )
-                )
-                or context.get("requires_location", False)
-            )
-            compatible_tasks = context["compatible_tasks"]
-            needs_diagnosis |= bool(context.get("history_version"))
-            has_diagnosis = any(t["role"] == "event_diagnosis" for t in compatible_tasks)
-            if any(word in question for word in ("summary", "summarize", "saved", "reuse")):
-                needs_diagnosis = has_diagnosis
-            needs_diagnosis |= bool(context.get("history_version"))
-            reuse_ids = []
-            if compatible_tasks and (not needs_diagnosis or has_diagnosis):
-                steps = ["reuse", "answer"]
-                reuse_ids = [
-                    t["id"]
-                    for t in compatible_tasks
-                    if needs_diagnosis or t["role"] == "sensor_quality"
-                ]
-            elif needs_diagnosis:
-                steps = ["quality", "diagnosis", "answer"]
-            else:
-                steps = ["quality", "answer"]
-            message = AIMessage(content=json.dumps({"steps": steps, "reuse_task_ids": reuse_ids}))
-        elif history_action is not None:
+        if history_action is not None:
             message = history_action
         elif not tool_outputs:
             requests = []
@@ -254,7 +240,11 @@ class ScriptedChatModel(BaseChatModel):
                     inherited_limits.update(data["result"]["limitations"])
                     if data["result"].get("investigation") is not None:
                         inherited_review = data["result"]["investigation"]
-            if self.role == "operator_response" and not context.get("baseline"):
+            if (
+                self.role == "operator_response"
+                and not context.get("baseline")
+                and context.get("strategy") != "investigator-v1"
+            ):
                 ledger = {k: c for k, c in ledger.items() if k in child_claims}
             must_abstain = child_abstained or (
                 context["result_schema"]["properties"]["outcome"].get("const")
@@ -300,7 +290,7 @@ class ScriptedChatModel(BaseChatModel):
                 if self.role == "operator_response"
                 else [],
                 "investigation": history_review
-                if self.role == "event_diagnosis"
+                if self.role == "event_diagnosis" or context.get("strategy") == "investigator-v1"
                 else inherited_review,
             }
             if (
@@ -367,6 +357,20 @@ class ScriptedChatModel(BaseChatModel):
                         "Could the affected instruments share a communication or power failure?",
                     ],
                 }
+                if context.get("report_schema") == "structured-map-v1" or "map_findings" in (
+                    context["result_schema"]
+                    .get("$defs", {})
+                    .get("EngineerInterpretation", {})
+                    .get("required", [])
+                ):
+                    interpretation["map_findings"] = {
+                        "version": "structured-map-v1",
+                        "leaks": [],
+                        "sensor_issues": [],
+                        "instrumentation_concern": False,
+                        "instrumentation_quote": None,
+                        "references": references,
+                    }
                 comparisons = [
                     comparison
                     for output in tool_outputs
@@ -409,43 +413,60 @@ class ScriptedChatModel(BaseChatModel):
     ) -> tuple[AIMessage | None, dict[str, Any] | None]:
         """Script bounded search/read/compare follow-ups for history-enabled fixture tasks."""
         if (
-            self.role != "event_diagnosis"
-            or context["phase"] == "plan"
-            or not context.get("history_version")
-        ):
+            self.role != "event_diagnosis" and context.get("strategy") != "investigator-v1"
+        ) or not context.get("history_version"):
             return None, None
-        runtime = next((
-            json.loads(message.content.removeprefix(RUNTIME_ENVELOPE))
-            for message in messages
-            if isinstance(message, SystemMessage) and isinstance(message.content, str)
-            and message.content.startswith(RUNTIME_ENVELOPE)
-        ), {})
+        runtime: dict[str, Any] = next(
+            (
+                json.loads(message.content.removeprefix(RUNTIME_ENVELOPE))
+                for message in messages
+                if isinstance(message, SystemMessage)
+                and isinstance(message.content, str)
+                and message.content.startswith(RUNTIME_ENVELOPE)
+            ),
+            {},
+        )
         references = runtime.get("history_reference_ids") or {}
         archives = [
-            reference for message in messages
-            if isinstance(message, HumanMessage) and isinstance(message.content, str)
+            reference
+            for message in messages
+            if isinstance(message, HumanMessage)
+            and isinstance(message.content, str)
             and '"archived_receipts":' in message.content
             for reference in json.loads(message.content)["archived_receipts"]
         ]
         data = [output.get("result") or {} for output in outputs]
         dependency = next((entry for entry in archives if entry["tool"] == "task.result"), None)
         if (
-            context.get("decision_policy") == "llm-diagnosis-v1" and dependency
+            context.get("decision_policy") == "llm-diagnosis-v1"
+            and dependency
             and not any("task_id" in row and "result" in row for row in data)
         ):
-            return AIMessage(content="", tool_calls=[{
-                "id": uuid4().hex, "name": "evidence.get",
-                "args": {
-                    **context["scope"], "ids": [], "receipt_id": dependency["receipt_id"],
-                },
-            }]), None
+            return AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": uuid4().hex,
+                        "name": "evidence.get",
+                        "args": {
+                            **context["scope"],
+                            "ids": [],
+                            "receipt_id": dependency["receipt_id"],
+                        },
+                    }
+                ],
+            ), None
         if (
-            context.get("decision_policy") == "llm-diagnosis-v1" and archives
-            and references.get("document_ids") and references.get("comparison_call_ids")
+            context.get("decision_policy") == "llm-diagnosis-v1"
+            and archives
+            and references.get("document_ids")
+            and references.get("comparison_call_ids")
         ):
             # Compaction retains read identities, not enough content for causal fixture rules.
             return None, {
-                "assessment": "unresolved", **references, "next_action": "human_review",
+                "assessment": "unresolved",
+                **references,
+                "next_action": "human_review",
             }
         assessment: dict[str, Any] = next(
             (row["assessment"] for row in data if "assessment" in row), {}
@@ -550,7 +571,8 @@ class ScriptedChatModel(BaseChatModel):
                     key = sensor["id"].rsplit("-", 1)[0]
                 else:
                     support = next(
-                        (item for item in sensors if item.get("event_support", False)), None,
+                        (item for item in sensors if item.get("event_support", False)),
+                        None,
                     )
                     if support and sensor["segment_id"] != support["segment_id"]:
                         continue
@@ -584,14 +606,17 @@ class ScriptedChatModel(BaseChatModel):
         approved = [doc for doc in read_docs if doc["admissible"]]
         # These 0.2-bar/60%-coverage rules mirror legacy fixture checks, not live LLM policy.
         operating = any(
-            len({
-                sensor["segment_id"]
-                for sensor in comparison["sensors"]
-                if sensor["change_bar"] is not None
-                and abs(sensor["change_bar"]) >= 0.2
-                and sensor["before_usable"] >= sensor["before_expected"] * 0.6
-                and sensor["after_usable"] >= sensor["after_expected"] * 0.6
-            }) >= 2
+            len(
+                {
+                    sensor["segment_id"]
+                    for sensor in comparison["sensors"]
+                    if sensor["change_bar"] is not None
+                    and abs(sensor["change_bar"]) >= 0.2
+                    and sensor["before_usable"] >= sensor["before_expected"] * 0.6
+                    and sensor["after_usable"] >= sensor["after_expected"] * 0.6
+                }
+            )
+            >= 2
             and any(
                 doc["type"] == "operation"
                 and comparison["start_seconds"]

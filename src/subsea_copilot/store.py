@@ -26,12 +26,14 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 from pydantic import JsonValue
 
+from .budgets import TASK_LEASE_SECONDS
 from .contracts import (
     AgentTask,
     CanonicalObservation,
     ConsoleEvent,
     Contract,
     MonitoringEpisode,
+    RawRecord,
     ReplaySession,
     WindowSnapshot,
     content_hash,
@@ -40,6 +42,18 @@ from .contracts import (
 
 T = TypeVar("T", bound=Contract)
 TERMINAL = frozenset({"SUCCEEDED", "ABSTAINED", "FAILED", "CANCELLED"})
+REPLAY_SOURCE_FIELDS = (
+    "scenario",
+    "source_version",
+    "seed",
+    "epoch",
+    "duration_seconds",
+    "mode",
+    "workflow",
+    "pause_on_anomaly",
+    "investigation_context_seconds",
+    "investigation_context_policy",
+)
 
 
 def history_search_query(query: str) -> str:
@@ -310,11 +324,13 @@ class Store:
         return ConsoleEvent.model_validate(row)
 
     def create_replay(self, session: ReplaySession) -> ReplaySession:
+        """Return current controls on retry only when the immutable creation inputs match."""
         self._scope(session)
         with self._tx() as conn:
-            conn.execute(
+            inserted = conn.execute(
                 "INSERT INTO subsea.replays (tenant_id,site_id,id,payload,version)"
-                " VALUES (%s,%s,%s,%s,%s)",
+                " VALUES (%s,%s,%s,%s,%s)"
+                " ON CONFLICT (tenant_id,site_id,id) DO NOTHING RETURNING id",
                 (
                     self.tenant_id,
                     self.site_id,
@@ -322,7 +338,15 @@ class Store:
                     Jsonb(session.model_dump(mode="json")),
                     session.version,
                 ),
-            )
+            ).fetchone()
+            if inserted is None:
+                previous = self._get(conn, "replays", session.id, ReplaySession, lock=True)
+                if any(
+                    getattr(previous, field) != getattr(session, field)
+                    for field in REPLAY_SOURCE_FIELDS
+                ):
+                    raise Conflict("idempotency_conflict")
+                return previous
             self._event(conn, session.id, "replay.state", session.model_dump(mode="json"))
         return session
 
@@ -338,7 +362,9 @@ class Store:
             ]
 
     def recorded_investigations(
-        self, replay: ReplaySession, pack_version: str,
+        self,
+        replay: ReplaySession,
+        pack_version: str,
     ) -> list[dict[str, Any]]:
         self._scope(replay)
         with self._tx(read=True) as conn:
@@ -361,12 +387,21 @@ class Store:
                     AND w.payload->>'pack_version'=%s
                 ORDER BY w.end_seconds, t.payload->>'created_at'
                 """,
-                (replay.scenario, replay.seed, replay.source_version, replay.epoch,
-                 replay.duration_seconds, pack_version),
+                (
+                    replay.scenario,
+                    replay.seed,
+                    replay.source_version,
+                    replay.epoch,
+                    replay.duration_seconds,
+                    pack_version,
+                ),
             ).fetchall()
 
     def list_monitor_replays(
-        self, source_version: str, hop_seconds: int, lateness_seconds: int,
+        self,
+        source_version: str,
+        hop_seconds: int,
+        lateness_seconds: int,
         unavailable_dispatch: Sequence[str],
     ) -> list[ReplaySession]:
         with self._tx(read=True) as conn:
@@ -412,8 +447,13 @@ class Store:
                 )
                 ORDER BY r.id
                 """,
-                (source_version, lateness_seconds, hop_seconds, hop_seconds,
-                 list(unavailable_dispatch)),
+                (
+                    source_version,
+                    lateness_seconds,
+                    hop_seconds,
+                    hop_seconds,
+                    list(unavailable_dispatch),
+                ),
             )
             return [ReplaySession.model_validate(row["payload"]) for row in rows]
 
@@ -423,48 +463,38 @@ class Store:
         self._scope(session)
         with self._tx() as conn:
             previous = self._generation(conn, session.id)
-            if previous.version != (
-                session.version if expected_version is None else expected_version
-            ):
-                raise Conflict("version_conflict")
-            if (
-                previous.scenario,
-                previous.seed,
-                previous.epoch,
-                previous.created_at,
-                previous.duration_seconds,
-                previous.mode,
-                previous.workflow,
-                previous.pause_on_anomaly,
-                previous.investigation_context_seconds,
-                previous.investigation_context_policy,
-            ) != (
-                session.scenario,
-                session.seed,
-                session.epoch,
-                session.created_at,
-                session.duration_seconds,
-                session.mode,
-                session.workflow,
-                session.pause_on_anomaly,
-                session.investigation_context_seconds,
-                session.investigation_context_policy,
-            ):
+            return self._save_replay(
+                conn,
+                session,
+                previous,
+                session.version if expected_version is None else expected_version,
+            )
+
+    def _save_replay(
+        self,
+        conn: psycopg.Connection[dict[str, Any]],
+        session: ReplaySession,
+        previous: ReplaySession,
+        expected_version: int,
+    ) -> ReplaySession:
+        if previous.version != expected_version:
+            raise Conflict("version_conflict")
+        for field in ("created_at", *REPLAY_SOURCE_FIELDS):
+            if getattr(previous, field) != getattr(session, field):
                 raise Conflict("generation_identity_conflict")
-            for window_id in (session.latest_window_id, session.investigation_window_id):
-                if not window_id:
-                    continue
+        for window_id in (session.latest_window_id, session.investigation_window_id):
+            if window_id:
                 window = self._get(conn, "windows", window_id, WindowSnapshot)
                 if window.generation_id != session.id:
                     raise ScopeError("scope_error")
-            saved = session.model_copy(
-                update={"version": previous.version + 1, "updated_at": utc_now()}
-            )
-            conn.execute(
-                "UPDATE subsea.replays SET payload=%s,version=%s WHERE id=%s",
-                (Jsonb(saved.model_dump(mode="json")), saved.version, saved.id),
-            )
-            self._event(conn, saved.id, "replay.state", saved.model_dump(mode="json"))
+        saved = session.model_copy(
+            update={"version": previous.version + 1, "updated_at": utc_now()}
+        )
+        conn.execute(
+            "UPDATE subsea.replays SET payload=%s,version=%s WHERE id=%s",
+            (Jsonb(saved.model_dump(mode="json")), saved.version, saved.id),
+        )
+        self._event(conn, saved.id, "replay.state", saved.model_dump(mode="json"))
         return saved
 
     def replay_control_applied(
@@ -502,37 +532,7 @@ class Store:
                 if existing["action_hash"] != action_hash:
                     raise Conflict("idempotency_conflict")
                 return ReplaySession.model_validate(existing["payload"])
-            if previous.version != expected_version:
-                raise Conflict("version_conflict")
-            for field in (
-                "scenario",
-                "seed",
-                "epoch",
-                "created_at",
-                "duration_seconds",
-                "mode",
-                "workflow",
-                "pause_on_anomaly",
-                "investigation_context_seconds",
-            ):
-                if getattr(previous, field) != getattr(session, field):
-                    raise Conflict("generation_identity_conflict")
-            for window_id in (session.latest_window_id, session.investigation_window_id):
-                if not window_id:
-                    continue
-                window = self._get(conn, "windows", window_id, WindowSnapshot)
-                if window.generation_id != session.id:
-                    raise ScopeError("scope_error")
-            saved = session.model_copy(
-                update={
-                    "version": previous.version + 1,
-                    "updated_at": utc_now(),
-                }
-            )
-            conn.execute(
-                "UPDATE subsea.replays SET payload=%s,version=%s WHERE id=%s",
-                (Jsonb(saved.model_dump(mode="json")), saved.version, saved.id),
-            )
+            saved = self._save_replay(conn, session, previous, expected_version)
             conn.execute(
                 "INSERT INTO subsea.control_requests "
                 "(tenant_id,site_id,generation_id,idempotency_key,action_hash,payload) "
@@ -546,7 +546,6 @@ class Store:
                     Jsonb(saved.model_dump(mode="json")),
                 ),
             )
-            self._event(conn, saved.id, "replay.state", saved.model_dump(mode="json"))
             return saved
 
     def save_observations(
@@ -616,6 +615,41 @@ class Store:
                 result.append(record)
             return sorted(result, key=lambda item: (item.observed_at, item.identity, item.id))
 
+    def sensor_records(
+        self,
+        generation_id: str,
+        sensor_id: str | list[str],
+        start: datetime,
+        end: datetime,
+        received_until: datetime,
+    ) -> list[RawRecord]:
+        """Read a sensor group, retaining arrival-visible conflicts outside the event window."""
+        selected_ids = [sensor_id] if isinstance(sensor_id, str) else sensor_id
+        with self._tx(read=True) as conn:
+            self._get(conn, "replays", generation_id, ReplaySession)
+            rows = conn.execute(
+                "WITH selected AS ("
+                " SELECT DISTINCT identity FROM subsea.observations "
+                " WHERE generation_id=%s AND observed_at >= %s AND observed_at < %s "
+                " AND payload->>'sensor_id'=ANY(%s::text[]) "
+                " AND (payload->>'received_at')::timestamptz <= %s"
+                ") SELECT DISTINCT ON (o.identity,o.raw_hash) o.payload->'original' AS original "
+                "FROM subsea.observations o WHERE o.generation_id=%s "
+                "AND o.identity=ANY(ARRAY(SELECT identity FROM selected)) "
+                "AND (o.payload->>'received_at')::timestamptz <= %s "
+                "ORDER BY o.identity,o.raw_hash,o.ordinal DESC",
+                (
+                    generation_id,
+                    start,
+                    end,
+                    selected_ids,
+                    received_until,
+                    generation_id,
+                    received_until,
+                ),
+            ).fetchall()
+            return [RawRecord.model_validate(row["original"]) for row in rows]
+
     def install_history(self, documents: list[dict[str, Any]]) -> str:
         """Pin a content-addressed corpus; insertion retries cannot replace old document bodies."""
         ordered = sorted(documents, key=lambda row: row["id"])
@@ -659,8 +693,13 @@ class Store:
         query: str | None = None,
         assets: list[str] | None = None,
         ids: list[str] | None = None,
+        limit: int = 6,
     ) -> list[dict[str, Any]]:
-        """Retrieve incident-visible records via PostgreSQL full-text ranking, not embeddings."""
+        """Rank bounded search hits, or retrieve all incident-visible explicit IDs."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 256:
+            raise ValueError("History retrieval limit must be between 1 and 256.")
+        if limit > 6 and not self.qualification:
+            raise ValueError("Larger candidate pools require an explicit qualification store.")
         query = history_search_query(query) if query is not None else None
         with self._tx(read=True) as conn:
             replay = self._get(conn, "replays", generation_id, ReplaySession)
@@ -673,7 +712,7 @@ class Store:
                 "AND (%s::text IS NULL OR search_vector @@ websearch_to_tsquery('english',%s)) "
                 "ORDER BY (payload->>'status'='approved') DESC, "
                 "ts_rank(search_vector,websearch_to_tsquery('english',coalesce(%s,''))) DESC, "
-                "effective_from DESC,id LIMIT 6",
+                "effective_from DESC,id LIMIT %s",
                 (
                     version,
                     as_of,
@@ -687,6 +726,7 @@ class Store:
                     query,
                     query,
                     query,
+                    limit if ids is None else len(ids),
                 ),
             ).fetchall()
             return [row["payload"] for row in rows]
@@ -852,18 +892,21 @@ class Store:
         self, task_id: str, lease_token: str, type: str, payload: dict[str, JsonValue]
     ) -> ConsoleEvent:
         if type not in {
-            "validation.rejected", "validation.repair_requested", "validation.passed",
-            "harness.started", "model.context_compacted", "tool.rejected",
+            "validation.rejected",
+            "validation.repair_requested",
+            "validation.passed",
+            "harness.started",
+            "model.context_compacted",
+            "tool.rejected",
             "grounding.checks_reused",
+            "workflow.routed",
         }:
             raise ValueError("Unsupported harness event type.")
         with self._tx(token=lease_token) as conn:
             task = self._get(conn, "tasks", task_id, AgentTask)
             self._generation(conn, task.generation_id)
             self._live_task(conn, task_id, lease_token)
-            return self._event(
-                conn, task.generation_id, type, payload, task.snapshot_id, task.id
-            )
+            return self._event(conn, task.generation_id, type, payload, task.snapshot_id, task.id)
 
     def task_harness_events(self, task_id: str) -> list[ConsoleEvent]:
         with self._tx(read=True) as conn:
@@ -873,12 +916,20 @@ class Store:
                 for row in conn.execute(
                     "SELECT * FROM subsea.events WHERE task_id=%s AND type=ANY(%s) "
                     "ORDER BY id LIMIT 1000",
-                    (task_id, [
-                        "harness.started", "model.started", "model.context_compacted",
-                        "grounding.checks_reused",
-                        "validation.rejected", "validation.repair_requested",
-                        "validation.passed", "tool.rejected",
-                    ]),
+                    (
+                        task_id,
+                        [
+                            "harness.started",
+                            "workflow.routed",
+                            "model.started",
+                            "model.context_compacted",
+                            "grounding.checks_reused",
+                            "validation.rejected",
+                            "validation.repair_requested",
+                            "validation.passed",
+                            "tool.rejected",
+                        ],
+                    ),
                 )
             ]
 
@@ -1027,10 +1078,16 @@ class Store:
     def _compatible(existing: dict[str, Any], proposed: AgentTask) -> bool:
         # Retry identity may use a fresh generated ID/timestamps; all execution inputs
         # (including question, role, mode and pinned evidence) must remain identical.
-        ignored = {"id", "root_id", "created_at", "updated_at", "deadline"}
-        current = proposed.model_dump(mode="json", exclude=ignored)
-        previous = AgentTask.model_validate(existing).model_dump(mode="json", exclude=ignored)
-        return previous == current
+        ignored = {"id", "root_id", "created_at", "updated_at", "deadline", "knowledge_packet"}
+
+        def execution_inputs(task: AgentTask) -> dict[str, Any]:
+            inputs = task.model_dump(mode="json", exclude=ignored)
+            inputs["knowledge_packet"] = (
+                task.knowledge_packet.identity() if task.knowledge_packet else None
+            )
+            return inputs
+
+        return execution_inputs(AgentTask.model_validate(existing)) == execution_inputs(proposed)
 
     def create_task(self, task: AgentTask, *, operator_id: str = "local") -> AgentTask:
         """Atomically admit an idempotent root; SQL guards serialize quota/queue checks."""
@@ -1108,6 +1165,9 @@ class Store:
         allow_waiting: bool = False,
     ) -> AgentTask:
         """Fence writes with database time, live state, token and the root's hard deadline."""
+        # Harness guide section 14: a lease is permission to commit, not a way to
+        # interrupt remote inference. A call may finish after ownership expires;
+        # this DB-time/token check prevents its old worker publishing afterward.
         task = self._get(conn, "tasks", task_id, AgentTask, lock=True)
         now = conn.execute("SELECT clock_timestamp() AS now").fetchone()
         assert now
@@ -1129,6 +1189,9 @@ class Store:
         expected_version: int | None = None,
         lease_token: str | None = None,
     ) -> AgentTask:
+        # Business-state transitions and optimistic version checks are separate
+        # from LangGraph checkpoints. Identity fields and reserved counters cannot
+        # be edited through a normal save to widen scope or refund previous work.
         self._scope(task)
         with self._tx(token=lease_token or task.lease_token) as conn:
             self._generation(conn, task.generation_id)
@@ -1152,33 +1215,30 @@ class Store:
                 "history_version",
                 "knowledge_packet",
                 "response_protocol",
+                "report_schema",
                 "decision_policy",
+                "strategy",
                 "model_calls",
                 "tool_calls",
                 "lease_token",
-                "lease_expires_at",
             ):
                 if getattr(old, field) != getattr(task, field):
                     raise Conflict("task_identity_conflict")
-            saved = self._update_task(conn, task.model_copy(update={"version": old.version}))
+            # A heartbeat leaves the business version unchanged; keep its fresher expiry.
+            if task.lease_expires_at != old.lease_expires_at and (
+                task.lease_expires_at is None
+                or old.lease_expires_at is None
+                or task.lease_expires_at > old.lease_expires_at
+            ):
+                raise Conflict("task_identity_conflict")
+            saved = self._update_task(
+                conn,
+                task.model_copy(
+                    update={"version": old.version, "lease_expires_at": old.lease_expires_at}
+                ),
+            )
             if saved.state == "WAITING_ON_CHILD":
-                children = conn.execute(
-                    "SELECT state FROM subsea.tasks WHERE parent_id=%s", (saved.id,)
-                ).fetchall()
-                if not children:
-                    raise Conflict("child_required")
-                if all(child["state"] in TERMINAL for child in children):
-                    conn.execute("SELECT set_config('subsea.action','resume',true)")
-                    saved = self._update_task(
-                        conn,
-                        saved.model_copy(
-                            update={
-                                "state": "QUEUED",
-                                "lease_token": None,
-                                "lease_expires_at": None,
-                            }
-                        ),
-                    )
+                saved = self._resume_parent_if_ready(conn, saved, require_child=True)
                 self._event(
                     conn,
                     task.generation_id,
@@ -1197,38 +1257,54 @@ class Store:
                     snapshot_id=task.snapshot_id,
                 )
                 if task.parent_id:
+                    # Completion wakes the persisted waiting parent by requeueing
+                    # it with no old ownership token. The next worker attempt must
+                    # claim a fresh lease and recheck the child result.
                     parent = self._get(conn, "tasks", task.parent_id, AgentTask, lock=True)
-                    unfinished = conn.execute(
-                        "SELECT 1 FROM subsea.tasks WHERE parent_id=%s "
-                        "AND state NOT IN ('SUCCEEDED','ABSTAINED','FAILED','CANCELLED') LIMIT 1",
-                        (parent.id,),
-                    ).fetchone()
-                    if parent.state == "WAITING_ON_CHILD" and not unfinished:
-                        conn.execute("SELECT set_config('subsea.action','resume',true)")
-                        self._update_task(
-                            conn,
-                            parent.model_copy(
-                                update={
-                                    "state": "QUEUED",
-                                    "lease_token": None,
-                                    "lease_expires_at": None,
-                                }
-                            ),
-                        )
+                    self._resume_parent_if_ready(conn, parent)
             return saved
 
     def pending_root_ids(self) -> list[str]:
         with self._tx(read=True) as conn:
             return [
-                row["id"] for row in conn.execute(
+                row["id"]
+                for row in conn.execute(
                     "SELECT id FROM subsea.tasks WHERE parent_id IS NULL "
                     "AND state IN ('QUEUED','RUNNING','WAITING_ON_CHILD') "
                     "ORDER BY created_at,id"
                 )
             ]
 
+    def renew_task_lease(
+        self,
+        task_id: str,
+        lease_token: str,
+        ttl_seconds: int = TASK_LEASE_SECONDS,
+    ) -> None:
+        """Extend live ownership without changing business versions, counters or deadlines."""
+        if ttl_seconds <= 0:
+            raise ValueError("A positive lease TTL is required")
+        with self._tx(action="renew", token=lease_token) as conn:
+            task = self._get(conn, "tasks", task_id, AgentTask)
+            self._generation(conn, task.generation_id)
+            task = self._live_task(conn, task_id, lease_token)
+            now = conn.execute("SELECT clock_timestamp() AS now").fetchone()
+            assert now
+            expiry = min(task.deadline, now["now"] + timedelta(seconds=ttl_seconds))
+            if task.lease_expires_at is not None and expiry <= task.lease_expires_at:
+                return
+            conn.execute(
+                "UPDATE subsea.tasks SET lease_expires_at=%s,"
+                "payload=jsonb_set(payload,'{lease_expires_at}',%s) WHERE id=%s",
+                (expiry, Jsonb(expiry.isoformat()), task_id),
+            )
+
     def claim_task(
-        self, owner: str, ttl_seconds: int = 1080, *, task_id: str | None = None,
+        self,
+        owner: str,
+        ttl_seconds: int = TASK_LEASE_SECONDS,
+        *,
+        task_id: str | None = None,
         root_id: str | None = None,
     ) -> AgentTask | None:
         """Expire overdue work, then lease a queued/reclaimable task without waiting on peers.
@@ -1236,6 +1312,9 @@ class Store:
         Children sort first so specialists can unblock a waiting parent. Reclaim
         creates a fresh token: an old worker cannot commit after losing ownership.
         """
+        # SKIP LOCKED permits other roots to progress while a row is owned.
+        # Scheduling concurrent roots does not parallelize one root's serial
+        # quality -> diagnosis -> synthesis dependencies.
         if not owner or ttl_seconds <= 0:
             raise ValueError("A lease owner and positive TTL are required")
         with self._tx(action="claim") as conn:
@@ -1335,6 +1414,10 @@ class Store:
         *,
         lease_token: str | None = None,
     ) -> AgentTask:
+        # Guide sections 6 and 14: stable parent/plan-step identity deduplicates
+        # child creation across a crash after commit. Insert and parent wait use
+        # one transaction so the specialist cannot exist without a recoverable
+        # parent state, or inherit the parent's execution lease as its own.
         self._scope(child)
         if not child.parent_id:
             raise Conflict("parent_required")
@@ -1367,6 +1450,8 @@ class Store:
             self._live_task(conn, parent.id, token, allow_waiting=True)
             if child.decision_policy != parent.decision_policy:
                 raise Conflict("child_decision_policy_conflict")
+            if child.strategy != parent.strategy or parent.strategy == "investigator-v1":
+                raise Conflict("child_strategy_conflict")
             clean = child.model_copy(update={"lease_token": None, "lease_expires_at": None})
             saved = self._insert_task(
                 conn, clean, step_index=step_index, plan_revision=plan_revision
@@ -1391,6 +1476,30 @@ class Store:
             self._wait_for_children(conn, parent)
             return saved
 
+    def _resume_parent_if_ready(
+        self,
+        conn: psycopg.Connection[dict[str, Any]],
+        parent: AgentTask,
+        *,
+        require_child: bool = False,
+    ) -> AgentTask:
+        if parent.state != "WAITING_ON_CHILD":
+            return parent
+        children = conn.execute(
+            "SELECT state FROM subsea.tasks WHERE parent_id=%s", (parent.id,)
+        ).fetchall()
+        if require_child and not children:
+            raise Conflict("child_required")
+        if any(child["state"] not in TERMINAL for child in children):
+            return parent
+        conn.execute("SELECT set_config('subsea.action','resume',true)")
+        return self._update_task(
+            conn,
+            parent.model_copy(
+                update={"state": "QUEUED", "lease_token": None, "lease_expires_at": None}
+            ),
+        )
+
     def _wait_for_children(
         self, conn: psycopg.Connection[dict[str, Any]], parent: AgentTask
     ) -> AgentTask:
@@ -1403,23 +1512,7 @@ class Store:
                     }
                 ),
             )
-        unfinished = conn.execute(
-            "SELECT 1 FROM subsea.tasks WHERE parent_id=%s "
-            "AND state NOT IN ('SUCCEEDED','ABSTAINED','FAILED','CANCELLED') LIMIT 1",
-            (parent.id,),
-        ).fetchone()
-        if not unfinished:
-            conn.execute("SELECT set_config('subsea.action','resume',true)")
-            parent = self._update_task(
-                conn,
-                parent.model_copy(
-                    update={
-                        "state": "QUEUED",
-                        "lease_token": None,
-                        "lease_expires_at": None,
-                    }
-                ),
-            )
+        parent = self._resume_parent_if_ready(conn, parent)
         self._event(
             conn,
             parent.generation_id,
@@ -1463,7 +1556,11 @@ class Store:
             initial = self._get(conn, "tasks", parent_id, AgentTask)
             self._generation(conn, initial.generation_id)
             parent = self._live_task(conn, parent_id, lease_token)
-            if parent.role != "operator_response" or parent.plan != ["reuse", "answer"]:
+            if (
+                parent.role != "operator_response"
+                or parent.plan != ["reuse", "answer"]
+                or parent.strategy != "specialists-v1"
+            ):
                 raise Conflict("reuse_not_planned")
             existing = conn.execute(
                 "SELECT task_id FROM subsea.reuse_bindings WHERE parent_id=%s ORDER BY task_id",
@@ -1477,6 +1574,8 @@ class Store:
             if len(quality) != 1 or len(diagnosis) != len(tasks) - 1:
                 raise Conflict("invalid_reuse_set")
             for task in tasks:
+                if task.strategy != parent.strategy:
+                    raise ScopeError("scope_error")
                 if (task.generation_id, task.snapshot_id, task.mode, task.decision_policy) != (
                     parent.generation_id,
                     parent.snapshot_id,
@@ -1564,6 +1663,9 @@ class Store:
 
     def _reserve(self, task_id: str, lease_token: str, role_limit: int, field: str) -> AgentTask:
         """Persist a call reservation before execution; failed work still consumes its allowance."""
+        # Guide section 15: reserve before the external effect. A failed provider
+        # response or crash cannot restore allowance on restart. This is bounded
+        # spending, not an exactly-once transaction with the external provider.
         with self._tx(token=lease_token) as conn:
             initial = self._get(conn, "tasks", task_id, AgentTask)
             self._generation(conn, initial.generation_id)
@@ -1622,6 +1724,10 @@ class Store:
         event_type: str,
     ) -> None:
         """Append an idempotent execution receipt only for a reserved call under a live lease."""
+        # Guide section 10: a receipt binds task + call ID to the exact outcome.
+        # Reusing the ID with different data is a conflict, not an update. The
+        # reservation check also prevents manufacturing "successful reads" without
+        # spending authorized work. Auth/quota failures become durable health state.
         if not call_id or len(call_id) > 200:
             raise ValueError("A bounded call identity is required")
         with self._tx(token=lease_token) as conn:

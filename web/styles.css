@@ -151,7 +151,7 @@ th{background:#eaf0f7;color:#273d5c}tr.highlight td{background:#e8f0fe}
 .manual-panel .chart-foot{margin-top:5px}
 .manual-panel .subheading{padding-bottom:6px;margin-bottom:6px}
 .manual-panel .comparison-controls{margin-top:8px}
-@media(min-width:901px){.sensor-list{max-height:105px}}
+#sensor-list{height:260px;min-height:130px;max-height:none;resize:vertical;overflow:auto}
 .run-settings-fields>p{font-size:13px;max-width:320px;min-width:180px;white-space:normal}
 .automatic-action-buttons{display:flex;flex-wrap:wrap;gap:8px;flex-shrink:0}
 .workflow-comparison{margin:18px 0;padding:16px;border:1px solid var(--line);border-radius:5px;background:#f8fafc;white-space:normal}
@@ -246,40 +246,11 @@ th{background:#eaf0f7;color:#273d5c}tr.highlight td{background:#e8f0fe}
 .evaluation-suite-selector{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
 .evaluation-suite-selector select{max-width:100%}
 .evaluation-suite-selector [role=tab][aria-selected=true]{background:var(--accent);color:#fff;border-color:var(--accent)}
-#evaluation-approach-panel>.evaluation-scope,.agent-reference-workspace>.evaluation-scope{margin-bottom:18px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+#evaluation-approach-panel>.evaluation-scope{margin-bottom:18px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
 .evaluation-scope>summary{cursor:pointer;font-weight:600;color:var(--accent)}
 .evaluation-scope>summary:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
 .evaluation-scope[open]>summary{margin-bottom:12px}
 .evaluation-scope>p{margin-top:10px}
-.agent-reference-workspace{display:grid;gap:18px}
-.agent-reference-section{padding:20px;border:1px solid var(--line);border-radius:12px;background:var(--panel);min-width:0}
-.agent-reference-section h3{font-size:20px;line-height:1.4;margin:6px 0 12px}
-.agent-reference-section h4{margin:18px 0 8px;font-size:15px}
-.agent-reference-section>p{margin:10px 0}
-.agent-reference-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-.agent-reference-status{border:1px solid var(--line);border-radius:20px;padding:5px 10px;font-size:12px;color:var(--muted);background:var(--panel2)}
-.agent-reference-takeaway{color:var(--muted);max-width:1000px}
-.agent-reference-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:22px 0;padding:18px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
-.agent-reference-metrics article{padding:0 18px;min-width:0;border-left:1px solid var(--line)}
-.agent-reference-metrics article:first-child{padding-left:0;border-left:0}
-.agent-reference-metrics article>span{font-size:13px;color:var(--muted)}
-.agent-reference-metrics strong{display:block;margin:10px 0;font-size:28px;line-height:1.25;font-variant-numeric:tabular-nums}
-.agent-reference-metrics p{font-size:12px;color:var(--muted)}
-.agent-reference-finding{font-weight:500;color:var(--text)}
-.agent-reference-navigation{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;font-size:14px}
-.agent-reference-navigation a,.agent-reference-section a{color:var(--accent)}
-.agent-reference-workspace .table-wrap{max-height:none}
-.agent-reference-workspace table{font-family:inherit;font-size:13px}
-.agent-reference-cell-note{display:block;margin-top:5px;color:var(--muted);font-size:12px}
-.agent-reference-disclosure,.agent-reference-records{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
-.agent-reference-disclosure>summary,.agent-reference-records>summary{cursor:pointer;font-weight:600;color:var(--accent)}
-.agent-reference-disclosure>p{margin-top:10px}
-.agent-reference-comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-.agent-reference-comparison>section{min-width:0;padding:12px;background:var(--panel2);border:1px solid var(--line);border-radius:8px}
-.agent-reference-comparison h4{margin-top:0}
-.agent-reference-comparison pre{margin-bottom:0}
-@media(max-width:900px){.agent-reference-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 0}.agent-reference-metrics article:nth-child(3){border-left:0;padding-left:0}.agent-reference-comparison{grid-template-columns:1fr}}
-@media(max-width:480px){.agent-reference-section{padding:12px}.agent-reference-metrics article{padding-right:8px;padding-left:10px}.agent-reference-metrics strong{font-size:22px}.agent-reference-section h3{font-size:18px}}
 #evaluation-approach-panel pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 Consolas,monospace}
 /* Evaluation summary cards are whole-recording scores, not playback-position scores.
    Detailed evidence and the two synchronized maps remain separate presentation regions. */

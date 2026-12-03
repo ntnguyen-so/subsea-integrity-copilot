@@ -8,7 +8,6 @@ import concurrent.futures
 import hashlib
 import json
 import logging
-import math
 import os
 import shutil
 import subprocess
@@ -29,9 +28,7 @@ from .copilot_cli import (
     _child_environment,
     _decode,
     _metadata,
-    _schemas,
     _WindowsJob,
-    render_prompt,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -42,12 +39,18 @@ _SESSION_CLEANUP_TIMEOUT_SECONDS = 30.0
 
 
 class RuntimeHost:
+    # Harness guide section 13: reuse infrastructure, not case memory. One owned
+    # process/event loop may serve independent calls, but every invoke creates a
+    # fresh request-ID session. Conversation, permissions and native tool state
+    # must not bleed across investigation roots or graph turns.
     def __init__(self, directory: Path) -> None:
         self.directory = directory / "copilot-sdk"
         self.directory.mkdir(parents=True, exist_ok=True)
         self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(
-            target=self.loop.run_forever, name="copilot-sdk", daemon=True,
+            target=self.loop.run_forever,
+            name="copilot-sdk",
+            daemon=True,
         )
         self.thread.start()
         self.client: CopilotClient | None = None
@@ -58,6 +61,8 @@ class RuntimeHost:
         self.process: subprocess.Popen[bytes] | None = None
 
     async def _retire_client(self, client: CopilotClient) -> None:
+        # Late cleanup from a retired client must not stop its replacement. Only
+        # terminate resources owned by this host/client, never processes by name.
         if self.client is not client:
             return
         self.client = None
@@ -81,11 +86,17 @@ class RuntimeHost:
                 if not executable or Path(executable).suffix.lower() in {".cmd", ".bat"}:
                     raise ProviderError("cli_missing")
                 client = CopilotClient(
-                    connection=RuntimeConnection.for_stdio(path=executable, args=(
-                        "--disable-builtin-mcps", "--no-custom-instructions", "--no-ask-user",
-                    )),
+                    connection=RuntimeConnection.for_stdio(
+                        path=executable,
+                        args=(
+                            "--disable-builtin-mcps",
+                            "--no-custom-instructions",
+                            "--no-ask-user",
+                        ),
+                    ),
                     working_directory=str(self.directory),
-                    env=_child_environment(os.environ), log_level="none",
+                    env=_child_environment(os.environ),
+                    log_level="none",
                     use_logged_in_user=True,
                 )
                 self.client = client
@@ -105,7 +116,11 @@ class RuntimeHost:
             return self.client
 
     async def invoke(
-        self, prompt: str, model: CopilotCLIChatModel, request_id: str, deadline: float,
+        self,
+        prompt: str,
+        model: CopilotCLIChatModel,
+        request_id: str,
+        deadline: float,
     ) -> tuple[str, dict[str, Any]]:
         started = time.monotonic()
         remaining = deadline - started
@@ -120,15 +135,21 @@ class RuntimeHost:
         metadata: dict[str, Any] = {}
 
         def observe(event: Any) -> None:
+            # The SDK already parsed transport frames before this callback; this
+            # is an accepted-event byte bound, not a raw JSON-RPC pipe limit.
+            # Observing native tool execution violates this inference-only adapter.
             nonlocal size, rejected
-            if event.agent_id:
-                return
             kind = event.type.value
             if kind.startswith("tool.execution"):
                 rejected = ProviderError("invalid_tool_call")
+            if event.agent_id:
+                return
             if kind not in {
-                "assistant.message", "assistant.usage", "session.model_change",
-                "session.start", "model.model_call_success",
+                "assistant.message",
+                "assistant.usage",
+                "session.model_change",
+                "session.start",
+                "model.model_call_success",
             }:
                 return
             value = event.to_dict()
@@ -138,12 +159,22 @@ class RuntimeHost:
                 return
             if kind == "assistant.usage":
                 data = value["data"]
-                value = {"type": "session.usage_record", "data": {"usage": {
-                    key: data.get(key) for key in (
-                        "model", "inputTokens", "outputTokens", "cacheReadTokens",
-                        "cacheWriteTokens", "reasoningTokens",
-                    )
-                }}}
+                value = {
+                    "type": "session.usage_record",
+                    "data": {
+                        "usage": {
+                            key: data.get(key)
+                            for key in (
+                                "model",
+                                "inputTokens",
+                                "outputTokens",
+                                "cacheReadTokens",
+                                "cacheWriteTokens",
+                                "reasoningTokens",
+                            )
+                        }
+                    },
+                }
             events.append(value)
 
         try:
@@ -151,21 +182,37 @@ class RuntimeHost:
                 client = await self._client()
                 ready = time.monotonic()
                 creation_started = True
+                # Disable ambient CLI capabilities instead of relying on a prompt
+                # saying "read only". The model returns application-tool JSON;
+                # AgentService later authorizes and executes it through the gateway.
+                # These settings reduce capabilities, not provide a full OS sandbox.
                 session = await client.create_session(
-                    session_id=request_id, model=model.model_id,
-                    available_tools=[], excluded_tools=["builtin:*", "mcp:*", "custom:*"],
-                    tools=[], mcp_servers={}, custom_agents=[],
+                    session_id=request_id,
+                    model=model.model_id,
+                    available_tools=[],
+                    excluded_tools=["builtin:*", "mcp:*", "custom:*"],
+                    tools=[],
+                    mcp_servers={},
+                    custom_agents=[],
                     on_permission_request=lambda request, invocation: PermissionDecisionReject(),
-                    enable_config_discovery=False, skip_custom_instructions=True,
-                    enable_file_hooks=False, enable_host_git_operations=False,
-                    enable_skills=False, enable_session_store=False,
+                    enable_config_discovery=False,
+                    skip_custom_instructions=True,
+                    enable_file_hooks=False,
+                    enable_host_git_operations=False,
+                    enable_skills=False,
+                    enable_session_store=False,
                     enable_session_telemetry=False,
-                    memory={"enabled": False}, skip_embedding_retrieval=True,
+                    memory={"enabled": False},
+                    skip_embedding_retrieval=True,
                     enable_on_demand_instruction_discovery=False,
-                    custom_agents_local_only=True, coauthor_enabled=False,
+                    custom_agents_local_only=True,
+                    coauthor_enabled=False,
                     manage_schedule_enabled=False,
-                    skill_directories=[], agent_directories=[], hook_directories=[],
-                    plugin_directories=[], instruction_directories=[],
+                    skill_directories=[],
+                    agent_directories=[],
+                    hook_directories=[],
+                    plugin_directories=[],
+                    instruction_directories=[],
                     system_message={
                         "mode": "replace",
                         "content": "Return only the structured envelope requested in the prompt.",
@@ -173,7 +220,8 @@ class RuntimeHost:
                     on_event=observe,
                 )
                 response = await session.send_and_wait(
-                    prompt, timeout=max(0.001, deadline - time.monotonic() - cleanup_budget),
+                    prompt,
+                    timeout=max(0.001, deadline - time.monotonic() - cleanup_budget),
                 )
                 if rejected:
                     raise rejected
@@ -185,10 +233,12 @@ class RuntimeHost:
                 metadata = _metadata(events, model.model_id)
                 metadata.update(
                     model_identity_source="sdk_event"
-                    if metadata["observed_model"] else metadata["model_identity_source"],
+                    if metadata["observed_model"]
+                    else metadata["model_identity_source"],
                     runtime_ready_ms=round((ready - started) * 1000, 3),
                     transport="persistent-sdk",
-                    cli_version=self.version, cli_version_source="sdk_status",
+                    cli_version=self.version,
+                    cli_version_source="sdk_status",
                     usage_source="sdk_event" if metadata["usage_available"] else "unknown",
                 )
                 completed = True
@@ -196,6 +246,9 @@ class RuntimeHost:
         except TimeoutError:
             raise ProviderError("timeout") from None
         finally:
+            # A syntactically valid response is not accepted if owned session
+            # cleanup fails. Abort incomplete work and delete the known request ID;
+            # do not recycle the conversation or silently retry the inference.
             if creation_started and client is not None:
                 cleanup_started = time.monotonic()
                 try:
@@ -206,35 +259,52 @@ class RuntimeHost:
                                 _SESSION_CLEANUP_TIMEOUT_SECONDS if completed else cleanup_budget
                             )
                             metadata["cleanup_queue_ms"] = round(
-                                (time.monotonic() - cleanup_started) * 1000, 3,
+                                (time.monotonic() - cleanup_started) * 1000,
+                                3,
                             )
                             async with asyncio.timeout(
-                                max(0.001, min(
-                                    operation_budget,
-                                    deadline - time.monotonic(),
-                                ))
+                                max(
+                                    0.001,
+                                    min(
+                                        operation_budget,
+                                        deadline - time.monotonic(),
+                                    ),
+                                )
                             ):
                                 if session is not None and not completed:
                                     await session.abort()
                                 await client.delete_session(request_id)
                             metadata["runtime_cleanup_ms"] = round(
-                                (time.monotonic() - cleanup_started) * 1000, 3,
+                                (time.monotonic() - cleanup_started) * 1000,
+                                3,
                             )
-                except Exception as exc:
+                except (Exception, asyncio.CancelledError) as exc:
                     detail = str(exc).lower()
-                    reason = "timeout" if isinstance(exc, TimeoutError) else next(
-                        (key for key in ("busy", "not found", "disconnected", "permission")
-                         if key in detail),
-                        "other",
+                    reason = (
+                        "timeout"
+                        if isinstance(exc, TimeoutError)
+                        else "cancelled"
+                        if isinstance(exc, asyncio.CancelledError)
+                        else next(
+                            (
+                                key
+                                for key in ("busy", "not found", "disconnected", "permission")
+                                if key in detail
+                            ),
+                            "other",
+                        )
                     )
                     LOGGER.error(
                         "Owned SDK session cleanup failed request_id=%s type=%s reason=%s",
-                        request_id, type(exc).__name__, reason,
+                        request_id,
+                        type(exc).__name__,
+                        reason,
                     )
                     await self._retire_client(client)
                     error = ProviderError("capture_cleanup_failed")
                     error.metadata.update(
-                        cleanup_error_type=type(exc).__name__, cleanup_reason=reason,
+                        cleanup_error_type=type(exc).__name__,
+                        cleanup_reason=reason,
                     )
                     raise error from None
 
@@ -274,25 +344,17 @@ atexit.register(lambda: close_hosts(graceful=False))
 
 
 def generate(
-    model: CopilotCLIChatModel, messages: list[BaseMessage], stop: list[str] | None,
+    model: CopilotCLIChatModel,
+    messages: list[BaseMessage],
+    stop: list[str] | None,
     kwargs: dict[str, Any],
 ) -> ChatResult:
     started = time.monotonic()
-    if stop or set(kwargs) - {"tools", "timeout"}:
-        raise ProviderError("unsupported_request")
-    timeout = kwargs.get("timeout", model.timeout_seconds)
-    if (
-        not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0
-    ):
-        raise ProviderError("timeout")
-    deadline = started + min(timeout, model.timeout_seconds)
-    tools = _schemas(kwargs.get("tools", []))
-    prompt = render_prompt(messages, tools)
-    if len(prompt) > model.max_prompt_chars:
-        raise ProviderError("input_too_large")
+    deadline, tools, prompt = model._prepare_request(messages, stop, kwargs, started=started)
     request_id = str(uuid.uuid4())
     metadata: dict[str, Any] = {
-        "request_id": request_id, "prompt_hash": hashlib.sha256(prompt.encode()).hexdigest(),
+        "request_id": request_id,
+        "prompt_hash": hashlib.sha256(prompt.encode()).hexdigest(),
         "transport_protocol": "native-final-object-v2",
         "transport": "persistent-sdk",
     }
@@ -302,12 +364,15 @@ def generate(
             _HOSTS[directory] = RuntimeHost(directory)
         host = _HOSTS[directory]
         future = asyncio.run_coroutine_threadsafe(
-            host.invoke(prompt, model, request_id, deadline), host.loop,
+            host.invoke(prompt, model, request_id, deadline),
+            host.loop,
         )
     try:
         content, observed = future.result(timeout=max(0.001, deadline - time.monotonic()))
         metadata.update(observed)
         response = _decode(content, {tool["name"] for tool in tools})
+        if time.monotonic() >= deadline:
+            raise ProviderError("timeout")
         metadata.update(
             result_hash=hashlib.sha256(content.encode()).hexdigest(),
             duration_ms=round((time.monotonic() - started) * 1000, 3),
@@ -323,8 +388,10 @@ def generate(
         # Provider exception text can contain prompts or credentials; only classify it locally.
         diagnostic = str(exc).lower()
         error = ProviderError(
-            "proxy_quota" if any(word in diagnostic for word in ("quota", "429", "rate limit"))
-            else "proxy_auth" if any(word in diagnostic for word in ("401", "403", "auth"))
+            "proxy_quota"
+            if any(word in diagnostic for word in ("quota", "429", "rate limit"))
+            else "proxy_auth"
+            if any(word in diagnostic for word in ("401", "403", "auth"))
             else "proxy_error"
         )
     error.metadata.update(metadata, duration_ms=round((time.monotonic() - started) * 1000, 3))

@@ -1,0 +1,1310 @@
+{
+  "schema_version": "investigation-v1",
+  "task_id": "7037e93c-03f6-5d26-b29e-c5d482de6fea",
+  "generation_id": "showcase-6375dcbe26e749d5a671288e31824a89",
+  "snapshot_id": "window-b0de0cc26b9ecddee49d129dc9031d20b9633f6b502431dda118f825fb856c1c",
+  "question": "Leak or faulty sensors?",
+  "mode": "scripted",
+  "state": "SUCCEEDED",
+  "window_start": "2026-01-01T00:02:00+00:00",
+  "window_end": "2026-01-01T00:03:00+00:00",
+  "input_hash": "b476c52a39f1b486a5aa2638c07f403625990049cc8228ab4690fd5455f92c29",
+  "pack_version": "pressure-pack-v3",
+  "baseline_version": "pressure-median-mad-v2",
+  "parameter_version": "pressure-window-v4",
+  "history_version": "b803d5414816e3c12acd2b9fc39923469154ed31a6a54a18f1586b08ebfdcd60",
+  "disposition": "Review the cited evidence; no safety clearance",
+  "hypothesis": "insufficient_evidence",
+  "decision_policy": "llm-diagnosis-v1",
+  "strategy": "investigator-v1",
+  "inspection": null,
+  "next_action": "Escalate the competing explanations for human review.",
+  "interpretation": {
+    "focus": "sensor_quality",
+    "answer": {
+      "text": "Offline contract example: review the cited measurements and history for this question. A plausible explanation is not a confirmed cause; the checked evidence below retains the physical uncertainty. Research guidance is applied to those observations, not proof of a leak or approved operating authority.",
+      "references": [
+        "claim-024",
+        "LOG-COVERAGE-001",
+        "c69b841bc42a483581fdea0c21e9385e",
+        "KN-QUALITY-R1"
+      ]
+    },
+    "competing_causes": [
+      {
+        "text": "Offline contract example: operating activity remains a competing explanation to verify against current records and pressure timing.",
+        "references": [
+          "claim-024",
+          "LOG-COVERAGE-001",
+          "c69b841bc42a483581fdea0c21e9385e",
+          "KN-QUALITY-R1"
+        ],
+        "cause": "operating_change",
+        "stance": "not_established"
+      }
+    ],
+    "regional_assessments": [],
+    "follow_up_questions": [
+      "Are the operating records complete for the incident?",
+      "Could the affected instruments share a communication or power failure?"
+    ]
+  },
+  "checked_claims": [
+    {
+      "id": "claim-024",
+      "kind": "coverage",
+      "value": {
+        "unit": "fraction",
+        "coverage": 0.9847222222222223,
+        "usable_samples": 1418,
+        "expected_samples": 1440,
+        "received_samples": 1440,
+        "failure_domains_available": 6
+      },
+      "evidence_ids": [
+        "ev-049"
+      ]
+    },
+    {
+      "id": "claim-027",
+      "kind": "limitation",
+      "value": {
+        "code": "SYNTHETIC_UNCALIBRATED"
+      },
+      "evidence_ids": [
+        "ev-052"
+      ]
+    },
+    {
+      "id": "claim-000",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 60,
+        "channel": "pressure",
+        "missing": 0,
+        "expected": 60,
+        "received": 60,
+        "max_score": 2.4669590043028933,
+        "sensor_id": "P1-ST1-A",
+        "spike_count": 0,
+        "anomaly_count": 0,
+        "hard_excluded": 0,
+        "persistence_seconds": 0.0
+      },
+      "evidence_ids": [
+        "ev-001"
+      ]
+    },
+    {
+      "id": "claim-001",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 60,
+        "channel": "pressure",
+        "missing": 0,
+        "expected": 60,
+        "received": 60,
+        "max_score": 3.5128625395298485,
+        "sensor_id": "P1-ST1-B",
+        "spike_count": 0,
+        "anomaly_count": 0,
+        "hard_excluded": 0,
+        "persistence_seconds": 0.0
+      },
+      "evidence_ids": [
+        "ev-003"
+      ]
+    },
+    {
+      "id": "claim-002",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 60,
+        "channel": "pressure",
+        "missing": 0,
+        "expected": 60,
+        "received": 60,
+        "max_score": 35.999551716209766,
+        "sensor_id": "P1-ST2-A",
+        "spike_count": 0,
+        "anomaly_count": 60,
+        "hard_excluded": 0,
+        "persistence_seconds": 60.0
+      },
+      "evidence_ids": [
+        "ev-005"
+      ]
+    },
+    {
+      "id": "claim-003",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 59,
+        "channel": "pressure",
+        "missing": 1,
+        "expected": 60,
+        "received": 60,
+        "max_score": 35.78452027545076,
+        "sensor_id": "P1-ST2-B",
+        "spike_count": 0,
+        "anomaly_count": 59,
+        "hard_excluded": 0,
+        "persistence_seconds": 42.0
+      },
+      "evidence_ids": [
+        "ev-007"
+      ]
+    },
+    {
+      "id": "claim-004",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 60,
+        "channel": "pressure",
+        "missing": 0,
+        "expected": 60,
+        "received": 60,
+        "max_score": 22.825603451699905,
+        "sensor_id": "P1-ST3-A",
+        "spike_count": 0,
+        "anomaly_count": 60,
+        "hard_excluded": 0,
+        "persistence_seconds": 60.0
+      },
+      "evidence_ids": [
+        "ev-009"
+      ]
+    },
+    {
+      "id": "claim-005",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 59,
+        "channel": "pressure",
+        "missing": 1,
+        "expected": 60,
+        "received": 60,
+        "max_score": 22.662485807823884,
+        "sensor_id": "P1-ST3-B",
+        "spike_count": 0,
+        "anomaly_count": 59,
+        "hard_excluded": 0,
+        "persistence_seconds": 55.0
+      },
+      "evidence_ids": [
+        "ev-011"
+      ]
+    },
+    {
+      "id": "claim-006",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 60,
+        "channel": "pressure",
+        "missing": 0,
+        "expected": 60,
+        "received": 60,
+        "max_score": 1.9683026778984924,
+        "sensor_id": "P1-ST4-A",
+        "spike_count": 0,
+        "anomaly_count": 0,
+        "hard_excluded": 0,
+        "persistence_seconds": 0.0
+      },
+      "evidence_ids": [
+        "ev-013"
+      ]
+    },
+    {
+      "id": "claim-007",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 60,
+        "channel": "pressure",
+        "missing": 0,
+        "expected": 60,
+        "received": 60,
+        "max_score": 2.4095545482104797,
+        "sensor_id": "P1-ST4-B",
+        "spike_count": 0,
+        "anomaly_count": 0,
+        "hard_excluded": 0,
+        "persistence_seconds": 0.0
+      },
+      "evidence_ids": [
+        "ev-015"
+      ]
+    },
+    {
+      "id": "claim-008",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 60,
+        "channel": "pressure",
+        "missing": 0,
+        "expected": 60,
+        "received": 60,
+        "max_score": 2.476818175782114,
+        "sensor_id": "P2-ST1-A",
+        "spike_count": 0,
+        "anomaly_count": 0,
+        "hard_excluded": 0,
+        "persistence_seconds": 0.0
+      },
+      "evidence_ids": [
+        "ev-017"
+      ]
+    },
+    {
+      "id": "claim-009",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 59,
+        "channel": "pressure",
+        "missing": 1,
+        "expected": 60,
+        "received": 60,
+        "max_score": 2.472525762651401,
+        "sensor_id": "P2-ST1-B",
+        "spike_count": 0,
+        "anomaly_count": 0,
+        "hard_excluded": 0,
+        "persistence_seconds": 0.0
+      },
+      "evidence_ids": [
+        "ev-019"
+      ]
+    },
+    {
+      "id": "claim-010",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 59,
+        "channel": "pressure",
+        "missing": 1,
+        "expected": 60,
+        "received": 60,
+        "max_score": 2.3436545446661565,
+        "sensor_id": "P2-ST2-A",
+        "spike_count": 0,
+        "anomaly_count": 0,
+        "hard_excluded": 0,
+        "persistence_seconds": 0.0
+      },
+      "evidence_ids": [
+        "ev-021"
+      ]
+    },
+    {
+      "id": "claim-011",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 59,
+        "channel": "pressure",
+        "missing": 1,
+        "expected": 60,
+        "received": 60,
+        "max_score": 3.3136881359464354,
+        "sensor_id": "P2-ST2-B",
+        "spike_count": 0,
+        "anomaly_count": 0,
+        "hard_excluded": 0,
+        "persistence_seconds": 0.0
+      },
+      "evidence_ids": [
+        "ev-023"
+      ]
+    },
+    {
+      "id": "claim-012",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 60,
+        "channel": "pressure",
+        "missing": 0,
+        "expected": 60,
+        "received": 60,
+        "max_score": 2.8279620863884247,
+        "sensor_id": "P2-ST3-A",
+        "spike_count": 0,
+        "anomaly_count": 0,
+        "hard_excluded": 0,
+        "persistence_seconds": 0.0
+      },
+      "evidence_ids": [
+        "ev-025"
+      ]
+    },
+    {
+      "id": "claim-013",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 60,
+        "channel": "pressure",
+        "missing": 0,
+        "expected": 60,
+        "received": 60,
+        "max_score": 2.460956879927423,
+        "sensor_id": "P2-ST3-B",
+        "spike_count": 0,
+        "anomaly_count": 0,
+        "hard_excluded": 0,
+        "persistence_seconds": 0.0
+      },
+      "evidence_ids": [
+        "ev-027"
+      ]
+    },
+    {
+      "id": "claim-014",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 60,
+        "channel": "pressure",
+        "missing": 0,
+        "expected": 60,
+        "received": 60,
+        "max_score": 2.3106249234931653,
+        "sensor_id": "P2-ST4-A",
+        "spike_count": 0,
+        "anomaly_count": 0,
+        "hard_excluded": 0,
+        "persistence_seconds": 0.0
+      },
+      "evidence_ids": [
+        "ev-029"
+      ]
+    },
+    {
+      "id": "claim-015",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 60,
+        "channel": "pressure",
+        "missing": 0,
+        "expected": 60,
+        "received": 60,
+        "max_score": 2.7820543786045704,
+        "sensor_id": "P2-ST4-B",
+        "spike_count": 0,
+        "anomaly_count": 0,
+        "hard_excluded": 0,
+        "persistence_seconds": 0.0
+      },
+      "evidence_ids": [
+        "ev-031"
+      ]
+    },
+    {
+      "id": "claim-016",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 60,
+        "channel": "pressure",
+        "missing": 0,
+        "expected": 60,
+        "received": 60,
+        "max_score": 2.631309645021318,
+        "sensor_id": "P3-ST1-A",
+        "spike_count": 0,
+        "anomaly_count": 0,
+        "hard_excluded": 0,
+        "persistence_seconds": 0.0
+      },
+      "evidence_ids": [
+        "ev-033"
+      ]
+    },
+    {
+      "id": "claim-017",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 60,
+        "channel": "pressure",
+        "missing": 0,
+        "expected": 60,
+        "received": 60,
+        "max_score": 2.686407005903934,
+        "sensor_id": "P3-ST1-B",
+        "spike_count": 0,
+        "anomaly_count": 0,
+        "hard_excluded": 0,
+        "persistence_seconds": 0.0
+      },
+      "evidence_ids": [
+        "ev-035"
+      ]
+    },
+    {
+      "id": "claim-018",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 60,
+        "channel": "pressure",
+        "missing": 0,
+        "expected": 60,
+        "received": 60,
+        "max_score": 2.8149855488734943,
+        "sensor_id": "P3-ST2-A",
+        "spike_count": 0,
+        "anomaly_count": 0,
+        "hard_excluded": 0,
+        "persistence_seconds": 0.0
+      },
+      "evidence_ids": [
+        "ev-037"
+      ]
+    },
+    {
+      "id": "claim-019",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 59,
+        "channel": "pressure",
+        "missing": 1,
+        "expected": 60,
+        "received": 60,
+        "max_score": 2.73557536087381,
+        "sensor_id": "P3-ST2-B",
+        "spike_count": 0,
+        "anomaly_count": 0,
+        "hard_excluded": 0,
+        "persistence_seconds": 0.0
+      },
+      "evidence_ids": [
+        "ev-039"
+      ]
+    },
+    {
+      "id": "claim-020",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 60,
+        "channel": "pressure",
+        "missing": 0,
+        "expected": 60,
+        "received": 60,
+        "max_score": 2.286674427614959,
+        "sensor_id": "P3-ST3-A",
+        "spike_count": 0,
+        "anomaly_count": 0,
+        "hard_excluded": 0,
+        "persistence_seconds": 0.0
+      },
+      "evidence_ids": [
+        "ev-041"
+      ]
+    },
+    {
+      "id": "claim-021",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 60,
+        "channel": "pressure",
+        "missing": 0,
+        "expected": 60,
+        "received": 60,
+        "max_score": 2.884359034315409,
+        "sensor_id": "P3-ST3-B",
+        "spike_count": 0,
+        "anomaly_count": 0,
+        "hard_excluded": 0,
+        "persistence_seconds": 0.0
+      },
+      "evidence_ids": [
+        "ev-043"
+      ]
+    },
+    {
+      "id": "claim-022",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 44,
+        "channel": "pressure",
+        "missing": 16,
+        "expected": 60,
+        "received": 60,
+        "max_score": 2.7177581298829523,
+        "sensor_id": "P3-ST4-A",
+        "spike_count": 0,
+        "anomaly_count": 0,
+        "hard_excluded": 0,
+        "persistence_seconds": 0.0
+      },
+      "evidence_ids": [
+        "ev-045"
+      ]
+    },
+    {
+      "id": "claim-023",
+      "kind": "sensor_health",
+      "value": {
+        "usable": 60,
+        "channel": "pressure",
+        "missing": 0,
+        "expected": 60,
+        "received": 60,
+        "max_score": 2.1084425823751474,
+        "sensor_id": "P3-ST4-B",
+        "spike_count": 0,
+        "anomaly_count": 0,
+        "hard_excluded": 0,
+        "persistence_seconds": 0.0
+      },
+      "evidence_ids": [
+        "ev-047"
+      ]
+    }
+  ],
+  "limitations": [
+    "SYNTHETIC_UNCALIBRATED"
+  ],
+  "sources": [
+    {
+      "document": {
+        "id": "LOG-COVERAGE-001",
+        "body": "This excerpt is not a complete plant historian: third-party upstream activity, manual field actions and delayed shift entries may be absent. No contemporaneous operation entry in this excerpt explains a localized Trunk P1 pressure drop. Absence of such an entry is not evidence that no operation occurred, nor confirmation of a leak. Pressure histories, sensor-quality observations and independent gateway coverage remain necessary; unavailable logs remain an explicit uncertainty.",
+        "type": "procedure",
+        "title": "Operating-log coverage and missing source limitations",
+        "status": "approved",
+        "revision": 1,
+        "asset_ids": [
+          "northsea",
+          "P1",
+          "P2",
+          "P3"
+        ],
+        "admissible": true,
+        "supersedes": null,
+        "authored_at": "2025-12-31T23:00:00Z",
+        "available_at": "2025-12-31T23:05:00Z",
+        "content_hash": "22bf9f326e8f4ecd6b8ba1d0d42bcafa07a4f30c085d049396db9fb4b0fb1dd8",
+        "effective_to": null,
+        "effective_from": "2026-01-01T00:00:00Z"
+      },
+      "use": "cited"
+    },
+    {
+      "document": {
+        "id": "PROC-INSPECT-001",
+        "body": "The desk assessment uses pressure timing, persistence, coverage and paired taps to scope uncertainty before any inspection recommendation. Trunk P1, Branch A P2 and Branch B P3 each have ST1 through ST4 with A/B pressure taps; ST1/ST3 share gateway-<segment>-0 and ST2/ST4 share gateway-<segment>-1. Agreement within a shared gateway is not independent telemetry corroboration. A bounded inspection area requires support from distinct stations and gateways, with exclusions and missing observers recorded. Operating logs and maintenance history are context, not proof of an integrity condition. Incomplete log coverage cannot establish that no operation occurred. Physical intervention remains subject to operator authorization.",
+        "type": "procedure",
+        "title": "Pressure anomaly desk assessment and bounded inspection planning",
+        "status": "approved",
+        "revision": 1,
+        "asset_ids": [
+          "northsea",
+          "P1",
+          "P2",
+          "P3"
+        ],
+        "admissible": true,
+        "supersedes": null,
+        "authored_at": "2025-12-20T09:00:00Z",
+        "available_at": "2025-12-20T10:00:00Z",
+        "content_hash": "eec789c4e693ba2dd030eb16ae7993dbcf2e292b7372cf3064e7ee8f1e5e5d24",
+        "effective_to": null,
+        "effective_from": "2025-12-21T00:00:00Z"
+      },
+      "use": "cited"
+    }
+  ],
+  "comparisons": [
+    {
+      "as_of": "2026-01-01T00:03:05+00:00",
+      "caveat": "Before/after association is not a causal test; missing periods stay unknown.",
+      "intent": "seek_counterevidence",
+      "sensors": [
+        {
+          "sensor_id": "P1-ST1-A",
+          "chainage_m": 100.0,
+          "change_bar": -0.0453,
+          "segment_id": "P1",
+          "after_usable": 90,
+          "before_usable": 60,
+          "after_expected": 90,
+          "failure_domain": "gateway-P1-0",
+          "profile_usable": [
+            19,
+            19,
+            19,
+            19,
+            19,
+            19,
+            19,
+            17
+          ],
+          "before_expected": 60,
+          "after_median_bar": 79.8529,
+          "invalid_received": 0,
+          "pressure_max_bar": 79.9879,
+          "pressure_min_bar": 79.7838,
+          "before_median_bar": 79.8982,
+          "delta_profile_bar": [
+            0.0299,
+            -0.0044,
+            -0.0311,
+            -0.0551,
+            -0.0469,
+            -0.0329,
+            -0.0315,
+            -0.0505
+          ],
+          "largest_adjacent_step_bar": 0.164
+        },
+        {
+          "sensor_id": "P1-ST2-A",
+          "chainage_m": 300.0,
+          "change_bar": -1.3624,
+          "segment_id": "P1",
+          "after_usable": 90,
+          "before_usable": 60,
+          "after_expected": 90,
+          "failure_domain": "gateway-P1-1",
+          "profile_usable": [
+            19,
+            19,
+            19,
+            19,
+            19,
+            19,
+            19,
+            17
+          ],
+          "before_expected": 60,
+          "after_median_bar": 78.3252,
+          "invalid_received": 0,
+          "pressure_max_bar": 79.8311,
+          "pressure_min_bar": 78.2386,
+          "before_median_bar": 79.6876,
+          "delta_profile_bar": [
+            0.0291,
+            -0.0053,
+            -0.014,
+            -1.3144,
+            -1.3661,
+            -1.3645,
+            -1.3553,
+            -1.388
+          ],
+          "largest_adjacent_step_bar": 0.3451
+        },
+        {
+          "sensor_id": "P1-ST3-A",
+          "chainage_m": 500.0,
+          "change_bar": -0.8639,
+          "segment_id": "P1",
+          "after_usable": 90,
+          "before_usable": 60,
+          "after_expected": 90,
+          "failure_domain": "gateway-P1-0",
+          "profile_usable": [
+            19,
+            19,
+            19,
+            19,
+            19,
+            19,
+            19,
+            17
+          ],
+          "before_expected": 60,
+          "after_median_bar": 78.64,
+          "invalid_received": 0,
+          "pressure_max_bar": 79.5799,
+          "pressure_min_bar": 78.5574,
+          "before_median_bar": 79.504,
+          "delta_profile_bar": [
+            0.011,
+            -0.0096,
+            -0.0126,
+            -0.8662,
+            -0.881,
+            -0.8764,
+            -0.8554,
+            -0.8626
+          ],
+          "largest_adjacent_step_bar": 0.2832
+        },
+        {
+          "sensor_id": "P1-ST4-A",
+          "chainage_m": 700.0,
+          "change_bar": -0.0096,
+          "segment_id": "P1",
+          "after_usable": 90,
+          "before_usable": 60,
+          "after_expected": 90,
+          "failure_domain": "gateway-P1-1",
+          "profile_usable": [
+            19,
+            19,
+            19,
+            19,
+            19,
+            19,
+            19,
+            17
+          ],
+          "before_expected": 60,
+          "after_median_bar": 79.2893,
+          "invalid_received": 0,
+          "pressure_max_bar": 79.3847,
+          "pressure_min_bar": 79.1912,
+          "before_median_bar": 79.2989,
+          "delta_profile_bar": [
+            0.0311,
+            0.0086,
+            -0.0134,
+            -0.0238,
+            -0.021,
+            0.0131,
+            -0.008,
+            -0.0095
+          ],
+          "largest_adjacent_step_bar": 0.1326
+        }
+      ],
+      "input_hash": "7b4b0caa477be2f332803eee7e04101b3476c10d6500c16f602eb84f2c304dec",
+      "end_seconds": 180,
+      "joint_pattern": {
+        "method": "paired_complete_pressure_pearson_and_graph_distance_v1",
+        "caveats": [
+          "Correlation is not independence or causation; inspect failure domains and operations.",
+          "Profiles use each instrument's pre-split median, not a presumed source distance.",
+          "Buckets can hide impulses; extrema and adjacent steps add context.",
+          "Missing values stay unknown; null correlations include inadequate or constant data."
+        ],
+        "sensor_order": [
+          "P1-ST1-A",
+          "P1-ST2-A",
+          "P1-ST3-A",
+          "P1-ST4-A"
+        ],
+        "pipeline_distance_m": [
+          [
+            0.0,
+            200.0,
+            400.0,
+            600.0
+          ],
+          [
+            200.0,
+            0.0,
+            200.0,
+            400.0
+          ],
+          [
+            400.0,
+            200.0,
+            0.0,
+            200.0
+          ],
+          [
+            600.0,
+            400.0,
+            200.0,
+            0.0
+          ]
+        ],
+        "joint_usable_samples": [
+          [
+            150,
+            150,
+            150,
+            150
+          ],
+          [
+            150,
+            150,
+            150,
+            150
+          ],
+          [
+            150,
+            150,
+            150,
+            150
+          ],
+          [
+            150,
+            150,
+            150,
+            150
+          ]
+        ],
+        "pressure_correlation": [
+          [
+            1.0,
+            0.509,
+            0.512,
+            0.132
+          ],
+          [
+            0.509,
+            1.0,
+            0.996,
+            0.119
+          ],
+          [
+            0.512,
+            0.996,
+            1.0,
+            0.118
+          ],
+          [
+            0.132,
+            0.119,
+            0.118,
+            1.0
+          ]
+        ],
+        "bucket_ranges_seconds": [
+          [
+            30,
+            49
+          ],
+          [
+            49,
+            68
+          ],
+          [
+            68,
+            87
+          ],
+          [
+            87,
+            106
+          ],
+          [
+            106,
+            125
+          ],
+          [
+            125,
+            144
+          ],
+          [
+            144,
+            163
+          ],
+          [
+            163,
+            180
+          ]
+        ]
+      },
+      "split_seconds": 90,
+      "start_seconds": 30,
+      "corpus_version": "b803d5414816e3c12acd2b9fc39923469154ed31a6a54a18f1586b08ebfdcd60",
+      "investigation_step": 10,
+      "call_id": "c69b841bc42a483581fdea0c21e9385e"
+    }
+  ],
+  "steps": [
+    {
+      "task_id": "7037e93c-03f6-5d26-b29e-c5d482de6fea",
+      "call_id": "fc9453a813bd40db95a1c27142251ecc",
+      "tool": "history.search",
+      "intent": "seek_counterevidence",
+      "arguments": {
+        "query": "pressure OR telemetry OR inspection",
+        "intent": "seek_counterevidence",
+        "site_id": "northsea",
+        "asset_ids": [
+          "northsea"
+        ],
+        "snapshot_id": "window-b0de0cc26b9ecddee49d129dc9031d20b9633f6b502431dda118f825fb856c1c",
+        "pack_version": "pressure-pack-v3",
+        "knowledge_ids": [
+          "KN-QUALITY-R1"
+        ],
+        "check_question": "Which observed alternatives need expert verification?",
+        "baseline_version": "pressure-median-mad-v2",
+        "parameter_version": "pressure-window-v4"
+      },
+      "error": null,
+      "sequence": 8
+    },
+    {
+      "task_id": "7037e93c-03f6-5d26-b29e-c5d482de6fea",
+      "call_id": "c4e82f9ef4024ce79e0924c58a71437f",
+      "tool": "history.read",
+      "intent": "seek_counterevidence",
+      "arguments": {
+        "intent": "seek_counterevidence",
+        "site_id": "northsea",
+        "snapshot_id": "window-b0de0cc26b9ecddee49d129dc9031d20b9633f6b502431dda118f825fb856c1c",
+        "document_ids": [
+          "LOG-COVERAGE-001",
+          "PROC-INSPECT-001"
+        ],
+        "pack_version": "pressure-pack-v3",
+        "knowledge_ids": [
+          "KN-QUALITY-R1"
+        ],
+        "check_question": "Which observed alternatives need expert verification?",
+        "baseline_version": "pressure-median-mad-v2",
+        "parameter_version": "pressure-window-v4"
+      },
+      "error": null,
+      "sequence": 9
+    },
+    {
+      "task_id": "7037e93c-03f6-5d26-b29e-c5d482de6fea",
+      "call_id": "c69b841bc42a483581fdea0c21e9385e",
+      "tool": "history.compare",
+      "intent": "seek_counterevidence",
+      "arguments": {
+        "intent": "seek_counterevidence",
+        "site_id": "northsea",
+        "sensor_ids": [
+          "P1-ST1-A",
+          "P1-ST2-A",
+          "P1-ST3-A",
+          "P1-ST4-A"
+        ],
+        "end_seconds": 180,
+        "snapshot_id": "window-b0de0cc26b9ecddee49d129dc9031d20b9633f6b502431dda118f825fb856c1c",
+        "pack_version": "pressure-pack-v3",
+        "knowledge_ids": [
+          "KN-QUALITY-R1"
+        ],
+        "split_seconds": 90,
+        "start_seconds": 30,
+        "check_question": "Which observed alternatives need expert verification?",
+        "baseline_version": "pressure-median-mad-v2",
+        "parameter_version": "pressure-window-v4"
+      },
+      "error": null,
+      "sequence": 10
+    }
+  ],
+  "reused_task_ids": [],
+  "fresh_model_calls": 5,
+  "fresh_tool_calls": 10,
+  "recorded_elapsed_seconds": 3.936896,
+  "report_target_seconds": 900,
+  "report_target_met": true,
+  "interpretation_review": {
+    "protocol": "semantic-grounding-v2",
+    "source_hash": "127bdc84025082af88f3ce168f3579f71cd9a6d30019928b6b73d6c27a9e29fd",
+    "rounds": [
+      {
+        "candidate_hash": "e31bcdaa035fdb8e7d55fddaeb9ea7ede2d78e99af24db4d4f84b4b5e50039b1",
+        "assessment": {
+          "decision": "accept",
+          "checks": [
+            {
+              "paragraph_id": "answer",
+              "verdict": "supported",
+              "reason": "Offline contract example only; not semantic qualification.",
+              "support": [
+                {
+                  "reference": "claim-024",
+                  "quote": "{\"evidence_ids\": [\"ev-049\"], \"id\": \"claim-024\", \"kind\": \"coverage\", \"value\": {\"coverage\": 0.9847222222222223, \"expected_"
+                },
+                {
+                  "reference": "KN-QUALITY-R1",
+                  "quote": "{\"applies_when\": \"Pressure alerts coexist with missing samples, spikes, drift or inconsistent instrument readings.\", \"co"
+                }
+              ],
+              "corrections": []
+            },
+            {
+              "paragraph_id": "cause:operating_change",
+              "verdict": "supported",
+              "reason": "Offline contract example only; not semantic qualification.",
+              "support": [
+                {
+                  "reference": "claim-024",
+                  "quote": "{\"evidence_ids\": [\"ev-049\"], \"id\": \"claim-024\", \"kind\": \"coverage\", \"value\": {\"coverage\": 0.9847222222222223, \"expected_"
+                },
+                {
+                  "reference": "KN-QUALITY-R1",
+                  "quote": "{\"applies_when\": \"Pressure alerts coexist with missing samples, spikes, drift or inconsistent instrument readings.\", \"co"
+                }
+              ],
+              "corrections": []
+            },
+            {
+              "paragraph_id": "question:0",
+              "verdict": "supported",
+              "reason": "Offline contract example only; not semantic qualification.",
+              "support": [
+                {
+                  "reference": "claim-024",
+                  "quote": "{\"evidence_ids\": [\"ev-049\"], \"id\": \"claim-024\", \"kind\": \"coverage\", \"value\": {\"coverage\": 0.9847222222222223, \"expected_"
+                }
+              ],
+              "corrections": []
+            },
+            {
+              "paragraph_id": "question:1",
+              "verdict": "supported",
+              "reason": "Offline contract example only; not semantic qualification.",
+              "support": [
+                {
+                  "reference": "claim-024",
+                  "quote": "{\"evidence_ids\": [\"ev-049\"], \"id\": \"claim-024\", \"kind\": \"coverage\", \"value\": {\"coverage\": 0.9847222222222223, \"expected_"
+                }
+              ],
+              "corrections": []
+            }
+          ]
+        },
+        "material_hash": "ffa34ef81d3936f2cb0cb9d6e7afe3972a951e041fb117ae0da1f02a1e3c0c05"
+      }
+    ]
+  },
+  "knowledge_packet": {
+    "version": "knowledge-92e77e953645dafdb1522ce0f3c4d5ff5749b5639ff54673cf5d93af16adc292",
+    "authority": "advisory_only",
+    "selected_at": "2026-12-01T14:21:39.954872Z",
+    "site_id": "northsea",
+    "pack_version": "pressure-pack-v3",
+    "cards": [
+      {
+        "id": "KN-QUALITY-R1",
+        "revision": 1,
+        "title": "Distinguish unreliable observations from physical process evidence",
+        "kind": "heuristic",
+        "roles": [
+          "sensor_quality",
+          "operator_response"
+        ],
+        "status": "curated",
+        "site_ids": [
+          "northsea"
+        ],
+        "pack_versions": [
+          "pressure-pack-v3",
+          "pressure-pack-v4-extended"
+        ],
+        "available_at": "2026-11-06T00:00:00Z",
+        "valid_until": null,
+        "supersedes": null,
+        "conflicts_with": [],
+        "applies_when": "Pressure alerts coexist with missing samples, spikes, drift or inconsistent instrument readings.",
+        "guidance": "An unusual reading is not itself a faulty sensor or a physical leak. Separate completeness, currentness, accuracy and provenance. Missing values and invalid sentinels are observation gaps, not measured pressure drops. Inspect persistence and paired disagreement, and seek an independent reference before attributing a hardware fault. A detector's attribution score identifies a contribution, not a physical root cause. Malfunction and a physical event can coexist.",
+        "verification_steps": [
+          "Compare suspect instruments with independent observers and their actual received coverage.",
+          "Check calibration, units, clock and maintenance context; preserve unobserved periods.",
+          "State which sensor claims were reviewed and which remain unchecked."
+        ],
+        "counterexamples": [
+          "A gap during a real leak does not establish a healthy pipeline.",
+          "A genuine process transient can produce a large anomaly score on functioning instruments."
+        ],
+        "limitations": [
+          "This is a research-derived heuristic, not a field-approved sensor diagnosis.",
+          "No universal threshold or sensor-failure probability is established."
+        ],
+        "sources": [
+          {
+            "reference": "User-provided PhD thesis, not redistributed",
+            "locator": "PDF pp. 28-29, 37-38, 207, 240",
+            "boundary": "Marine data-quality and anomaly-attribution principles; not validation of gas-pipeline leak classification."
+          }
+        ],
+        "review_basis": "Research-derived guidance; application requires site instrumentation review."
+      },
+      {
+        "id": "KN-INDEPENDENCE-R1",
+        "revision": 1,
+        "title": "Check common causes before counting independent corroboration",
+        "kind": "heuristic",
+        "roles": [
+          "sensor_quality",
+          "event_diagnosis",
+          "operator_response"
+        ],
+        "status": "curated",
+        "site_ids": [
+          "northsea"
+        ],
+        "pack_versions": [
+          "pressure-pack-v3",
+          "pressure-pack-v4-extended"
+        ],
+        "available_at": "2026-11-06T00:00:00Z",
+        "valid_until": null,
+        "supersedes": null,
+        "conflicts_with": [],
+        "applies_when": "Several instruments show simultaneous changes, particularly paired taps or instruments sharing infrastructure.",
+        "guidance": "Inspect groups, not isolated alert flags. For pressure-monitoring investigations, a leak hypothesis should be tested against a sustained connected pattern: disruptive changes near the affected region and weaker, related changes farther along the pipes, including below-threshold observations. Compare synchronized profiles, relative magnitudes, timing, recovery and missingness against independent and contrasting instruments. Attenuation is not necessarily monotonic in real branched gas networks; this is a working hypothesis, not a universal law. Scattered impulses, isolated drift or missing data motivate instrumentation checks but can coexist with a leak. Treat hydraulic connectivity and instrumentation dependency as different relationships. Multiple agreeing instruments sharing a gateway, power supply or calibration path may share an error. Correlation is not independence or a confirmed cause. Shared-failure explanations also need observed evidence; do not declare every sensor on a gateway faulty from metadata alone.",
+        "verification_steps": [
+          "Compare near, farther and weak/quiet connected observers jointly, not only above-threshold supporters.",
+          "Contrast a shared-path instrument with an independent observer; compare profiles, valid-sample overlap and graph distances.",
+          "Inspect contradictory or asynchronous changes rather than merging branch-level earliest/latest timings into a common onset.",
+          "Open applicable maintenance records and check effective revision and scope."
+        ],
+        "counterexamples": [
+          "Eight taps on one shared conversion path are not eight independent witnesses.",
+          "An operating transient can also produce a coherent pressure pattern; attenuation alone cannot identify a leak.",
+          "Independent gateways do not exclude an unrecorded shared power or operating cause."
+        ],
+        "limitations": [
+          "Confirm A/B gateway assignments against the site instrumentation register.",
+          "No validated common-cause reliability model is provided."
+        ],
+        "sources": [
+          {
+            "reference": "User-provided public defense deck, not redistributed",
+            "locator": "Slide 47; user's proposed pressure-monitoring scenario",
+            "boundary": "Strong, possible, lower-threshold and noisy detections motivate multiscale inspection; not calibrated gas-pipeline attenuation."
+          },
+          {
+            "reference": "User-provided PhD thesis, not redistributed",
+            "locator": "PDF pp. 28-29, 240",
+            "boundary": "Motivates prior knowledge and source-quality review; gateway independence requires site instrumentation verification."
+          }
+        ],
+        "review_basis": "Dependency-analysis guidance; confirm the site instrumentation dependencies before applying."
+      },
+      {
+        "id": "KN-OPERATING-R1",
+        "revision": 1,
+        "title": "Test operating transients as competing explanations",
+        "kind": "heuristic",
+        "roles": [
+          "event_diagnosis",
+          "operator_response"
+        ],
+        "status": "curated",
+        "site_ids": [
+          "northsea"
+        ],
+        "pack_versions": [
+          "pressure-pack-v3",
+          "pressure-pack-v4-extended"
+        ],
+        "available_at": "2026-11-06T00:00:00Z",
+        "valid_until": null,
+        "supersedes": null,
+        "conflicts_with": [],
+        "applies_when": "Pressure changes could coincide with a valve, compressor, setpoint or calibration activity.",
+        "guidance": "Investigate operating changes rather than equating a pressure anomaly with a leak. Compare the observed sign, timing and affected assets with an approved, incident-time-available record. A proposal is not an executed operation, and a superseded record is not current authority. Read the underlying records referenced by a coverage statement. A plausible explanation for one branch does not automatically explain a different pattern elsewhere. Incomplete logs cannot prove that no operation or leak occurred.",
+        "verification_steps": [
+          "Search affected and contrasting signal regions, not only the proposed inspection branch.",
+          "Open current records and distinguish planned, approved and executed activities.",
+          "Compare before/after periods near an observed change; note window censoring and retain missingness."
+        ],
+        "counterexamples": [
+          "A broad positive operating shift does not by itself explain a separate localized negative region.",
+          "A real operating change can coexist with a leak or instrumentation fault."
+        ],
+        "limitations": [
+          "Temporal association is not a causal intervention.",
+          "The cited review includes liquid-pipeline methods; its parameters cannot be transferred directly to subsea gas."
+        ],
+        "sources": [
+          {
+            "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6603558/",
+            "locator": "Sections 4.2, 4.3 and 4.5",
+            "boundary": "Review of pressure methods, operating transients and model assumptions; not a site-specific operating procedure."
+          }
+        ],
+        "review_basis": "Research-grounded guidance; apply the current site operating procedure."
+      },
+      {
+        "id": "KN-LOCALIZATION-R1",
+        "revision": 2,
+        "title": "Separate a numerical inspection bracket from physical leak localization",
+        "kind": "heuristic",
+        "roles": [
+          "event_diagnosis",
+          "operator_response"
+        ],
+        "status": "curated",
+        "site_ids": [
+          "northsea"
+        ],
+        "pack_versions": [
+          "pressure-pack-v3",
+          "pressure-pack-v4-extended"
+        ],
+        "available_at": "2026-11-06T00:00:00Z",
+        "valid_until": null,
+        "supersedes": null,
+        "conflicts_with": [],
+        "applies_when": "An engineer requests a leak location or an inspection recommendation from pressure observations.",
+        "guidance": "Use the numerical tool's actual method and retain its assumptions. The default method brackets affected stations against unaffected neighbours. On extended networks, a broad continuous pressure footprint may leave no unaffected neighbours or an overly wide bracket. The pressure-peak-focus fallback can then identify a priority inspection focus from the final five seconds of fully observed paired readings: a unique contiguous pressure-deficit peak, agreeing pairs, independent comparison paths and weaker immediately neighbouring stations whose contrast exceeds the baseline-noise allowance. Missing comparisons, tied/disconnected peaks, inadequate independence and excessive width still withhold a focus. Those comparison stations need not be unaffected. This is a spatial pressure-focus heuristic, not a calibrated hydraulic inverse problem or a guarantee that a physical leak lies inside the interval. Pressure-wave localization requires justified propagation, timing, flow and pipeline assumptions. Do not infer an exact leak coordinate, leak size or leak probability from anomaly magnitude or a research formula without its inputs. Physical intervention still requires the approved site procedure and operator authorization.",
+        "verification_steps": [
+          "Check eligibility, paired coverage, observer independence, actual method and bounding comparisons.",
+          "State the priority interval and explain whether its neighbours are unaffected or simply weaker; do not call it a confidence interval or confirmed leak point.",
+          "Keep physical confirmation and operator authorization separate from the completed pressure-pattern assessment; do not clear alarms while waiting for an LLM."
+        ],
+        "counterexamples": [
+          "A larger pressure residual is not necessarily the nearest sensor to a leak.",
+          "Multiple disjoint pressure regions are not resolved by this single-leak bracket."
+        ],
+        "limitations": [
+          "The source review discusses methods with different fluid and deployment assumptions.",
+          "Confirm inspection priorities using independent pressure and flow measurements."
+        ],
+        "sources": [
+          {
+            "reference": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6603558/",
+            "locator": "Sections 4.2-4.5",
+            "boundary": "Explains method-dependent localization assumptions; requires verification of site-specific inspection assumptions."
+          }
+        ],
+        "review_basis": "Research-derived inspection guidance; confirm eligibility and site-specific hydraulic assumptions."
+      },
+      {
+        "id": "KN-INVESTIGATION-PROGRAM-R1",
+        "revision": 1,
+        "title": "Expert-guided differential investigation program",
+        "kind": "procedure",
+        "roles": [
+          "operator_response"
+        ],
+        "status": "curated",
+        "site_ids": [
+          "northsea"
+        ],
+        "pack_versions": [
+          "pressure-pack-v3",
+          "pressure-pack-v4-extended"
+        ],
+        "available_at": "2026-11-06T00:00:00Z",
+        "valid_until": null,
+        "supersedes": null,
+        "conflicts_with": [],
+        "applies_when": "An anomaly episode requires a bounded, reviewable leak-versus-instrumentation RCA investigation.",
+        "guidance": "Use this natural-language program to guide the existing read-only specialist workflow, not to assert an answer. Preserve competing leak, instrumentation and operating explanations. Select measurements and contextual checks that could distinguish them, including counterevidence. Apply only relevant knowledge, explicitly connect it to observed case evidence, and retain contradictions and missing prerequisites. Domain guidance supplies reasoning, not incident facts or authority to clear the numerical warning.",
+        "verification_steps": [
+          "Quality: establish what was measured reliably and what remains missing.",
+          "Diagnosis: inspect connectivity, independent domains and competing signal regions.",
+          "Diagnosis: choose relevant operational records and discriminating comparisons.",
+          "Response: explain which guidance was applied, supporting and contradicting case evidence, and remaining gaps.",
+          "Critic: check case facts and knowledge citations against their original pinned sources.",
+          "Handoff: request qualified engineer verification; unresolved evidence remains unresolved."
+        ],
+        "counterexamples": [
+          "Retrieving a relevant document without applying it is not RCA.",
+          "A well-cited but consistently wrong explanation is not successful expert reasoning."
+        ],
+        "limitations": [
+          "Inspired by DANA CAPTURE/APPLY and natural-language programs, not an OpenSSA or DanaOS implementation.",
+          "The paper's FinanceBench results do not establish pipeline diagnostic accuracy."
+        ],
+        "sources": [
+          {
+            "reference": "https://arxiv.org/html/2410.02823v1",
+            "locator": "Sections 3.1-3.4, 4.1, 5.2 and 6.4",
+            "boundary": "Architecture, expertise capture and open uncertainty/contradiction challenges; no subsea benchmark."
+          }
+        ],
+        "review_basis": "DANA-inspired investigation program; apply site-reviewed expertise and operator approval."
+      }
+    ],
+    "excluded": {},
+    "selection_method": "exact_site_version_status_time_and_declared_conflicts"
+  },
+  "knowledge_used_ids": [
+    "KN-QUALITY-R1"
+  ],
+  "provider_cost_usd": null,
+  "authority": "For engineer review, not engineer-approved. No leak clearance, dispatch or control. Model-written explanations require source review; citations do not prove entailment."
+}

@@ -75,11 +75,7 @@ test("real sensor charts survive projection refreshes on a pinned window", async
   await expect(page.locator("#connection-state")).toContainText("Connected", { timeout: 30_000 });
   await expect(page.locator("#channel-charts svg")).toHaveCount(1);
   expect(sensorReads).toHaveLength(pinnedReads);
-  await page.locator("#inspect-raw").click();
-  await page.locator("#source-audit > summary").click();
-  await expect(page.locator("#raw-table table")).toBeVisible();
-  await expect(page.locator("#raw-table")).toContainText("Original value / unit");
-  await expect(page.locator("#raw-table tbody tr")).not.toHaveCount(0);
+  await expect(page.locator("#source-audit, #raw-table, #evidence-detail, #evidence-chips")).toHaveCount(0);
   expect(new Set(sensorReads).size).toBe(sensorReads.length);
   expect(errors).toEqual([]);
 });

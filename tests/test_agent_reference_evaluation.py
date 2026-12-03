@@ -116,10 +116,16 @@ def test_reference_run_freezes_labels_before_model_creation_and_counts_failed_ca
     assert "agent_process" not in published
     assert published["agent_reference_evaluation"]["run_id"] == report["run_id"]
     assert (public.parent / "agent-reference-report.json").exists()
-    reference_evaluation.write_report(public, {
-        "version": "spatial-evaluation-v1", "status": "completed", "cases": [],
-        "run_id": "new-detection", "agent_process": {"obsolete": True},
-    })
+    reference_evaluation.write_report(
+        public,
+        {
+            "version": "spatial-evaluation-v1",
+            "status": "completed",
+            "cases": [],
+            "run_id": "new-detection",
+            "agent_process": {"obsolete": True},
+        },
+    )
     refreshed = reference_evaluation.read_evaluation()
     assert refreshed["run_id"] == "new-detection"
     assert "agent_process" not in refreshed

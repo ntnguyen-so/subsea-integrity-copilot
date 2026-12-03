@@ -5,9 +5,16 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+)
 
 from .budgets import (
     BUDGET_MULTIPLIER,
@@ -17,6 +24,7 @@ from .budgets import (
 )
 from .budgets import TOOL_RESULT_MAX_BYTES as TOOL_RESULT_MAX_BYTES
 from .knowledge import KnowledgePacket
+from .mapping_contracts import StructuredMapFindings
 
 Channel = Literal["pressure", "acoustic", "methane", "temperature"]
 Hypothesis = Literal[
@@ -27,6 +35,7 @@ Hypothesis = Literal[
     "insufficient_evidence",
 ]
 AgentRole = Literal["sensor_quality", "event_diagnosis", "operator_response"]
+InvestigationStrategy = Literal["specialists-v1", "investigator-v1"]
 Mode = Literal["scripted", "live"]
 Workflow = Literal["sensor_alerts", "agent_assisted"]
 TaskState = Literal[
@@ -209,6 +218,11 @@ class LocationFit(Contract):
     station_bracket_m: list[float] = Field(default_factory=list)
 
 
+# Architecture: docs/AGENT_ARCHITECTURE.md#read-evidence-within-a-fixed-scope
+# An evidence item contains source data; a claim is a structured statement tied
+# to evidence IDs. Neither object proves that a particular agent read the source:
+# that requires a successful task-local tool receipt. Keep these identities
+# separate from history document IDs and prose-only read-evidence bundle tokens.
 class EvidenceItem(Contract):
     id: str
     kind: str
@@ -227,13 +241,22 @@ class Claim(Contract):
 class WindowSnapshot(Contract):
     """Pinned numerical evidence for one interval/revision, shared by every agent role."""
 
+    # Scope and numerical version pins travel together through admission, tools,
+    # handoffs, validation and exports. A matching sensor name alone is not enough
+    # when another replay, asset layout or baseline version may have been used.
     id: str
     tenant_id: str = "demo"
     site_id: str
     generation_id: str
+    # Measurement time is [window_start, window_end), with the right end excluded.
+    # clock_seconds bounds source arrivals at snapshot creation; created_at is wall
+    # time. For example, window [60,120) at source clock 125 is not [65,125).
     window_start: datetime
     window_end: datetime
     end_seconds: int
+    # Late data can produce a successor revision rather than mutating the old
+    # investigation's packet. Store persistence enforces the immutable identity;
+    # the model class itself is a data contract, not the database write guard.
     revision: int = 1
     predecessor_id: str | None = None
     input_hash: str
@@ -302,6 +325,9 @@ class MonitoringEpisode(Contract):
 
 
 class HistoryInvestigation(Contract):
+    # This is an audit inventory, not arbitrary citations: document IDs must come
+    # from actual history.read bodies and comparison IDs from executed comparisons.
+    # A search title cannot establish that a record was opened or admissible.
     assessment: Literal["operating_change_plausible", "instrumentation_context", "unresolved"]
     document_ids: list[str] = Field(default_factory=list, max_length=HISTORY_DOCUMENT_LIMIT)
     rejected_document_ids: list[str] = Field(
@@ -345,6 +371,9 @@ class RegionalAssessment(CitedExplanation):
 
 
 class EngineerInterpretation(Contract):
+    # Prose is a separate, source-cited channel from the factual claim ledger.
+    # New reports coauthor typed map findings with the main answer; historical
+    # prose remains extractable. Regional text cannot repair main-answer omissions.
     focus: Literal[
         "root_cause",
         "operating_context",
@@ -358,14 +387,31 @@ class EngineerInterpretation(Contract):
     follow_up_questions: list[
         Annotated[str, Field(min_length=1, max_length=200, pattern=r"\?\s*$")]
     ] = Field(min_length=1, max_length=3)
+    map_findings: StructuredMapFindings | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_historical_shape(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        value: dict[str, Any] = handler(self)
+        if self.map_findings is None:
+            value.pop("map_findings", None)
+        return value
 
     def cited_paragraphs(self) -> list[CitedExplanation]:
         return [self.answer, *self.competing_causes, *self.regional_assessments]
+
+    def reference_groups(self) -> list[list[str]]:
+        return [
+            *(paragraph.references for paragraph in self.cited_paragraphs()),
+            *(self.map_findings.citation_groups() if self.map_findings is not None else []),
+        ]
 
 
 class AgentResult(Contract):
     """Model-selected structured claims; validators bind references to executed reads."""
 
+    # "supported" is the outcome of this role's checked work, not physical proof
+    # of leakage. Specialist summary is a bounded advisory handoff; coordinator
+    # prose belongs in interpretation and requires its separate grounding review.
     outcome: Literal["supported", "insufficient_evidence"]
     claim_refs: list[str]
     evidence_ids: list[str] = Field(default_factory=list)
@@ -397,8 +443,11 @@ class GroundingCheck(Contract):
 
 
 class GroundingAssessment(Contract):
+    # A schema-valid assessment can request "revise". Code checks that every
+    # expected review unit is covered exactly once and that "accept" means every
+    # unit is supported; parsing this model alone does not publish a report.
     decision: Literal["accept", "revise"]
-    checks: list[GroundingCheck] = Field(min_length=3, max_length=10)
+    checks: list[GroundingCheck] = Field(min_length=3, max_length=11)
 
 
 class GroundingRound(Contract):
@@ -416,6 +465,10 @@ class InterpretationReview(Contract):
 class AgentTask(Contract):
     """Durable work item with immutable evidence scope, deadline and fenced ownership."""
 
+    # Architecture: docs/AGENT_ARCHITECTURE.md#resume-the-same-investigation
+    # This is business state, distinct from
+    # LangGraph's per-phase messages/checkpoints. A root may be claimed several
+    # times while waiting for children, so attempts/spans are not extra agents.
     id: str
     root_id: str
     tenant_id: str = "demo"
@@ -434,6 +487,8 @@ class AgentTask(Contract):
     lease_expires_at: datetime | None = None
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+    # Children inherit the root deadline. Persisted call counts survive waiting,
+    # repairs and worker restart; claiming a task does not grant fresh allowance.
     deadline: datetime
     model_calls: int = 0
     tool_calls: int = 0
@@ -447,9 +502,21 @@ class AgentTask(Contract):
     history_version: str | None = None
     prompt_catalog_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     knowledge_packet: KnowledgePacket | None = None
+    # Retain policy/protocol identity on archived work. New admission explicitly
+    # chooses llm-diagnosis-v1 + engineer-v2 rather than changing these legacy
+    # defaults and retrospectively reinterpreting previously saved investigations.
     response_protocol: Literal["engineer-v1", "engineer-v2"] | None = None
+    report_schema: Literal["structured-map-v1"] | None = None
     decision_policy: Literal["legacy-v1", "llm-diagnosis-v1"] = "legacy-v1"
+    strategy: InvestigationStrategy = "specialists-v1"
     interpretation_review: InterpretationReview | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_historical_shape(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        value: dict[str, Any] = handler(self)
+        if self.report_schema is None:
+            value.pop("report_schema", None)
+        return value
 
 
 class ConsoleEvent(Contract):

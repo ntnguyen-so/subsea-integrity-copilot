@@ -1,0 +1,33 @@
+{
+  "started_at": "2026-12-01T14:59:16.955673+00:00",
+  "purpose": "Explicit CLI transport probe after SDK/server protocol incompatibility; same requested model",
+  "requested_model": "gpt-6.1-sol",
+  "selected_transport": "cli",
+  "outcome": "available",
+  "mode": "live",
+  "metadata": {
+    "requested_model": "gpt-6.1-sol",
+    "observed_model": "gpt-6.1-sol",
+    "model_identity_source": "cli_event",
+    "usage": {
+      "input_tokens": 3867,
+      "output_tokens": 16,
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 3864,
+      "reasoning_tokens": 0
+    },
+    "usage_available": true,
+    "usage_source": "owned_session",
+    "cli_version": "1.0.117",
+    "cli_version_source": "executable_version",
+    "transport_protocol": "native-final-object-v2",
+    "request_id": "f8f51e98-1f07-4bff-bca7-2e6fe47da858",
+    "prompt_hash": "3d6bb81f6a4040fadde4cd57c15ff135284a9e5559800441d14b67c9c6ce6ee3",
+    "stdout_bytes": 24445,
+    "stderr_bytes": 0,
+    "result_hash": "be3b2085c1e850d5470a75d6a90feb63c01cdb5e1b5ccab0887775fb1c6e8d28",
+    "duration_ms": 12531.0,
+    "capture_cleanup_attempts": 1
+  },
+  "finished_at": "2026-12-01T14:59:29.510036+00:00"
+}

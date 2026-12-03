@@ -17,6 +17,7 @@ SENSITIVE_KEYS = re.compile(
 
 def redact_content(value: str) -> str:
     """Preserve unchanged JSON bytes when safe; redact nested content without breaking JSON."""
+
     def redact_text(text: str) -> str:
         text = re.sub(
             r"(?i)(?:bearer\s+\S+|(?:password|secret|token|api[_-]?key)\s*[:=]\s*\S+)",

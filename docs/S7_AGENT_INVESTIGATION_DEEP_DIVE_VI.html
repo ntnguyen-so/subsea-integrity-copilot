@@ -1,0 +1,242 @@
+<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vì sao S7 cần nhiều hơn một chấm đỏ</title><style>
+  @page { size: A4; margin: 18mm 16mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: #172b4d; background: white; overflow-wrap: anywhere;
+    font: 10.4pt/1.5 "Segoe UI", Arial, sans-serif; }
+  main { max-width: 178mm; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 26pt; line-height: 1.2; color: #123952; margin: 0 0 16pt; }
+  h2 { font-size: 17pt; line-height: 1.25; color: #075e55;
+    border-bottom: 1px solid #b9d1cf; padding-bottom: 5pt; margin-top: 23pt; }
+  h3 { font-size: 13pt; color: #123952; margin-top: 17pt; }
+  h1, h2, h3, h4 { break-after: avoid; }
+  p { margin: 7pt 0; orphans: 3; widows: 3; }
+  a { color: #155e9b; text-decoration: none; overflow-wrap: anywhere; }
+  blockquote { margin: 12pt 0; padding: 5pt 12pt; border-left: 4px solid #08765f; }
+  ul, ol { padding-left: 20pt; }
+  li { margin: 3pt 0; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f0f4f8;
+    border: 1px solid #d5dfe8; border-radius: 5pt; padding: 10pt;
+    font: 8.6pt/1.5 Consolas, "Courier New", monospace; }
+  code { font: 0.88em Consolas, "Courier New", monospace; }
+  table { width: 100%; border-collapse: collapse; font-size: 9pt; margin: 11pt 0; }
+  th, td { padding: 6pt; border-bottom: 1px solid #ccd9e2; text-align: left;
+    vertical-align: top; overflow-wrap: anywhere; }
+  th { background: #e8f1f5; }
+  tr { break-inside: avoid; }
+  thead { display: table-header-group; }
+  figure { margin: 14pt 0; text-align: center; break-inside: avoid; }
+  figure svg, img { display: block; width: 100%; height: auto; max-height: 155mm; }
+  figcaption, .edition-nav { color: #4b6172; font-size: 9pt; }
+  .edition-nav { border-bottom: 1px solid #ccd9e2; padding-bottom: 8pt; margin-bottom: 18pt; }
+  @media screen and (max-width: 600px) {
+    body { font-size: 10pt; }
+    h1 { font-size: 22pt; }
+    table { display: block; overflow-x: auto; }
+    figure { overflow-x: auto; }
+    .diagram svg { min-width: 600px; }
+  }
+  @media print {
+    main { padding: 0; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
+</style></head><body><main>
+<nav class="edition-nav">Subsea Lens · <a href="S7_AGENT_INVESTIGATION_DEEP_DIVE.html">English</a> · <a href="S7_AGENT_INVESTIGATION_DEEP_DIVE_VI.pdf">PDF</a>
+ · <a href="https://github.com/ntnguyen-so/subsea-integrity-copilot">Project</a></nav>
+<h1 id="vì-sao-s7-cần-nhiều-hơn-một-chấm-đỏ">Vì sao S7 cần nhiều hơn một chấm đỏ</h1>
+<p>Tôi xây dựng Subsea Lens để giúp kỹ sư phân biệt số đo bất thường với nguyên nhân
+có thể giải thích nó. Ví dụ đã lưu này có cảnh báo trên P2, P7 và P5, nhưng mỗi
+nơi cần một cách kiểm tra khác nhau.</p>
+<p><a href="S7_AGENT_INVESTIGATION_DEEP_DIVE.html">English</a> ·
+<a href="S7_AGENT_INVESTIGATION_DEEP_DIVE_VI.html">HTML</a> ·
+<a href="S7_AGENT_INVESTIGATION_DEEP_DIVE_VI.pdf">PDF</a></p>
+<h2 id="giữ-đúng-lần-chạy-và-cửa-sổ-số-đo">Giữ đúng lần chạy và cửa sổ số đo</h2>
+<p>S7 là mạng mô phỏng gồm bảy đoạn 1600 m, tổng cộng 112 cảm biến áp suất.
+Ví dụ dùng seed 2026, cửa sổ <code>[60,120)</code> và đồng hồ nguồn 125 giây.
+Áp suất “hiện tại” dưới đây là trung vị các số đo dùng được trong <code>[115,120)</code>.
+Mức bình thường là trung vị của bộ tham chiếu riêng cho từng cảm biến.</p>
+<p>Có 6623/6720 số đo dùng được, khoảng 98,56%. Đây là độ phủ số đo; phần kiểm tra
+tình trạng cảm biến trong báo cáo chỉ bao phủ một phạm vi giới hạn.
+<a href="S7_SENSOR_DEEP_DIVE.html">Tài liệu số đo</a> giải thích công thức bằng cửa sổ sớm hơn
+<code>[50,110)</code>.</p>
+<p>Hai báo cáo lịch sử dùng cùng số đo nhưng đề xuất vùng ưu tiên khác nhau:</p>
+<table>
+<thead>
+<tr>
+<th>Lần chạy</th>
+<th>Root task</th>
+<th>Đề xuất trên P5</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/evidence/diagnosis-first-v2-S7-120.json">A: báo cáo lưu trữ</a></td>
+<td><code>95178929-c75b-5f84-9507-d9195a336311</code></td>
+<td>600–1000 m, lấy trung điểm với trạm lân cận</td>
+</tr>
+<tr>
+<td><a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/evidence/s7-langfuse-trace-debug-summary.json">B: bản kiểm tra trace</a></td>
+<td><code>8801bed8-10f2-53c1-9c08-9e8ad1dcdc2e</code></td>
+<td>700–900 m, tập trung hai trạm giảm mạnh nhất</td>
+</tr>
+</tbody>
+</table>
+<p>Cùng dữ liệu đầu vào không có nghĩa báo cáo AI sẽ dùng cùng câu chữ, lượt đọc
+bổ sung hoặc khoảng kiểm tra. Đây là kết quả phát triển đã lưu; việc viết tài
+liệu này không khởi động suy luận mới.</p>
+<h2 id="p2-đối-chiếu-với-thay-đổi-vận-hành">P2: đối chiếu với thay đổi vận hành</h2>
+<table>
+<thead>
+<tr>
+<th>Cảm biến</th>
+<th style="text-align:right">Bình thường, bar</th>
+<th style="text-align:right">Hiện tại, bar</th>
+<th style="text-align:right">Chênh lệch</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P2-ST1-A</td>
+<td style="text-align:right">79,08</td>
+<td style="text-align:right">79,47</td>
+<td style="text-align:right">+0,39</td>
+</tr>
+<tr>
+<td>P2-ST1-B</td>
+<td style="text-align:right">79,09</td>
+<td style="text-align:right">79,52</td>
+<td style="text-align:right">+0,43</td>
+</tr>
+</tbody>
+</table>
+<p>Hồ sơ <code>OP-P2-EXTENDED-001</code> mô tả thay đổi áp suất trên P2 từ giây 90–145,
+dự kiến tăng khoảng 0,4 bar. Hồ sơ có thể đọc từ giây 100 nên dùng được ở đồng
+hồ nguồn 125. Đoạn ống, chiều thay đổi, độ lớn và thời điểm đều phù hợp.</p>
+<p>Các xung riêng trên P2-ST2-A vẫn cần kiểm tra riêng. Cửa sổ hiện tại cũng chưa
+đo được diễn biến phục hồi tại giây 145.</p>
+<h2 id="p7-kiểm-tra-đường-thu-thập-dùng-chung">P7: kiểm tra đường thu thập dùng chung</h2>
+<p>Các trạm lẻ 1/3/5/7 dùng <code>gateway-P7-0</code>; các trạm chẵn dùng gateway 1.
+Tám cảm biến A/B có thể cùng chịu một sai lệch chuyển đổi.</p>
+<table>
+<thead>
+<tr>
+<th>Cảm biến</th>
+<th>Gateway</th>
+<th style="text-align:right">Bình thường, bar</th>
+<th style="text-align:right">Hiện tại, bar</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P7-ST1-A</td>
+<td>0</td>
+<td style="text-align:right">79,09</td>
+<td style="text-align:right">78,32</td>
+</tr>
+<tr>
+<td>P7-ST1-B</td>
+<td>0</td>
+<td style="text-align:right">79,08</td>
+<td style="text-align:right">78,32</td>
+</tr>
+<tr>
+<td>P7-ST2-A</td>
+<td>1</td>
+<td style="text-align:right">78,89</td>
+<td style="text-align:right">78,88</td>
+</tr>
+<tr>
+<td>P7-ST2-B</td>
+<td>1</td>
+<td style="text-align:right">78,89</td>
+<td style="text-align:right">78,90</td>
+</tr>
+</tbody>
+</table>
+<p>Hồ sơ đã duyệt <code>MAINT-P7-GW-002</code> mô tả thử hiệu chuẩn từ giây 90, có thể gây
+lệch khoảng -0,75 bar trên gateway 0; nó thay thế lịch cũ <code>MAINT-P7-GW-001</code>.
+Nhóm cảm biến, thời gian và độ lệch phù hợp với số đo. Vì vậy nên kiểm tra
+đường đo dùng chung, đồng thời giữ khả năng có sự kiện vật lý khác xảy ra.</p>
+<h2 id="p5-ưu-tiên-vùng-giảm-mạnh-hơn">P5: ưu tiên vùng giảm mạnh hơn</h2>
+<p>Đây là mức giảm so với tham chiếu riêng của từng cảm biến:</p>
+<table>
+<thead>
+<tr>
+<th>Vị trí trên P5</th>
+<th style="text-align:right">A giảm, bar</th>
+<th style="text-align:right">B giảm, bar</th>
+<th>Gateway</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>500 m</td>
+<td style="text-align:right">1,0046</td>
+<td style="text-align:right">0,9905</td>
+<td>0</td>
+</tr>
+<tr>
+<td>700 m</td>
+<td style="text-align:right">1,3273</td>
+<td style="text-align:right">1,3527</td>
+<td>1</td>
+</tr>
+<tr>
+<td>900 m</td>
+<td style="text-align:right">1,3194</td>
+<td style="text-align:right">1,2966</td>
+<td>0</td>
+</tr>
+<tr>
+<td>1100 m</td>
+<td style="text-align:right">0,9215</td>
+<td style="text-align:right">0,9165</td>
+<td>1</td>
+</tr>
+</tbody>
+</table>
+<p>Hai trạm ở 700 và 900 m giảm mạnh nhất, qua hai gateway khác nhau. Các trạm
+lân cận cũng giảm nhưng ít hơn. Tại 700 m, trung vị A/B giảm từ 77,60/77,63 bar
+trong <code>[90,105)</code> xuống 77,19/77,16 bar trong <code>[105,120)</code>.
+Mẫu giảm kéo dài, cùng xuất hiện ở A/B và có cấu trúc theo vị trí, nên P5 đáng
+được ưu tiên kiểm tra.</p>
+<p>Hồ sơ <code>DRAFT-P5-EXTENDED-001</code> chỉ là đề xuất thao tác van chưa duyệt.
+Nhật ký vận hành cũng chưa đầy đủ. Cần giữ giới hạn này khi giải thích nguyên nhân.</p>
+<p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI5NTAiIGhlaWdodD0iNDQwIiB2aWV3Qm94PSIwIDAgOTUwIDQ0MCIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsbGVkYnk9InRpdGxlIGRlc2NyaXB0aW9uIj4KPHRpdGxlIGlkPSJ0aXRsZSI+UDU6IELhu5FuIHRy4bqhbSDEkW8gdsOgIHbDuW5nIMawdSB0acOqbiBraeG7g20gdHJhIDYwMOKAkzEwMDAgbTwvdGl0bGU+CjxkZXNjIGlkPSJkZXNjcmlwdGlvbiI+VHLhuqFtIHThuqFpIDUwMCwgNzAwLCA5MDAgdsOgIDExMDAgbSBo4buldCDDoXAgQS9CIGzhuqduIGzGsOG7o3QgMS4wMC8wLjk5LCAxLjMzLzEuMzUsIDEuMzIvMS4zMCB2w6AgMC45Mi8wLjkyIGJhci4gSGFpIHRy4bqhbSBnaeG7r2EgbeG6oW5oIGjGoW4uIFJhbmggZ2nhu5tpIDYwMCB2w6AgMTAwMCBtIGzDoCB0cnVuZyDEkWnhu4NtIMSR4bq/biBoYWkgdHLhuqFtIGxp4buBbiBr4buBIHnhur91IGjGoW4sIGtow7RuZyBwaOG6o2kgdOG7jWEgxJHhu5kgcsOyIHLhu4kuPC9kZXNjPgo8cmVjdCB3aWR0aD0iOTUwIiBoZWlnaHQ9IjQ0MCIgcng9IjEyIiBmaWxsPSJ3aGl0ZSIvPgo8ZyBmb250LWZhbWlseT0iU2Vnb2UgVUksIEFyaWFsLCBzYW5zLXNlcmlmIiBmaWxsPSIjMTcyYjRkIj4KPHRleHQgeD0iMzIiIHk9IjM0IiBmb250LXNpemU9IjIzIiBmb250LXdlaWdodD0iNzAwIj5QNTogxq91IHRpw6puIHbDuW5nIHF1YW5oIGhhaSB0cuG6oW0gZ2nhuqNtIMOhcCBt4bqhbmggbmjhuqV0PC90ZXh0Pgo8dGV4dCB4PSIzMiIgeT0iNjEiIGZvbnQtc2l6ZT0iMTUiPkLhu5FuIHRy4bqhbSDhu58gdsO5bmcgZ2nhu69hIFA1OyBz4buRIHRyb25nIMO0IGzDoCBwaOG6p24gaOG7pXQgc28gduG7m2kgbeG7qWMgYsOsbmggdGjGsOG7nW5nLCDEkcahbiB24buLIGJhcjwvdGV4dD4KPHJlY3QgeD0iMjUwIiB5PSIyMDYiIHdpZHRoPSI0NDAiIGhlaWdodD0iODIiIHJ4PSI4IiBmaWxsPSIjZGZmMmU3Ii8+CjxnIGZpbGw9IiNmMWY1ZjkiIHN0cm9rZT0iI2I4YzdkNyI+PHJlY3QgeD0iNzAiIHk9Ijg4IiB3aWR0aD0iMTQwIiBoZWlnaHQ9Ijk0IiByeD0iOCIvPjxyZWN0IHg9IjczMCIgeT0iODgiIHdpZHRoPSIxNDAiIGhlaWdodD0iOTQiIHJ4PSI4Ii8+PC9nPgo8ZyBmaWxsPSIjZmZmMWVkIiBzdHJva2U9IiNiMzMzMjQiPjxyZWN0IHg9IjI5MCIgeT0iODgiIHdpZHRoPSIxNDAiIGhlaWdodD0iOTQiIHJ4PSI4Ii8+PHJlY3QgeD0iNTEwIiB5PSI4OCIgd2lkdGg9IjE0MCIgaGVpZ2h0PSI5NCIgcng9IjgiLz48L2c+CjxnIGZvbnQtc2l6ZT0iMTYiIHRleHQtYW5jaG9yPSJtaWRkbGUiPgo8ZyBmb250LXdlaWdodD0iNzAwIj48dGV4dCB4PSIxNDAiIHk9IjExMyI+NTAwIG0gLyB0cuG6oW0gMzwvdGV4dD48dGV4dCB4PSIzNjAiIHk9IjExMyI+NzAwIG0gLyB0cuG6oW0gNDwvdGV4dD48dGV4dCB4PSI1ODAiIHk9IjExMyI+OTAwIG0gLyB0cuG6oW0gNTwvdGV4dD48dGV4dCB4PSI4MDAiIHk9IjExMyI+MTEwMCBtIC8gdHLhuqFtIDY8L3RleHQ+PC9nPgo8dGV4dCB4PSIxNDAiIHk9IjE0MSI+QSBo4buldCAxLjAwPC90ZXh0Pjx0ZXh0IHg9IjE0MCIgeT0iMTY1Ij5CIGjhu6V0IDAuOTk8L3RleHQ+Cjx0ZXh0IHg9IjM2MCIgeT0iMTQxIj5BIGjhu6V0IDEuMzM8L3RleHQ+PHRleHQgeD0iMzYwIiB5PSIxNjUiPkIgaOG7pXQgMS4zNTwvdGV4dD4KPHRleHQgeD0iNTgwIiB5PSIxNDEiPkEgaOG7pXQgMS4zMjwvdGV4dD48dGV4dCB4PSI1ODAiIHk9IjE2NSI+QiBo4buldCAxLjMwPC90ZXh0Pgo8dGV4dCB4PSI4MDAiIHk9IjE0MSI+QSBo4buldCAwLjkyPC90ZXh0Pjx0ZXh0IHg9IjgwMCIgeT0iMTY1Ij5CIGjhu6V0IDAuOTI8L3RleHQ+Cjx0ZXh0IHg9IjE0MCIgeT0iMjAyIj5Z4bq/dSBoxqFuPC90ZXh0Pjx0ZXh0IHg9IjM2MCIgeT0iMjAyIiBmaWxsPSIjOWQyNTFiIj5N4bqhbmggaMahbjwvdGV4dD48dGV4dCB4PSI1ODAiIHk9IjIwMiIgZmlsbD0iIzlkMjUxYiI+TeG6oW5oIGjGoW48L3RleHQ+PHRleHQgeD0iODAwIiB5PSIyMDIiPlnhur91IGjGoW48L3RleHQ+CjwvZz4KPHBhdGggZD0iTTc1IDI0MEg4NzUiIHN0cm9rZT0iIzY0NzQ4YiIgc3Ryb2tlLXdpZHRoPSI4IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KPHBhdGggZD0iTTI1MCAyNDBINjkwIiBzdHJva2U9IiMxNjgxNWMiIHN0cm9rZS13aWR0aD0iOCIvPgo8ZyBmaWxsPSIjNjQ3NDhiIj48Y2lyY2xlIGN4PSIxNDAiIGN5PSIyNDAiIHI9IjEwIi8+PGNpcmNsZSBjeD0iODAwIiBjeT0iMjQwIiByPSIxMCIvPjwvZz4KPGcgZmlsbD0iI2IzMzMyNCI+PGNpcmNsZSBjeD0iMzYwIiBjeT0iMjQwIiByPSIxMCIvPjxjaXJjbGUgY3g9IjU4MCIgY3k9IjI0MCIgcj0iMTAiLz48L2c+CjxwYXRoIGQ9Ik0yNTAgMjE1VjMxMCBNNjkwIDIxNVYzMTAiIHN0cm9rZT0iIzE2ODE1YyIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtZGFzaGFycmF5PSI2IDQiLz4KPGcgdGV4dC1hbmNob3I9Im1pZGRsZSIgZmlsbD0iIzA3NWU1NSIgZm9udC1zaXplPSIxNyIgZm9udC13ZWlnaHQ9IjcwMCI+PHRleHQgeD0iMjUwIiB5PSIzMzQiPjYwMCBtPC90ZXh0Pjx0ZXh0IHg9IjY5MCIgeT0iMzM0Ij4xMDAwIG08L3RleHQ+PHRleHQgeD0iNDcwIiB5PSIyNzYiPlbDmU5HIMavVSBUScOKTiBLSeG7gk0gVFJBPC90ZXh0PjwvZz4KPGcgdGV4dC1hbmNob3I9Im1pZGRsZSIgZm9udC1zaXplPSIxNCI+PHRleHQgeD0iMjUwIiB5PSIzNTciPkdp4buvYSA1MDAgdsOgIDcwMDwvdGV4dD48dGV4dCB4PSI2OTAiIHk9IjM1NyI+R2nhu69hIDkwMCB2w6AgMTEwMDwvdGV4dD48L2c+Cjx0ZXh0IHg9IjMyIiB5PSIzOTciIGZvbnQtc2l6ZT0iMTUiPkThuqNpIHTDtCB4YW5oIGzDoCDEkeG7gSB4deG6pXQga2nhu4NtIHRyYSB0csaw4bubYywga2jDtG5nIGLhuqNvIMSR4bqjbSBjw7MgcsOyIHLhu4kgYsOqbiB0cm9uZy48L3RleHQ+Cjx0ZXh0IHg9IjMyIiB5PSI0MjIiIGZvbnQtc2l6ZT0iMTQiPkhhaSB0cuG6oW0gYsOqbiBuZ2/DoGkgduG6q24gZ2nhuqNtIMOhcDsg4oCceeG6v3UgaMahbuKAnSBraMO0bmcgY8OzIG5naMSpYSBsw6Aga2jDtG5nIGLhu4sg4bqjbmggaMaw4bufbmcuPC90ZXh0Pgo8L2c+PC9zdmc+Cg==" alt="Các trạm P5 và khoảng ưu tiên của báo cáo A"></p>
+<p>Báo cáo A tính <code>(500+700)/2 = 600 m</code> và <code>(900+1100)/2 = 1000 m</code>.
+Báo cáo B chọn ngay vùng 700–900 m. Đây là hai đề xuất kiểm tra;
+đường chạy AI hiện tại không bắt buộc áp dụng công thức trung điểm và chưa đo
+được vị trí nguồn vật lý.</p>
+<h2 id="đọc-bản-sửa-trong-trace-đã-lưu">Đọc bản sửa trong trace đã lưu</h2>
+<p>Trace B là <code>f96023e059e6586f6f9e136bf65cc8ba</code>. Bản kiểm tra gọn giữ định danh,
+thống kê và nguồn xác minh. Trace có 67 observation: 5 lượt agent,
+10 lượt model, 45 tool và 7 guardrail bằng mã. Ba lượt coordinator cùng hai
+lượt specialist tạo thành năm observation agent.</p>
+<p>Trong 45 tool, 36 lượt là intake bắt buộc do ứng dụng và chín lượt là lựa chọn
+bổ sung của model. So sánh ban đầu dùng mốc 0/60/120 cho toàn bộ cảm biến;
+một lượt bổ sung dùng 80/100/120 cho 24 cảm biến. Các mốc so sánh khác với
+cửa sổ giám sát.</p>
+<p>Bản nháp đầu viết rằng “some archived comparison bodies were unavailable”.
+Bằng chứng không xác lập điều đó. Reviewer yêu cầu <code>revise</code>, tác giả xóa câu,
+rồi reviewer trả <code>accept</code>. Cả bảy guardrail cấu trúc đều qua: kiểm tra một
+review hợp lệ vẫn có thể đi kèm quyết định sửa nội dung.</p>
+<p>Input/Output của cả 67 observation đều null. Tên hoạt động và thời gian đến
+từ Langfuse; nội dung hồ sơ, câu sai và quyết định sửa được đối chiếu với dữ
+liệu thực thi đã lưu cùng trace. Tài liệu tiếng Anh giữ định danh và hướng dẫn
+<a href="S7_AGENT_INVESTIGATION_DEEP_DIVE.html#inspect-a-saved-execution">đọc execution</a>,
+cùng lệnh tái tạo số đo offline.</p>
+<h2 id="dùng-kết-quả-đúng-phạm-vi">Dùng kết quả đúng phạm vi</h2>
+<p>Nhật ký vận hành là dữ liệu giả lập trong
+<a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/fixtures/synthetic/extended-operational-history.json">tệp nguồn</a>.
+<code>history.search</code> tìm hồ sơ; <code>history.read</code> mở nội dung;
+<code>history.compare</code> tính so sánh từ số đo. Hồ sơ tương lai bị loại theo đồng hồ
+nguồn. Cần đọc nội dung gốc, trạng thái duyệt và phiên bản thay thế.</p>
+<p>Khi gặp lỗi, giữ root task, cửa sổ và input hash; đọc lỗi sớm nhất, receipt và
+mọi vòng review. Nếu chỉ sai lớp bản đồ, đối chiếu extraction với đúng báo cáo
+đã được chấp nhận. Giữ lần lỗi trước khi tạo lần chạy mới.</p>
+<p>Đây là minh họa dùng dữ liệu mô phỏng, hỗ trợ kỹ sư chọn việc cần kiểm tra.
+Kiểm chứng thực địa, hiệu chỉnh chính sách và phê duyệt an toàn là công việc
+riêng trước khi dùng vận hành. <a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/DEMO_DETAILS.md">Hướng dẫn chạy</a> giữ cài đặt,
+quyền truy cập, dữ liệu gửi tới dịch vụ model và kiểm soát trace.</p>
+</main></body></html>

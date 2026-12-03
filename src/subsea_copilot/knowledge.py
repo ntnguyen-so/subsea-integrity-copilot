@@ -118,6 +118,9 @@ class KnowledgePacket(BaseModel):
         return self
 
     def identity(self) -> str:
+        # Two selections of the same pinned guidance can be compatible despite
+        # different selection timestamps. Retain corpus/version/card contents in
+        # identity; removing them would allow reuse across changed guidance.
         canonical = json.dumps(
             self.model_dump(mode="json", exclude={"selected_at"}),
             sort_keys=True,
@@ -138,6 +141,10 @@ def select_knowledge(
     No similarity ranking can bypass applicability or promote draft guidance.
     Corpus hashing keeps later edits from silently changing an admitted task.
     """
+    # Harness guide section 5: exact applicability is an admission gate, not a
+    # similarity score. Exclude both sides of declared conflicts rather than pick
+    # the most convenient card. A selected card is still advisory guidance, not
+    # an incident observation, approved procedure or authority to control assets.
     if as_of.tzinfo is None or as_of.utcoffset() is None:
         raise ValueError("Knowledge selection requires an aware investigation timestamp.")
     eligible: dict[str, KnowledgeCard] = {}

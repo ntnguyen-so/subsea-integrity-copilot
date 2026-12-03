@@ -5,6 +5,7 @@ from datetime import timedelta
 import pytest
 
 from subsea_copilot.contracts import AgentTask, utc_now
+from subsea_copilot.knowledge import KnowledgePacket
 from subsea_copilot.store import BudgetExceeded, Conflict, QueueFull, ScopeError, Store
 
 
@@ -39,6 +40,26 @@ def test_archived_retry_without_new_optional_knowledge_field_remains_compatible(
     original = task()
     archived = original.model_dump(mode="json", exclude={"knowledge_packet"})
     assert Store._compatible(archived, original)
+
+
+def test_retry_uses_pinned_knowledge_identity_instead_of_selection_time() -> None:
+    packet = KnowledgePacket(
+        version="knowledge-" + "a" * 64,
+        authority="advisory_only",
+        selected_at=utc_now(),
+        site_id="northsea",
+        pack_version="pressure-pack-v4-extended",
+        cards=[],
+        excluded={},
+    )
+    original = task(idempotency_key="question-1", knowledge_packet=packet)
+    later = packet.model_copy(update={"selected_at": packet.selected_at + timedelta(seconds=1)})
+    retry = task(idempotency_key="question-1", knowledge_packet=later)
+    assert Store._compatible(original.model_dump(mode="json"), retry)
+
+    changed = later.model_copy(update={"version": "knowledge-" + "b" * 64})
+    retry = retry.model_copy(update={"knowledge_packet": changed})
+    assert not Store._compatible(original.model_dump(mode="json"), retry)
 
 
 def test_store_refuses_unbounded_scope_before_connecting() -> None:

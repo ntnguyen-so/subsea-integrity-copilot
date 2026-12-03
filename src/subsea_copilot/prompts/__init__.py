@@ -49,11 +49,14 @@ class PromptTemplate:
 
 def _parse(name: str, raw: str) -> PromptTemplate:
     """Validate asset metadata and hash the exact body, excluding the non-rendered header."""
+    # Harness guide section 17: Markdown comments inside the body are model input,
+    # not harmless developer annotations. Put source explanations in Python
+    # comments instead of changing these authored instructions incidentally.
     header = _HEADER.match(raw)
     if header is None:
         raise ValueError(f"Prompt {name!r} requires a valid prompt_id and semantic version.")
     identifier, version = header.groups()
-    content = raw[header.end():]
+    content = raw[header.end() :]
     if not content.strip():
         raise ValueError(f"Prompt {name!r} has an empty body.")
     return PromptTemplate(
@@ -64,6 +67,9 @@ def _parse(name: str, raw: str) -> PromptTemplate:
 @cache
 def _catalog() -> Mapping[str, PromptTemplate]:
     """Eagerly validate and freeze all assets on first access, not one role at a time."""
+    # A process sees one validated catalog rather than loading different prompt
+    # revisions mid-investigation. New processes may see a changed catalog, which
+    # task/checkpoint pins must reject rather than silently adopt on resume.
     templates: dict[str, PromptTemplate] = {}
     identifiers: set[str] = set()
     for resource in sorted(files(__package__).iterdir(), key=lambda item: item.name):

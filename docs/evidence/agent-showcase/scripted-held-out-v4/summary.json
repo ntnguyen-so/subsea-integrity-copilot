@@ -1,0 +1,91 @@
+{
+  "schema_version": "agent-showcase-comparison-v1",
+  "contract_sha256": "a9e8cc0263531b58f4ceb1a6c92da4f0fded44516887fa7bcfde990fa543e0f0",
+  "mode": "scripted",
+  "split": "held_out",
+  "case_ids": [
+    "held_out-S3-20261211-q1",
+    "held_out-S3-20261211-q2",
+    "held_out-S3-20261211-q3",
+    "held_out-S3-20261212-q1",
+    "held_out-S3-20261212-q2",
+    "held_out-S3-20261212-q3",
+    "held_out-S4-20261211-q1",
+    "held_out-S4-20261211-q2",
+    "held_out-S4-20261211-q3",
+    "held_out-S4-20261212-q1",
+    "held_out-S4-20261212-q2",
+    "held_out-S4-20261212-q3",
+    "held_out-S5-20261211-q1",
+    "held_out-S5-20261211-q2",
+    "held_out-S5-20261211-q3",
+    "held_out-S5-20261212-q1",
+    "held_out-S5-20261212-q2",
+    "held_out-S5-20261212-q3",
+    "held_out-S6-20261211-q1",
+    "held_out-S6-20261211-q2",
+    "held_out-S6-20261211-q3",
+    "held_out-S6-20261212-q1",
+    "held_out-S6-20261212-q2",
+    "held_out-S6-20261212-q3"
+  ],
+  "tenant_id": "showcase-e827b4176b6044e9a7a51976b238b7a6",
+  "requested_model": null,
+  "live_inference_attempted": false,
+  "independent_semantic_evaluation": false,
+  "diagnostic_accuracy_established": false,
+  "provider_blocked": null,
+  "run_status": "completed",
+  "summary": {
+    "F0": {
+      "planned": 24,
+      "attempted": 24,
+      "accepted": 24,
+      "failed_or_withheld": 0,
+      "not_attempted": 0,
+      "structured_label_agreement": 24,
+      "model_calls": 0,
+      "tool_calls": 72,
+      "all_attempt_latency_seconds": {
+        "p50": 0.7279697500052862,
+        "p95": 0.9420348050072788
+      }
+    },
+    "A1": {
+      "planned": 24,
+      "attempted": 24,
+      "accepted": 24,
+      "failed_or_withheld": 0,
+      "not_attempted": 0,
+      "structured_label_agreement": null,
+      "model_calls": 120,
+      "tool_calls": 240,
+      "all_attempt_latency_seconds": {
+        "p50": 3.469000000040978,
+        "p95": 4.408049999922514
+      }
+    },
+    "A2": {
+      "planned": 24,
+      "attempted": 24,
+      "accepted": 24,
+      "failed_or_withheld": 0,
+      "not_attempted": 0,
+      "structured_label_agreement": null,
+      "model_calls": 168,
+      "tool_calls": 480,
+      "all_attempt_latency_seconds": {
+        "p50": 6.797000000020489,
+        "p95": 9.136950000037904
+      }
+    }
+  },
+  "limitations": [
+    "Author-created, previously inspected synthetic scenario families.",
+    "Family-separated regression, not developer-blind or independent validation.",
+    "Seeds and questions within a family are correlated.",
+    "All unsuccessful and unattempted arms stay in the planned denominator.",
+    "A3 and changed retrieval are excluded from this matched comparison.",
+    "No architecture winner is established by scripted acceptance."
+  ]
+}

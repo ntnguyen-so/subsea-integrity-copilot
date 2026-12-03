@@ -18,7 +18,9 @@ from .synthetic import EXTENDED_PACK_VERSION
 
 
 def maintenance_catalog(
-    replay: ReplaySession, pack_version: str, source_seconds: int,
+    replay: ReplaySession,
+    pack_version: str,
+    source_seconds: int,
 ) -> dict[str, object]:
     if not 0 <= source_seconds <= replay.duration_seconds:
         raise ValueError("Source time must be within the selected replay")
@@ -27,8 +29,8 @@ def maintenance_catalog(
     )
     rows = history_index_rows(history_path)
     documents = [HistoryDocument.model_validate(row) for row in rows]
-    layout_workload = (
-        pack_version == EXTENDED_PACK_VERSION and replay.scenario.startswith("frozen-pressure-")
+    layout_workload = pack_version == EXTENDED_PACK_VERSION and replay.scenario.startswith(
+        "frozen-pressure-"
     )
     if layout_workload:
         rows = [{**row, "scenarios": [replay.scenario]} for row in rows]
@@ -36,19 +38,25 @@ def maintenance_catalog(
     encoded: list[JsonValue] = list(ordered)
     as_of = replay.epoch + timedelta(seconds=source_seconds)
     scoped = [
-        document for document in documents
+        document
+        for document in documents
         if document.type == "maintenance"
         and (layout_workload or not document.scenarios or replay.scenario in document.scenarios)
     ]
     visible = [
-        document for document in scoped
+        document
+        for document in scoped
         if document.available_at <= as_of
         and document.authored_at <= as_of
         and document.effective_from <= as_of
     ]
-    visible.sort(key=lambda document: (
-        document.status != "approved", -document.effective_from.timestamp(), document.id,
-    ))
+    visible.sort(
+        key=lambda document: (
+            document.status != "approved",
+            -document.effective_from.timestamp(),
+            document.id,
+        )
+    )
     records = []
     for document in visible:
         public = document.model_dump(mode="json")
@@ -62,7 +70,8 @@ def maintenance_catalog(
         first_time = max(document.available_at, document.authored_at, document.effective_from)
         seconds = ceil((first_time - replay.epoch).total_seconds())
         if source_seconds < seconds <= replay.duration_seconds and admissible(
-            document.model_dump(mode="json"), replay.epoch + timedelta(seconds=seconds),
+            document.model_dump(mode="json"),
+            replay.epoch + timedelta(seconds=seconds),
         ):
             next_times.append(seconds)
     return {
@@ -82,6 +91,8 @@ def maintenance_catalog(
         "records": records,
         "knowledge": select_knowledge(
             load_knowledge(DEFAULT_KNOWLEDGE_PATH),
-            site_id=replay.site_id, pack_version=pack_version, as_of=utc_now(),
+            site_id=replay.site_id,
+            pack_version=pack_version,
+            as_of=utc_now(),
         ).model_dump(mode="json"),
     }

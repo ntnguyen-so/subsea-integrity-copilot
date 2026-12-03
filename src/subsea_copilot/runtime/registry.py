@@ -14,11 +14,14 @@ from subsea_copilot.budgets import (
     COMPARISON_SENSOR_LIMIT,
     HISTORY_DOCUMENT_LIMIT,
 )
-from subsea_copilot.contracts import AgentRole
+from subsea_copilot.contracts import AgentRole, InvestigationStrategy, WindowSnapshot
 
 
 @dataclass(frozen=True)
 class RolePolicy:
+    # Harness guide sections 6 and 8: tools is authority, required is the minimum
+    # successful-read procedure, and claim_kinds bounds the factual output channel.
+    # Advertising a tool in a prompt cannot enlarge any of these server-owned sets.
     purpose: str
     tools: frozenset[str]
     required: frozenset[str]
@@ -27,6 +30,9 @@ class RolePolicy:
     claim_kinds: frozenset[str]
 
 
+# Preserve the archived numerical policy separately from current measurement-only
+# investigations. Removing legacy definitions would break replay/revalidation;
+# accidentally using them for a fresh task would disclose precomputed diagnoses.
 REGISTRY: dict[AgentRole, RolePolicy] = {
     "sensor_quality": RolePolicy(
         "assess_sensor_health",
@@ -82,17 +88,22 @@ REGISTRY: dict[AgentRole, RolePolicy] = {
 }
 
 # Keep resource ceilings, but remove tools/claim kinds that would predetermine the diagnosis.
+# pressure.measurements is only an evidence-ID catalog. Actual values require
+# evidence.get. The model still proposes a causal explanation, but cannot cite a
+# legacy hypothesis/location claim as if that were its own measurement evidence.
 LLM_REGISTRY: dict[AgentRole, RolePolicy] = {
     role: RolePolicy(
         policy.purpose,
         (
             policy.tools - {"event.assess", "event.counterevidence", "location.fit"}
             | {"pressure.measurements"}
-            if role == "event_diagnosis" else policy.tools - {"criteria.explain"}
+            if role == "event_diagnosis"
+            else policy.tools - {"criteria.explain"}
         ),
         (
             frozenset({"task.result", "pressure.measurements"})
-            if role == "event_diagnosis" else policy.required - {"criteria.explain"}
+            if role == "event_diagnosis"
+            else policy.required - {"criteria.explain"}
         ),
         policy.model_limit,
         policy.tool_limit,
@@ -102,9 +113,28 @@ LLM_REGISTRY: dict[AgentRole, RolePolicy] = {
 }
 
 
-def role_policy(role: AgentRole, decision_policy: str = "legacy-v1") -> RolePolicy:
+INVESTIGATOR_POLICY = RolePolicy(
+    REGISTRY["operator_response"].purpose,
+    frozenset().union(*(policy.tools for policy in LLM_REGISTRY.values())) - {"task.result"},
+    LLM_REGISTRY["sensor_quality"].required | {"pressure.measurements"},
+    10 * BUDGET_MULTIPLIER,
+    sum(policy.tool_limit for policy in LLM_REGISTRY.values()),
+    LLM_REGISTRY["operator_response"].claim_kinds,
+)
+
+
+def role_policy(
+    role: AgentRole,
+    decision_policy: str = "legacy-v1",
+    strategy: InvestigationStrategy = "specialists-v1",
+) -> RolePolicy:
     """Select the measurement-only policy explicitly; archived tasks retain legacy rules."""
+    if strategy == "investigator-v1":
+        if role != "operator_response" or decision_policy != "llm-diagnosis-v1":
+            raise ValueError("The investigator requires a current-policy response root.")
+        return INVESTIGATOR_POLICY
     return (LLM_REGISTRY if decision_policy == "llm-diagnosis-v1" else REGISTRY)[role]
+
 
 RECOMMENDATIONS = {
     "review_sensor_evidence": "Review the cited sensor evidence.",
@@ -132,8 +162,26 @@ LIMITATIONS = frozenset(
 )
 
 
-def tool_schemas(role: AgentRole, decision_policy: str = "legacy-v1") -> list[dict[str, Any]]:
+def tool_scope(snapshot: WindowSnapshot) -> dict[str, str]:
+    """Build exact numerical read pins; tenant and source-time checks remain server-owned."""
+    return {
+        "site_id": snapshot.site_id,
+        "snapshot_id": snapshot.id,
+        "pack_version": snapshot.pack_version,
+        "baseline_version": snapshot.baseline_version,
+        "parameter_version": snapshot.parameter_version,
+    }
+
+
+def tool_schemas(
+    role: AgentRole,
+    decision_policy: str = "legacy-v1",
+    strategy: InvestigationStrategy = "specialists-v1",
+) -> list[dict[str, Any]]:
     """Describe registered reads with mandatory snapshot/version fields and bounded arguments."""
+    # This describes permitted requests to the model; ToolGateway independently
+    # enforces authority, exact pins, arguments and content. AgentService adds
+    # per-investigation const values to current-policy scope fields before use.
     properties: dict[str, Any] = {
         "site_id": {"type": "string"},
         "snapshot_id": {"type": "string"},
@@ -142,7 +190,7 @@ def tool_schemas(role: AgentRole, decision_policy: str = "legacy-v1") -> list[di
         "parameter_version": {"type": "string"},
     }
     schemas = []
-    for name in sorted(role_policy(role, decision_policy).tools):
+    for name in sorted(role_policy(role, decision_policy, strategy).tools):
         fields = dict(properties)
         required = list(properties)
         if name == "task.result":
@@ -150,10 +198,14 @@ def tool_schemas(role: AgentRole, decision_policy: str = "legacy-v1") -> list[di
             required.append("task_id")
             if decision_policy == "llm-diagnosis-v1" and role == "operator_response":
                 fields["comparison_offset"] = {
-                    "type": "integer", "minimum": 0,
+                    "type": "integer",
+                    "minimum": 0,
                     "description": "Read one cited comparison per bounded handoff page.",
                 }
         if name == "evidence.get":
+            # Normal reads select immutable evidence items. receipt_id instead
+            # rehydrates this task's original successful result with ids=[]; it
+            # does not authorize another task's receipt or rerun a history query.
             fields["ids"] = {
                 "type": "array",
                 "items": {"type": "string"},
@@ -173,6 +225,9 @@ def tool_schemas(role: AgentRole, decision_policy: str = "legacy-v1") -> list[di
         if name == "quality.sensor_patterns":
             fields["offset"] = {"type": "integer", "minimum": 0}
         if name.startswith("history."):
+            # KN IDs and a discriminating question explain why a history check is
+            # relevant. They remain advisory planning metadata, never observations
+            # or permission to exceed the task's pinned history/source-time scope.
             fields["knowledge_ids"] = {
                 "type": "array",
                 "items": {"type": "string"},

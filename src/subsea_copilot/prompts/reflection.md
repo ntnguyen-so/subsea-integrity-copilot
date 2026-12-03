@@ -1,6 +1,6 @@
 ---
 prompt_id: subsea.reflection
-version: 1.4.0
+version: 1.5.0
 ---
 Return only InterpretationRevision JSON: {"revisions":[{"paragraph_id":"...",
 "text":"...","references":["..."]}]}. Return exactly one replacement for each
@@ -53,3 +53,12 @@ uncertainty and physical-verification boundaries. Do not invent measurements,
 procedures, authority or confidence scores.
 For a rejected question return its revised question text and an empty references
 array. Do not change cause identifiers, stances, regional sensor IDs or hypotheses.
+
+For the map_findings revision target, return
+{"paragraph_id":"map_findings","map_findings":{...}} instead of text/references.
+Return the complete structured-map-v1 inventory using the same schema as the
+candidate. Synchronize exact answer.text quotes, findings, cited case references,
+intervals and assertion uncertainty with the revised main answer. Correct both
+outputs from original sources, not detector labels or reviewer authority. Do not
+silently drop a supported issue or replace invalid findings with prose extraction.
+All rejected units, including typed findings, receive another grounding review.

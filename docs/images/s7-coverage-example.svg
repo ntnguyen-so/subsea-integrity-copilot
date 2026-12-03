@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="370" viewBox="0 0 900 370" role="img" aria-labelledby="title description">
+  <title id="title">S7 sample coverage: expected, received, and usable are different counts</title>
+  <desc id="description">For window [50, 110), P5-ST4-A has 60 expected, 60 received, and 60 usable timestamps, with zero missing. P3-ST5-B has 60 expected, 53 received, and 53 usable timestamps, with seven missing. P4-ST8-A has 60 expected, 60 received, and 54 usable timestamps, with six missing.</desc>
+  <rect width="900" height="370" rx="12" fill="#ffffff"/>
+  <g font-family="Arial, Helvetica, sans-serif" fill="#172b4d">
+    <text x="32" y="33" font-size="21" font-weight="700">Receiving a message does not guarantee a usable reading</text>
+    <text x="32" y="57" font-size="14">S7 | seed 2026 | window [50, 110) seconds | assessed at source clock 115</text>
+    <g font-size="12">
+      <rect x="545" y="74" width="14" height="14" fill="#718096"/>
+      <text x="565" y="86">Expected</text>
+      <rect x="650" y="74" width="14" height="14" fill="#285da8"/>
+      <text x="670" y="86">Received</text>
+      <rect x="755" y="74" width="14" height="14" fill="#137455"/>
+      <text x="775" y="86">Usable</text>
+    </g>
+    <g stroke="#dce3eb" stroke-width="1">
+      <path d="M85 108H835 M85 172H835 M85 236H835 M85 300H835"/>
+    </g>
+    <g font-size="12" text-anchor="end">
+      <text x="75" y="112">60</text>
+      <text x="75" y="176">40</text>
+      <text x="75" y="240">20</text>
+      <text x="75" y="304">0</text>
+    </g>
+    <text x="29" y="232" font-size="13" transform="rotate(-90 29 232)">Distinct timestamps</text>
+    <g fill="#718096">
+      <rect x="145" y="108" width="32" height="192"/>
+      <rect x="405" y="108" width="32" height="192"/>
+      <rect x="665" y="108" width="32" height="192"/>
+    </g>
+    <g fill="#285da8">
+      <rect x="185" y="108" width="32" height="192"/>
+      <rect x="445" y="130.4" width="32" height="169.6"/>
+      <rect x="705" y="108" width="32" height="192"/>
+    </g>
+    <g fill="#137455">
+      <rect x="225" y="108" width="32" height="192"/>
+      <rect x="485" y="130.4" width="32" height="169.6"/>
+      <rect x="745" y="127.2" width="32" height="172.8"/>
+    </g>
+    <g text-anchor="middle" font-size="12">
+      <text x="161" y="101">60</text>
+      <text x="201" y="101">60</text>
+      <text x="241" y="101">60</text>
+      <text x="421" y="101">60</text>
+      <text x="461" y="123">53</text>
+      <text x="501" y="123">53</text>
+      <text x="681" y="101">60</text>
+      <text x="721" y="101">60</text>
+      <text x="761" y="120">54</text>
+      <text x="201" y="324" font-size="14" font-weight="700">P5-ST4-A</text>
+      <text x="461" y="324" font-size="14" font-weight="700">P3-ST5-B</text>
+      <text x="721" y="324" font-size="14" font-weight="700">P4-ST8-A</text>
+      <text x="201" y="346">0 missing</text>
+      <text x="461" y="346">7 missing: no messages</text>
+      <text x="721" y="346">6 missing: null / sentinel values</text>
+    </g>
+    <path d="M85 98V300H835" fill="none" stroke="#52647a" stroke-width="1.5"/>
+  </g>
+</svg>

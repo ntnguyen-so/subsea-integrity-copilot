@@ -9,7 +9,7 @@ import json
 from datetime import timedelta
 
 import pytest
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 
 from subsea_copilot.contracts import AgentResult, AgentTask, utc_now
 from subsea_copilot.llm.copilot_cli import render_prompt
@@ -97,26 +97,41 @@ def pressure_intake():
             }
             for index in range(batch * 8, (batch + 1) * 8)
         }
-        receipts.append({
-            "call_id": f"pressure-{batch}", "name": "evidence.get", "error": None,
-            "result": {
-                "evidence": evidence,
-                "claims": {
-                    f"claim-{index}": {
-                        "kind": "sensor_health", "evidence_ids": [identifier],
-                        "value": item["value"],
-                    }
-                    for index, (identifier, item) in enumerate(evidence.items(), batch * 8)
+        receipts.append(
+            {
+                "call_id": f"pressure-{batch}",
+                "name": "evidence.get",
+                "error": None,
+                "result": {
+                    "evidence": evidence,
+                    "claims": {
+                        f"claim-{index}": {
+                            "kind": "sensor_health",
+                            "evidence_ids": [identifier],
+                            "value": item["value"],
+                        }
+                        for index, (identifier, item) in enumerate(evidence.items(), batch * 8)
+                    },
                 },
-            },
-        })
-    messages = [HumanMessage(content=json.dumps({
-        "application_intake": [
-            {"call_id": row["call_id"], "name": row["name"],
-             "output": {"result": row["result"], "error": None}}
-            for row in receipts
-        ],
-    }, separators=(",", ":")))]
+            }
+        )
+    messages = [
+        HumanMessage(
+            content=json.dumps(
+                {
+                    "application_intake": [
+                        {
+                            "call_id": row["call_id"],
+                            "name": row["name"],
+                            "output": {"result": row["result"], "error": None},
+                        }
+                        for row in receipts
+                    ],
+                },
+                separators=(",", ":"),
+            )
+        )
+    ]
     return messages, receipts
 
 
@@ -132,7 +147,8 @@ def test_pressure_batches_are_losslessly_consolidated_before_the_limit_is_reache
     decoded = expanded_evidence({"evidence": evidence, "claims": bundle["claims"]})
     assert evidence == {
         identifier: item
-        for row in receipts for identifier, item in row["result"]["evidence"].items()
+        for row in receipts
+        for identifier, item in row["result"]["evidence"].items()
     }
     assert decoded["claims"] == {
         identifier: item for row in receipts for identifier, item in row["result"]["claims"].items()
@@ -140,26 +156,91 @@ def test_pressure_batches_are_losslessly_consolidated_before_the_limit_is_reache
     assert all(row["details_in_prompt"] for row in view.consolidated_receipts)
 
 
+@pytest.mark.parametrize("consolidate", [True, False])
+def test_context_projects_mixed_message_receipts_without_manufacturing_reads(consolidate):
+    if consolidate:
+        _, receipts = pressure_intake()
+    else:
+        receipts = [
+            {
+                "call_id": f"history-{index}",
+                "name": "history.read",
+                "error": None,
+                "result": {"claims": {}, "body": "Original historical document. " * 500},
+            }
+            for index in range(8)
+        ]
+    first = receipts[0]
+    messages = [
+        ToolMessage(
+            content=json.dumps({"result": first["result"], "error": None}),
+            tool_call_id=first["call_id"],
+        ),
+        HumanMessage(
+            content=json.dumps(
+                {
+                    "application_intake": [
+                        {
+                            "call_id": row["call_id"],
+                            "name": row["name"],
+                            "output": {"result": row["result"], "error": None},
+                        }
+                        for row in receipts
+                    ]
+                    + [{"name": "context.note", "output": {"note": "Not a source read"}}],
+                    "instruction": "Keep intake provenance.",
+                },
+                separators=(",", ":"),
+            )
+        ),
+        ToolMessage(content='{"unrecorded":"unchanged"}', tool_call_id="unrecorded"),
+    ]
+    unseen = {**copy.deepcopy(first), "call_id": "not-in-messages"}
+    receipts.append(unseen)
+    before = copy.deepcopy((messages, receipts))
+    limit = 144000 if consolidate else len(render_prompt(messages, [])) - 15000
+    view = model_context(messages, receipts, [], limit=limit)
+    projected_tool = json.loads(view.messages[0].content)
+    intake = json.loads(view.messages[1].content)
+    assert projected_tool == intake["application_intake"][0]["output"]
+    assert projected_tool["result"]["details_in_prompt"] is consolidate
+    assert intake["application_intake"][-1] == {
+        "name": "context.note",
+        "output": {"note": "Not a source read"},
+    }
+    assert intake["instruction"] == "Keep intake provenance."
+    assert view.messages[2] == messages[2]
+    assert "not-in-messages" not in {
+        row["receipt_id"] for row in view.consolidated_receipts + view.archived_receipts
+    }
+    assert (messages, receipts) == before
+
+
 def test_archiving_other_receipts_cannot_hide_consolidated_pressure_measurements():
     messages, receipts = pressure_intake()
     payload = json.loads(messages[0].content)
     for index in range(6):
         row = {
-            "call_id": f"history-{index}", "name": "history.read", "error": None,
+            "call_id": f"history-{index}",
+            "name": "history.read",
+            "error": None,
             "result": {"claims": {}, "body": "Large original historical document. " * 500},
         }
         receipts.append(row)
-        payload["application_intake"].append({
-            "call_id": row["call_id"], "name": row["name"],
-            "output": {"result": row["result"], "error": None},
-        })
+        payload["application_intake"].append(
+            {
+                "call_id": row["call_id"],
+                "name": row["name"],
+                "output": {"result": row["result"], "error": None},
+            }
+        )
     messages[0] = HumanMessage(content=json.dumps(payload, separators=(",", ":")))
     view = model_context(messages, receipts, [], limit=23000)
     assert view.stage > 0 and view.archived_receipts
     assert len(view.consolidated_receipts) == 4
-    assert not {
-        row["receipt_id"] for row in view.archived_receipts
-    }.intersection(row["receipt_id"] for row in view.consolidated_receipts)
+    assert not {row["receipt_id"] for row in view.archived_receipts}.intersection(
+        row["receipt_id"] for row in view.consolidated_receipts
+    )
     assert "recent_5s_pressure_drop_bar" in view.prompt and '"ev-31"' in view.prompt
 
 
@@ -192,30 +273,52 @@ def test_health_columnar_view_preserves_original_values_and_legacy_source_encodi
 def test_strongest_compaction_keeps_rehydrated_source_details_available():
     receipts = [
         {
-            "call_id": f"source-{index}", "name": name, "error": None,
+            "call_id": f"source-{index}",
+            "name": name,
+            "error": None,
             "result": {"claims": {}, "body": "original source " * 1000},
         }
-        for index, name in enumerate([
-            "coverage.report", "event.assess", "sensor.health", "counterfactual.evaluate",
-            "history.read", "history.search", "history.compare",
-        ])
+        for index, name in enumerate(
+            [
+                "coverage.report",
+                "event.assess",
+                "sensor.health",
+                "counterfactual.evaluate",
+                "history.read",
+                "history.search",
+                "history.compare",
+            ]
+        )
     ]
-    receipts.append({
-        "call_id": "rehydrated", "name": "evidence.get", "error": None,
-        "result": {
-            "claims": {}, "body": "Retrieved original document remains readable.",
-            "retrieved_from_receipt": {"receipt_id": "source-4"},
-        },
-    })
+    receipts.append(
+        {
+            "call_id": "rehydrated",
+            "name": "evidence.get",
+            "error": None,
+            "result": {
+                "claims": {},
+                "body": "Retrieved original document remains readable.",
+                "retrieved_from_receipt": {"receipt_id": "source-4"},
+            },
+        }
+    )
     messages = [
         SystemMessage(content="Pinned evidence authority."),
-        HumanMessage(content=json.dumps({
-            "application_intake": [
-                {"call_id": row["call_id"], "name": row["name"],
-                 "output": {"result": row["result"], "error": None}}
-                for row in receipts
-            ],
-        }, separators=(",", ":"))),
+        HumanMessage(
+            content=json.dumps(
+                {
+                    "application_intake": [
+                        {
+                            "call_id": row["call_id"],
+                            "name": row["name"],
+                            "output": {"result": row["result"], "error": None},
+                        }
+                        for row in receipts
+                    ],
+                },
+                separators=(",", ":"),
+            )
+        ),
     ]
     view = model_context(messages, receipts, [], limit=22000)
     assert view.stage == 3

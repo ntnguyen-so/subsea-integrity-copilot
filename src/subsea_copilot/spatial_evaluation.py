@@ -82,6 +82,7 @@ INSTRUMENT_REVIEW_QUESTION = (
 @dataclass
 class InstrumentReviews:
     """Track measured quality signals with a 60-source-second refresh cooldown."""
+
     checked: set[tuple[str, str]] = field(default_factory=set)
     last_review_seconds: int | None = None
 
@@ -137,10 +138,15 @@ def spatial_timing(report: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         onset = source.get("start_seconds")
         alert = next(
-            (frame["source_seconds"] for frame in frames
-             if (onset is None or frame["source_seconds"] >= onset)
-             and any(sensor.startswith(source["segment_id"] + "-")
-                    for sensor in frame["detector"]["pressure_anomaly_sensors"])),
+            (
+                frame["source_seconds"]
+                for frame in frames
+                if (onset is None or frame["source_seconds"] >= onset)
+                and any(
+                    sensor.startswith(source["segment_id"] + "-")
+                    for sensor in frame["detector"]["pressure_anomaly_sensors"]
+                )
+            ),
             None,
         )
         rows = sorted(
@@ -148,37 +154,58 @@ def spatial_timing(report: dict[str, Any]) -> list[dict[str, Any]]:
             key=lambda row: row["source_seconds"],
         )
         admitted = next(
-            (row for row in rows if row.get("root_count") and onset is not None
-             and row["source_seconds"] >= onset), None,
+            (
+                row
+                for row in rows
+                if row.get("root_count") and onset is not None and row["source_seconds"] >= onset
+            ),
+            None,
         )
         recognized = next(
-            (row for row in rows if row.get("accepted_report")
-             and (onset is None or row["source_seconds"] >= onset)
-             and (row.get("extraction") or {}).get("status") == "completed"
-             and any(frame.get("review_case_id") == row["case_id"]
-                     and frame["source_seconds"] == row["source_seconds"]
-                     and frame.get("snapshot_id") == row.get("snapshot_id")
-                     and frame.get("input_hash") == row.get("input_hash")
-                     for frame in frames)
-             and any(item["segment_id"] == source["segment_id"]
-                     for item in (((row.get("extraction") or {}).get("mapping") or {})
-                                  .get("leaks", [])))), None,
+            (
+                row
+                for row in rows
+                if row.get("accepted_report")
+                and (onset is None or row["source_seconds"] >= onset)
+                and (row.get("extraction") or {}).get("status") == "completed"
+                and any(
+                    frame.get("review_case_id") == row["case_id"]
+                    and frame["source_seconds"] == row["source_seconds"]
+                    and frame.get("snapshot_id") == row.get("snapshot_id")
+                    and frame.get("input_hash") == row.get("input_hash")
+                    for frame in frames
+                )
+                and any(
+                    item["segment_id"] == source["segment_id"]
+                    for item in (
+                        ((row.get("extraction") or {}).get("mapping") or {}).get("leaks", [])
+                    )
+                )
+            ),
+            None,
         )
         checked_warning = next(
-            ((row, finding) for row in rows for task in row.get("agent_tasks", [])
-             if (finding := task.get("checked_finding"))
-             and task["role"] == "event_diagnosis" and task["state"] == "SUCCEEDED"
-             and task["root_id"] == row.get("root_id")
-             and task["snapshot_id"] == finding["snapshot_id"] == row.get("snapshot_id")
-             and finding["input_hash"] == row.get("input_hash")
-             and finding["hypothesis"] == "suspected_leak"
-             and finding.get("final_report") is False
-             and any(frame.get("review_case_id") == row["case_id"]
-                     and frame["source_seconds"] == row["source_seconds"]
-                     and frame.get("snapshot_id") == row.get("snapshot_id")
-                     and frame.get("input_hash") == row.get("input_hash")
-                     for frame in frames)
-             and source["segment_id"] in finding["segment_ids"]),
+            (
+                (row, finding)
+                for row in rows
+                for task in row.get("agent_tasks", [])
+                if (finding := task.get("checked_finding"))
+                and task["role"] == "event_diagnosis"
+                and task["state"] == "SUCCEEDED"
+                and task["root_id"] == row.get("root_id")
+                and task["snapshot_id"] == finding["snapshot_id"] == row.get("snapshot_id")
+                and finding["input_hash"] == row.get("input_hash")
+                and finding["hypothesis"] == "suspected_leak"
+                and finding.get("final_report") is False
+                and any(
+                    frame.get("review_case_id") == row["case_id"]
+                    and frame["source_seconds"] == row["source_seconds"]
+                    and frame.get("snapshot_id") == row.get("snapshot_id")
+                    and frame.get("input_hash") == row.get("input_hash")
+                    for frame in frames
+                )
+                and source["segment_id"] in finding["segment_ids"]
+            ),
             None,
         )
         warning_wall_seconds = None
@@ -187,30 +214,33 @@ def spatial_timing(report: dict[str, Any]) -> list[dict[str, Any]]:
                 datetime.fromisoformat(checked_warning[1]["available_at"])
                 - datetime.fromisoformat(checked_warning[0]["agent_started_at"])
             ).total_seconds()
-        timings.append({
-            "network_id": network["id"],
-            "source_onset_seconds": onset,
-            "first_branch_alert_seconds": alert,
-            "first_agent_admission_seconds": admitted["source_seconds"] if admitted else None,
-            "first_correct_branch_review_seconds": (
-                recognized["source_seconds"] if recognized else None
-            ),
-            "admission_delay_source_seconds": (
-                admitted["source_seconds"] - onset if admitted and onset is not None else None
-            ),
-            "correct_branch_delay_source_seconds": (
-                recognized["source_seconds"] - onset
-                if recognized and onset is not None else None
-            ),
-            "correct_branch_model_wall_seconds": (
-                recognized.get("agent_elapsed_seconds") if recognized else None
-            ),
-            "first_checked_warning_source_seconds": (
-                checked_warning[0]["source_seconds"] if checked_warning else None
-            ),
-            "first_checked_warning_model_wall_seconds": warning_wall_seconds,
-            "source_frozen_during_inference": True,
-        })
+        timings.append(
+            {
+                "network_id": network["id"],
+                "source_onset_seconds": onset,
+                "first_branch_alert_seconds": alert,
+                "first_agent_admission_seconds": admitted["source_seconds"] if admitted else None,
+                "first_correct_branch_review_seconds": (
+                    recognized["source_seconds"] if recognized else None
+                ),
+                "admission_delay_source_seconds": (
+                    admitted["source_seconds"] - onset if admitted and onset is not None else None
+                ),
+                "correct_branch_delay_source_seconds": (
+                    recognized["source_seconds"] - onset
+                    if recognized and onset is not None
+                    else None
+                ),
+                "correct_branch_model_wall_seconds": (
+                    recognized.get("agent_elapsed_seconds") if recognized else None
+                ),
+                "first_checked_warning_source_seconds": (
+                    checked_warning[0]["source_seconds"] if checked_warning else None
+                ),
+                "first_checked_warning_model_wall_seconds": warning_wall_seconds,
+                "source_frozen_during_inference": True,
+            }
+        )
     return timings
 
 
@@ -252,9 +282,11 @@ def public_task(store: Store, task: dict[str, Any]) -> dict[str, Any]:
     saved = store.get_task(task["id"])
     checked_finding = None
     if (
-        saved.role == "event_diagnosis" and saved.state == "SUCCEEDED"
+        saved.role == "event_diagnosis"
+        and saved.state == "SUCCEEDED"
         and saved.decision_policy == "legacy-v1"
-        and saved.result and saved.result.outcome == "supported"
+        and saved.result
+        and saved.result.outcome == "supported"
         and saved.result.hypothesis == "suspected_leak"
     ):
         snapshot = store.get_window(saved.snapshot_id)
@@ -303,20 +335,31 @@ def run_spatial_evaluation(
     if (output / "report.json").exists():
         raise ValueError("Use a fresh output directory; recorded attempts are immutable")
     prior = read_evaluation()
-    if publish and (prior["status"] == "running" or any(
-        item["status"] == "running" for item in prior.get("additional_evaluations", [])
-    )):
+    if publish and (
+        prior["status"] == "running"
+        or any(item["status"] == "running" for item in prior.get("additional_evaluations", []))
+    ):
         raise ValueError("An evaluation is already active")
     if suite not in SUITE_NAMES:
         raise ValueError(f"Unknown spatial evaluation suite: {suite}")
-    previous = prior if suite == "current" else next(
-        (item for item in prior.get("additional_evaluations", []) if item.get("suite") == suite),
-        {"status": "not_run"},
+    previous = (
+        prior
+        if suite == "current"
+        else next(
+            (
+                item
+                for item in prior.get("additional_evaluations", [])
+                if item.get("suite") == suite
+            ),
+            {"status": "not_run"},
+        )
     )
     settings = Settings.from_env()
     recipes = spatial_cases() if suite == "current" else temporal_cases(suite)
-    checkpoints = CHECKPOINTS if suite == "current" else tuple(
-        end for end in (180, 240, DURATION_SECONDS) if 60 < end <= DURATION_SECONDS
+    checkpoints = (
+        CHECKPOINTS
+        if suite == "current"
+        else tuple(end for end in (180, 240, DURATION_SECONDS) if 60 < end <= DURATION_SECONDS)
     )
     checkpoints = tuple(dict.fromkeys(checkpoints))
     datasets = [
@@ -375,8 +418,8 @@ def run_spatial_evaluation(
             "measurements. No numerical event, persistence or location verdict is required. "
             + (
                 "The 150/360-second checkpoints remain for comparison."
-                if suite == "current" else
-                "Fixed quiet reassessments are recorded at 180/240/end source seconds."
+                if suite == "current"
+                else "Fixed quiet reassessments are recorded at 180/240/end source seconds."
             ),
             "New instrument-quality signals need no extra acquisition delay; persistent "
             "concerns are refreshed with a 60-source-second review cooldown. These signals "
@@ -576,9 +619,8 @@ def run_spatial_evaluation(
                         expected_version=replay.version,
                     )
                     row = rows.get(end)
-                    pressure_alert = (
-                        snapshot.quality.status != "WARMING_UP"
-                        and any(item.anomaly_count for item in snapshot.quality.findings)
+                    pressure_alert = snapshot.quality.status != "WARMING_UP" and any(
+                        item.anomaly_count for item in snapshot.quality.findings
                     )
                     if suite != "current" and not pressure_alert:
                         early_reviewed = False
@@ -589,7 +631,9 @@ def run_spatial_evaluation(
                         elif first_alert is None:
                             first_alert = end
                         if first_alert is not None and pressure_context_ready(
-                            snapshot, dataset.pack, first_alert,
+                            snapshot,
+                            dataset.pack,
+                            first_alert,
                             context_seconds=0,
                         ):
                             early_reviewed = True
@@ -619,10 +663,14 @@ def run_spatial_evaluation(
                             "dataset_sha256": dataset_hash(dataset),
                             "truth": spatial_truth(recipe, dataset, end),
                             "admission_kind": instrument_kind,
-                            "instrument_review_sensors": sorted({
-                                identifier for identifier, _kind
-                                in instrument_signals(snapshot, dataset.pack)
-                            }),
+                            "instrument_review_sensors": sorted(
+                                {
+                                    identifier
+                                    for identifier, _kind in instrument_signals(
+                                        snapshot, dataset.pack
+                                    )
+                                }
+                            ),
                         }
                         rows[end] = row
                         with lock:
@@ -649,8 +697,7 @@ def run_spatial_evaluation(
                         continue
                     if (
                         not row.get("force_review")
-                        and
-                        not frame["detector"]["pressure_anomaly_sensors"]
+                        and not frame["detector"]["pressure_anomaly_sensors"]
                         and not instrument_signals(snapshot, dataset.pack)
                     ):
                         with lock:
@@ -660,7 +707,8 @@ def run_spatial_evaluation(
                                 else "failed",
                                 error_code=None
                                 if not row["truth"]["review_required"]
-                                else "missed_pressure_trigger" if row["truth"]["pressure_trigger"]
+                                else "missed_pressure_trigger"
+                                if row["truth"]["pressure_trigger"]
                                 else "missed_instrument_trigger",
                             )
                             save()
@@ -698,15 +746,20 @@ def run_spatial_evaluation(
                         if not progressed:
                             continue
                         tasks = [
-                            task for task in store.list_tasks(replay.id)
-                            if task.root_id == root.id
+                            task for task in store.list_tasks(replay.id) if task.root_id == root.id
                         ]
                         with lock:
                             row["agent_tasks"] = [
-                                public_task(store, {
-                                    "id": task.id, "role": task.role, "state": task.state,
-                                    "root_id": task.root_id, "snapshot_id": task.snapshot_id,
-                                })
+                                public_task(
+                                    store,
+                                    {
+                                        "id": task.id,
+                                        "role": task.role,
+                                        "state": task.state,
+                                        "root_id": task.root_id,
+                                        "snapshot_id": task.snapshot_id,
+                                    },
+                                )
                                 for task in tasks
                             ]
                             row["activity"] = [
@@ -825,9 +878,15 @@ def run_spatial_evaluation(
                 failed_at = utc_now()
                 code = getattr(exc, "code", None)
                 if code is None:
-                    code = str(exc) if str(exc) in {
-                        "spatial_root_watchdog", "spatial_root_not_terminal",
-                    } else type(exc).__name__
+                    code = (
+                        str(exc)
+                        if str(exc)
+                        in {
+                            "spatial_root_watchdog",
+                            "spatial_root_not_terminal",
+                        }
+                        else type(exc).__name__
+                    )
                 network.update(status="failed", error_code=code)
                 for row in rows.values():
                     if row["status"] not in {"completed", "failed"}:
@@ -835,9 +894,12 @@ def run_spatial_evaluation(
                         if row.get("agent_started_at"):
                             row.update(
                                 result_admitted_at=failed_at.isoformat(),
-                                investigation_elapsed_seconds=round((
-                                    failed_at - datetime.fromisoformat(row["agent_started_at"])
-                                ).total_seconds(), 3),
+                                investigation_elapsed_seconds=round(
+                                    (
+                                        failed_at - datetime.fromisoformat(row["agent_started_at"])
+                                    ).total_seconds(),
+                                    3,
+                                ),
                             )
                 network["held_source_seconds"] = None
                 save()
@@ -846,9 +908,9 @@ def run_spatial_evaluation(
         list(executor.map(run_network, range(len(recipes))))
     with lock:
         report.update(
-            status="incomplete" if any(
-                network["status"] == "failed" for network in report["networks"]
-            ) else "completed",
+            status="incomplete"
+            if any(network["status"] == "failed" for network in report["networks"])
+            else "completed",
             completed_at=utc_now().isoformat(),
             implementation_unchanged=report["implementation_sha256"]
             == evaluation_implementation_hash(),
@@ -858,8 +920,11 @@ def run_spatial_evaluation(
 
 
 def run_spatial_evaluations(
-    output: Path, *, cohorts: dict[str, tuple[int, str]],
-    agent_model: str = "gpt-6.1-sol", evaluator_model: str = "gpt-6.1-terra",
+    output: Path,
+    *,
+    cohorts: dict[str, tuple[int, str]],
+    agent_model: str = "gpt-6.1-sol",
+    evaluator_model: str = "gpt-6.1-terra",
     publish: bool = True,
 ) -> dict[str, Any]:
     """Start every suite immediately; publish finished suites through one writer."""
@@ -870,16 +935,23 @@ def run_spatial_evaluations(
     output.mkdir(parents=True)
     summary: dict[str, Any] = {
         "version": "parallel-spatial-evaluation-v1",
-        "status": "running", "suite_workers": len(cohorts), "suites": {},
+        "status": "running",
+        "suite_workers": len(cohorts),
+        "suites": {},
         "implementation_sha256": evaluation_implementation_hash(),
     }
     write_report(output / "summary.json", summary)
     with ThreadPoolExecutor(max_workers=len(cohorts)) as executor:
         futures = {
             executor.submit(
-                run_spatial_evaluation, output / suite,
-                seed=seed, split=split, suite=suite, agent_model=agent_model,
-                evaluator_model=evaluator_model, publish=False,
+                run_spatial_evaluation,
+                output / suite,
+                seed=seed,
+                split=split,
+                suite=suite,
+                agent_model=agent_model,
+                evaluator_model=evaluator_model,
+                publish=False,
             ): suite
             for suite, (seed, split) in cohorts.items()
         }
@@ -898,16 +970,20 @@ def run_spatial_evaluations(
             if publish:
                 publish_evaluation(report, PUBLIC_REPORT)
             summary["suites"][suite] = {
-                key: report[key] for key in (
-                    "run_id", "status", "planned_cases", "metrics",
+                key: report[key]
+                for key in (
+                    "run_id",
+                    "status",
+                    "planned_cases",
+                    "metrics",
                     "implementation_unchanged",
                 )
             }
             write_report(output / "summary.json", summary)
     summary.update(
-        status="completed" if all(
-            item["status"] == "completed" for item in summary["suites"].values()
-        ) else "incomplete",
+        status="completed"
+        if all(item["status"] == "completed" for item in summary["suites"].values())
+        else "incomplete",
         implementation_unchanged=summary["implementation_sha256"]
         == evaluation_implementation_hash(),
         completed_at=utc_now().isoformat(),

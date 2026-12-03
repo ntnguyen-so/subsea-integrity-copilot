@@ -1,0 +1,26 @@
+{
+  "schema_version": "showcase-retrieval-questions-v1",
+  "disclaimer": "Author-created synthetic regression questions, not developer-blind evaluation. Source records and simulator assumptions have been inspected previously. Relevance means useful source discovery, not evidence that a physical diagnosis is true. Empty relevance identifies no approved answer, not a requirement for search to return zero candidates.",
+  "cases": [
+    {"id":"D01","split":"development","family":"calibration-revisions","scenario":"S2","query":"calibration repeatability offset","relevance":{"MAINT-CAL-P1-002":3,"MAINT-CAL-P1-OLD":1}},
+    {"id":"D02","split":"development","family":"calibration-revisions","scenario":"S2","query":"Which transmitter remained under observation after the bench check was contradicted?","relevance":{"MAINT-CAL-P1-002":3}},
+    {"id":"D03","split":"development","family":"calibration-revisions","scenario":"S2","query":"Has the proposed replacement been accepted for service?","relevance":{"MAINT-CAL-P1-002":3,"MAINT-CAL-P1-DRAFT":2}},
+    {"id":"D04","split":"development","family":"isolated-impulses","scenario":"S2","query":"intermittent positive impulses connector","relevance":{"MAINT-SPIKE-P2-001":3}},
+    {"id":"D05","split":"development","family":"isolated-impulses","scenario":"S2","query":"One tap jumps but its partner does not. Was similar behaviour recorded before?","relevance":{"MAINT-SPIKE-P2-001":3}},
+    {"id":"D06","split":"development","family":"isolated-impulses","scenario":"S2","query":"Which connector work is still pending on Branch A?","relevance":{"MAINT-SPIKE-P2-001":3}},
+    {"id":"D07","split":"development","family":"individual-link-loss","scenario":"S2","query":"Branch B ST3 sample loss","relevance":{"MAINT-LINK-P3-001":3}},
+    {"id":"D08","split":"development","family":"individual-link-loss","scenario":"S2","query":"Was a communication issue recorded for the missing readings at P3-ST3-A?","relevance":{"MAINT-LINK-P3-001":3}},
+    {"id":"H01","split":"held_out","family":"operating-transition","scenario":"S4","query":"upstream valve setpoint execution timing","relevance":{"OP-VALVE-001":3,"PROC-OPS-001":2}},
+    {"id":"H02","split":"held_out","family":"operating-transition","scenario":"S4","query":"Could an operator action explain a pressure change across branches?","relevance":{"OP-VALVE-001":3,"INC-TRANSIENT-001":2}},
+    {"id":"H03","split":"held_out","family":"operating-transition","scenario":"S4","query":"Where is the earlier response after reducing the target pressure documented?","relevance":{"INC-TRANSIENT-001":3,"OP-VALVE-001":2}},
+    {"id":"H04","split":"held_out","family":"coverage-limits","scenario":"S1","query":"Does an incomplete log prove that no operating change occurred?","relevance":{"LOG-COVERAGE-001":3,"PROC-INSPECT-001":2}},
+    {"id":"H05","split":"held_out","family":"coverage-limits","scenario":"S5","query":"telemetry restoration incomplete work order","relevance":{"WO-TELEMETRY-001":3}},
+    {"id":"H06","split":"held_out","family":"coverage-limits","scenario":"S5","query":"Which document explains why some observers have not returned?","relevance":{"WO-TELEMETRY-001":3,"LOG-COVERAGE-001":1}},
+    {"id":"H07","split":"held_out","family":"shared-gateway-window","scenario":"S7","query":"revised P7 shared gateway calibration window","relevance":{"MAINT-P7-GW-002":3,"MAINT-P7-GW-001":1}},
+    {"id":"H08","split":"held_out","family":"shared-gateway-window","scenario":"S7","query":"Could scheduled work affect several readings that share one acquisition path?","relevance":{"MAINT-P7-GW-002":3}},
+    {"id":"H09","split":"held_out","family":"shared-gateway-window","scenario":"S7","query":"Which test schedule replaces the older gateway note?","relevance":{"MAINT-P7-GW-002":3,"MAINT-P7-GW-001":1}},
+    {"id":"H10","split":"held_out","family":"absent-authority","scenario":"S1","query":"Where did the later inspection physically confirm the leak?","relevance":{}},
+    {"id":"H11","split":"held_out","family":"absent-authority","scenario":"S7","query":"Is there an approved record proving the proposed P5 valve exercise was executed?","relevance":{}},
+    {"id":"H12","split":"held_out","family":"absent-authority","scenario":"S6","query":"Which approved diver report certifies that every pipeline section is safe?","relevance":{}}
+  ]
+}

@@ -34,7 +34,6 @@ def main() -> None:
         tenant_id=agents["qualification_tenant_id"],
         tools_dsn=settings.tools_dsn,
     ) as store:
-
         # Include explicit reuse as well as direct children: evidence may have been
         # computed for an earlier question on this same immutable snapshot.
         def dependencies(task):

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -18,10 +19,12 @@ from langchain_core.messages import AIMessage
 
 from subsea_copilot.evaluation_mapping import (
     OutputMapping,
+    extraction_messages,
     run_mapping,
     validate_mapping,
 )
 from subsea_copilot.evaluation_metrics import detection_metrics, score_report
+from subsea_copilot.prompts import PromptTemplate, load_prompt
 from subsea_copilot.reference_evaluation import (
     reference_cases,
     reference_dataset,
@@ -32,6 +35,36 @@ from subsea_copilot.runtime.gateway import ToolGateway
 from subsea_copilot.runtime.workflow import AgentService
 from subsea_copilot.telemetry import Telemetry
 from subsea_copilot.validation import ValidationError
+
+
+@pytest.mark.parametrize("choices", [{}, {"paragraph-0": "P1-ST1-A has brief spikes."}])
+def test_mapping_renders_prompt_asset_with_case_specific_quote_choices(
+    monkeypatch: pytest.MonkeyPatch,
+    choices: dict[str, str],
+) -> None:
+    template = replace(
+        load_prompt("report-mapping"),
+        content="Extract the report. Schema: {{schema}}\n",
+    )
+    monkeypatch.setattr(
+        "subsea_copilot.evaluation_mapping.load_prompt",
+        Mock(return_value=template),
+    )
+    packet = {
+        "public_texts": {"answer.text": "P1-ST1-A has brief spikes."},
+        "sensor_catalog": [{"id": "P1-ST1-A", "segment_id": "P1"}],
+        "quote_choices": choices,
+    }
+
+    system, human = extraction_messages(packet)
+
+    assert isinstance(system.content, str)
+    assert system.content.startswith("Extract the report. Schema: ")
+    schema = json.loads(system.content.removeprefix("Extract the report. Schema: "))
+    pointer = schema["$defs"]["SupportingQuote"]["oneOf"][1]
+    assert pointer["properties"]["paragraph_id"]["enum"] == list(choices)
+    assert isinstance(human.content, str)
+    assert json.loads(human.content) == packet
 
 
 def test_extraction_is_truth_blind_and_rejects_invented_quotes(tmp_path: Any) -> None:
@@ -73,6 +106,57 @@ def test_extraction_is_truth_blind_and_rejects_invented_quotes(tmp_path: Any) ->
     mapping["sensor_issues"][0]["quote"]["text"] = "P1-ST1-A is definitely broken."
     with pytest.raises(ValueError, match="quote_mismatch"):
         validate_mapping(OutputMapping.model_validate(mapping), packet["public_texts"], catalog)
+
+
+def test_mapping_validation_retry_uses_repair_prompt_asset(
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def prompt_loader(name: str) -> PromptTemplate:
+        template = load_prompt(name)
+        if name == "report-mapping-repair":
+            return replace(template, content="Repair the report: {{error}}\n")
+        return template
+
+    monkeypatch.setattr("subsea_copilot.evaluation_mapping.load_prompt", prompt_loader)
+    metadata = {"mode": "live", "observed_model": "unit-test-only"}
+    model = Mock()
+    model.invoke.side_effect = [
+        AIMessage(
+            content=json.dumps(
+                {
+                    "sensor_issues": [{"quote": {"paragraph_id": "unknown-paragraph"}}],
+                }
+            ),
+            response_metadata=metadata,
+        ),
+        AIMessage(
+            content=json.dumps(
+                {
+                    "version": "agent-output-mapping-v1",
+                    "leaks": [],
+                    "sensor_issues": [],
+                    "instrumentation_concern": False,
+                    "instrumentation_quote": None,
+                }
+            ),
+            response_metadata=metadata,
+        ),
+    ]
+
+    result = run_mapping(
+        model,
+        {"answer": {"text": "No instrumentation concern was identified."}},
+        [],
+        Telemetry(runtime_dir=tmp_path),
+        tenant_id="test",
+        generation_id="test",
+    )
+
+    assert result["status"] == "completed"
+    assert model.invoke.call_count == 2
+    repair = model.invoke.call_args.args[0][-1].content
+    assert repair == "Repair the report: extraction_unknown_quote_pointer"
 
 
 def test_wrong_sensor_or_pipeline_cannot_be_mapped() -> None:
@@ -169,15 +253,22 @@ def test_new_branch_labels_and_drift_are_declared_from_source_not_predictions() 
 
 def test_diagnosis_intake_reads_baseline_sources_without_a_model_round_trip() -> None:
     task = Mock(
-        role="event_diagnosis", id="task", history_version="history-v1",
+        role="event_diagnosis",
+        id="task",
+        history_version="history-v1",
         decision_policy="legacy-v1",
     )
     snapshot = Mock(
-        id="window", event=SimpleNamespace(eligible_location=False),
+        id="window",
+        event=SimpleNamespace(eligible_location=False),
         window_start=datetime(2026, 1, 1, tzinfo=UTC),
-        window_end=datetime(2026, 1, 1, 0, 1, tzinfo=UTC), end_seconds=60, clock_seconds=65,
-        evidence={ref: SimpleNamespace(kind="channel_summary", sensor_id=ref)
-                  for ref in ("priority-pressure", "quiet-pressure")},
+        window_end=datetime(2026, 1, 1, 0, 1, tzinfo=UTC),
+        end_seconds=60,
+        clock_seconds=65,
+        evidence={
+            ref: SimpleNamespace(kind="channel_summary", sensor_id=ref)
+            for ref in ("priority-pressure", "quiet-pressure")
+        },
     )
     context = {
         "scope": {"snapshot_id": "window"},
@@ -206,23 +297,34 @@ def test_diagnosis_intake_reads_baseline_sources_without_a_model_round_trip() ->
 
 def test_extended_intake_reads_original_pressure_sources_in_bounded_batches() -> None:
     task = Mock(
-        role="event_diagnosis", id="task", history_version="history-v1",
+        role="event_diagnosis",
+        id="task",
+        history_version="history-v1",
         decision_policy="legacy-v1",
     )
     evidence = {
         f"pressure-{index:03}": SimpleNamespace(
-            id=f"pressure-{index:03}", kind="channel_summary", sensor_id=f"sensor-{index}",
+            id=f"pressure-{index:03}",
+            kind="channel_summary",
+            sensor_id=f"sensor-{index}",
         )
         for index in range(112)
     }
     snapshot = Mock(
-        id="window", evidence=evidence, event=SimpleNamespace(eligible_location=False),
+        id="window",
+        evidence=evidence,
+        event=SimpleNamespace(eligible_location=False),
         window_start=datetime(2026, 1, 1, tzinfo=UTC),
-        window_end=datetime(2026, 1, 1, 0, 1, tzinfo=UTC), end_seconds=60, clock_seconds=65,
+        window_end=datetime(2026, 1, 1, 0, 1, tzinfo=UTC),
+        end_seconds=60,
+        clock_seconds=65,
     )
     context = {
-        "scope": {"snapshot_id": "window"}, "required_tools": [], "compatible_tasks": [],
-        "history_sensors": [], "network_pressure_table": {"total_instruments": 112},
+        "scope": {"snapshot_id": "window"},
+        "required_tools": [],
+        "compatible_tasks": [],
+        "history_sensors": [],
+        "network_pressure_table": {"total_instruments": 112},
     }
     gateway = Mock(task=task)
     gateway.dispatch.return_value = {"result": {"evidence": {}}, "error": None}
@@ -239,39 +341,56 @@ def test_coordinator_groups_mixed_evidence_for_lossless_bounded_delivery() -> No
     task = Mock(role="operator_response", id="root", decision_policy="legacy-v1")
     evidence = {
         f"ev-{index:03}": SimpleNamespace(
-            id=f"ev-{index:03}", kind="channel_summary" if index % 2 else "sensor_health",
+            id=f"ev-{index:03}",
+            kind="channel_summary" if index % 2 else "sensor_health",
             value={"baseline_median": 80, "recent_5s_pressure_drop_bar": 1.5},
             sensor_id=f"sensor-{index}",
         )
         for index in range(224)
     }
     evidence["location"] = SimpleNamespace(
-        id="location", kind="location_fit", value={"status": "withheld", "reason": "too wide"},
+        id="location",
+        kind="location_fit",
+        value={"status": "withheld", "reason": "too wide"},
         sensor_id=None,
     )
     snapshot = SimpleNamespace(
-        id="window", evidence=evidence,
+        id="window",
+        evidence=evidence,
         window_start=datetime(2026, 1, 1, tzinfo=UTC),
-        window_end=datetime(2026, 1, 1, 0, 1, tzinfo=UTC), end_seconds=60, clock_seconds=65,
+        window_end=datetime(2026, 1, 1, 0, 1, tzinfo=UTC),
+        end_seconds=60,
+        clock_seconds=65,
     )
     context = {
-        "scope": {"snapshot_id": "window"}, "required_tools": ["evidence.get"],
-        "compatible_tasks": [{
-            "id": "diagnosis", "role": "event_diagnosis",
-            "evidence_ids": [key for key in evidence if key != "location"],
-        }],
+        "scope": {"snapshot_id": "window"},
+        "required_tools": ["evidence.get"],
+        "compatible_tasks": [
+            {
+                "id": "diagnosis",
+                "role": "event_diagnosis",
+                "evidence_ids": [key for key in evidence if key != "location"],
+            }
+        ],
     }
     gateway = Mock(task=task)
+
     def dispatch(call: dict[str, Any]) -> dict[str, Any]:
         return {
-            "error": None, "result": {
-                "claims": {}, "evidence": {
+            "error": None,
+            "result": {
+                "claims": {},
+                "evidence": {
                     key: {
-                        "id": key, "kind": evidence[key].kind, "value": evidence[key].value,
-                    } for key in call["args"]["ids"]
+                        "id": key,
+                        "kind": evidence[key].kind,
+                        "value": evidence[key].value,
+                    }
+                    for key in call["args"]["ids"]
                 },
             },
         }
+
     gateway.dispatch.side_effect = dispatch
     service = AgentService.__new__(AgentService)
     intake, _ = service._required_intake(task, snapshot, context, gateway)
@@ -280,7 +399,8 @@ def test_coordinator_groups_mixed_evidence_for_lossless_bounded_delivery() -> No
     assert all(len(call["args"]["ids"]) <= 24 for call in calls)
     assert all(len({evidence[key].kind for key in call["args"]["ids"]}) == 1 for call in calls)
     pressure = [
-        model_tool_result(item["output"])["result"] for item in intake
+        model_tool_result(item["output"])["result"]
+        for item in intake
         if "channel_summary" == next(iter(item["output"]["result"]["evidence"].values()))["kind"]
     ]
     assert all("evidence_value_columns" in item for item in pressure)

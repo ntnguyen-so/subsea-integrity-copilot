@@ -17,14 +17,17 @@ export function agentName(role: string): string {
     : role === "report_mapper" ? "Report-to-map Mapper"
     : agents.find(agent => agent[0] === role)?.[1] || friendly(role);
 }
-// Mapping is a backend presentation step after successful live report acceptance.
-// Its labels/quotes are not a second diagnosis or a fallback to numerical detector flags.
 function mapperCard(root: AgentTask | null, extraction: TaskDetail["output_mapping"],
   enabled: boolean, events: ConsoleEvent[] = [], quotesOpen = false): HTMLElement {
+  const structured = !root || root.report_schema === "structured-map-v1";
   const card = node("div", "", "agent-role"); card.dataset.role = "report_mapper";
-  card.append(node("strong", "Report-to-map Mapper"),
-    node("p", "LLM presentation step: extracts quoted leak branches, inspection intervals and instrument findings from the accepted report; performs no new diagnosis."),
-    node("small", "Backend-triggered after acceptance, outside the coordinator workflow. No measurements, detector flags or ground truth are supplied."));
+  card.append(node("strong", structured ? "Reviewed report map" : "Report-to-map Mapper"),
+    node("p", structured
+      ? "Deterministic presentation of map findings authored and source-reviewed with the report. No additional model call."
+      : "LLM presentation step: extracts quoted leak branches, inspection intervals and instrument findings from the accepted report; performs no new diagnosis."),
+    node("small", structured
+      ? "Findings retain their evidence references and exact report quotations. Detector flags are never substituted for reviewed diagnoses."
+      : "Backend-triggered after acceptance, outside report authoring. No measurements, detector flags or ground truth are supplied."));
   const output = node("div", "", "agent-handoff-output");
   output.append(node("h4", "Report-to-map presentation"));
   const completion = root ? [...events].reverse().find(event =>
@@ -32,13 +35,15 @@ function mapperCard(root: AgentTask | null, extraction: TaskDetail["output_mappi
   let status: string;
   if (!enabled) {
     status = "Not enabled";
-    output.append(node("p", "Agent execution is off; no hosted map extraction is started."));
+    output.append(node("p", "Agent execution is off; no new model work is started."));
   } else if (!root || ["QUEUED", "RUNNING", "WAITING_ON_CHILD"].includes(root.state)) {
     status = "Waiting for accepted report";
-    output.append(node("p", "Provisional drafts do not populate the agent map. Extraction follows report acceptance."));
-  } else if (root.state !== "SUCCEEDED" || !root.result?.interpretation || root.mode !== "live") {
+    output.append(node("p", "Provisional drafts do not populate the agent map. Map findings appear after report acceptance."));
+  } else if (root.state !== "SUCCEEDED" || !root.result?.interpretation || !structured && root.mode !== "live") {
     status = "Not run";
-    output.append(node("p", "Hosted map extraction requires a successful live coordinator incident report. No labels are inferred from detector flags."));
+    output.append(node("p", structured
+      ? "Map findings require a successful reviewed report. No labels are inferred from detector flags."
+      : "Hosted map extraction requires a successful live incident report. No labels are inferred from detector flags."));
   } else if (extraction?.status === "failed" || completion?.payload.status === "failed") {
     status = "Failed";
     const code = extraction?.error_code || completion?.payload.error_code || "invalid output";
@@ -66,7 +71,9 @@ function mapperCard(root: AgentTask | null, extraction: TaskDetail["output_mappi
     }
     if (!mapping.leaks.length && !mapping.sensor_issues.length) labels.append(node("li", "No positive leak or instrument labels extracted; this is not a healthy-pipeline clearance."));
     details.append(labels); output.append(details);
-    if (extraction.execution_usage) output.append(node("p",
+    if (structured) output.append(node("p",
+      "No separate extraction inference. Authoring and review are included in investigation usage.", "muted"));
+    else if (extraction.execution_usage) output.append(node("p",
       `Presentation extraction: ${extraction.execution_usage.total_tokens.toLocaleString()} reported tokens. Separate from investigation usage; saved playback makes no new calls.`, "muted"));
   } else {
     status = "Not available yet";
@@ -330,6 +337,7 @@ export function renderAgentWork(progress: HTMLElement, findings: HTMLElement, ro
   tasks: AgentTask[], detail: TaskDetail | null, basis: WindowSnapshot | null,
   error: string | null, open: (taskId: string) => void, events: ConsoleEvent[] = []): void {
   const key = JSON.stringify([root.id, root.state, root.updated_at, root.plan,
+    root.strategy, root.report_schema,
     linked(root, tasks).map(task => [task.id, task.updated_at, task.state, task.model_calls, task.tool_calls]),
     detail?.task.updated_at, detail?.investigation_receipts.map(receipt => receipt.call_id),
     detail?.output_mapping,
@@ -351,14 +359,17 @@ export function renderAgentWork(progress: HTMLElement, findings: HTMLElement, ro
   const journalEvents = [...new Map(
     [...(detail?.activity || []), ...events].map(event => [event.id, event])
   ).values()].sort((a, b) => a.id - b.id);
+  const singleInvestigator = root.strategy === "investigator-v1";
+  const rootName = singleInvestigator ? "Investigator" : agentName(root.role);
   if (root.state === "FAILED") {
     const failure = node("section", "", "agent-failure-summary summary");
     failure.dataset.stage = root.error_code === "grounding_rejected" ? "grounding_reviewer" : root.role;
     failure.append(node("h3", root.error_code === "grounding_rejected"
-      ? "Report withheld at Grounding Reviewer" : `Investigation stopped at ${agentName(root.role)}`),
+      ? "Report withheld at Grounding Reviewer" : `Investigation stopped at ${rootName}`),
       node("p", members.filter(task => task.id !== root.id)
         .map(task => `${agentName(task.role)}: ${friendly(task.state)}`).join(" · ")
-        || "No completed specialist handoffs are loaded."));
+        || (singleInvestigator ? "One investigator; no specialist delegation."
+          : "No completed specialist handoffs are loaded.")));
     const rejected = journalEvents.filter(event =>
       event.task_id === root.id && event.type === "answer.critique" && event.payload.decision === "revise");
     for (const event of rejected) {
@@ -373,10 +384,13 @@ export function renderAgentWork(progress: HTMLElement, findings: HTMLElement, ro
     }
     if (!rejected.length) failure.append(node("p", root.error_message || root.error_code || "Failure details are not loaded."));
     failure.append(node("p", "No report or map diagnosis was accepted. Completed checks remain available; do not treat this as safety clearance."),
-      button("Open failed coordinator receipts and trace", () => open(root.id)));
+      button(`Open failed ${singleInvestigator ? "investigator" : "coordinator"} receipts and trace`, () => open(root.id)));
     findings.append(failure);
   }
-  for (const [role, label, purpose] of agents) {
+  const visibleAgents: ReadonlyArray<readonly [string, string, string]> = singleInvestigator
+    ? [["operator_response", "Investigator", "Select scoped records and pressure comparisons, then submit an evidence-linked report or abstention. Code owns numerical quality checks."]]
+    : agents;
+  for (const [role, label, purpose] of visibleAgents) {
     const task = role === "operator_response" ? root : members.find(item => item.role === role);
     const card = node("div", "", "agent-role");
     card.dataset.role = role;
@@ -404,9 +418,11 @@ export function renderAgentWork(progress: HTMLElement, findings: HTMLElement, ro
   const reviewer = node("div", "", "agent-role");
   reviewer.dataset.role = "grounding_reviewer";
   const reviewerRounds = detail?.casefile?.interpretation_review?.rounds || root.interpretation_review?.rounds || [];
-  reviewer.append(node("strong", "Grounding Reviewer"), node("p", "Checks explanations against sources before the coordinator releases a report."),
+  reviewer.append(node("strong", "Grounding Reviewer"), node("p", "Checks explanations against sources before an investigation report is released."),
     node("span", reviewerRounds.length ? "Completed" : reviewerState(root, journalEvents)),
-    node("small", "A separate review call, not a fourth sensor-investigation agent."));
+    node("small", singleInvestigator
+      ? "A separate grounding call within the same root budget, not another investigator."
+      : "A separate review call, not a fourth sensor-investigation agent."));
   const reviewOutput = node("div", "", "agent-handoff-output");
   reviewOutput.append(node("h4", "Grounding review"));
   const lastReview = reviewerRounds[reviewerRounds.length - 1];

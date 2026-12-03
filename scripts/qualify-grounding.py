@@ -1,4 +1,4 @@
-"""Replay adversarial prose through the production critic prompt and graph validator."""
+"""Replay adversarial prose through the production critic prompt and validator."""
 
 # Requires an existing accepted LIVE engineer-v2 S4 root, database read access and
 # authenticated hosted inference. Deep-copied candidates preserve the accepted source.
@@ -10,14 +10,13 @@ import time
 from pathlib import Path
 
 from langchain_core.messages import SystemMessage
-from langgraph.types import Command
 
 from subsea_copilot.config import Settings
-from subsea_copilot.contracts import GroundingAssessment
 from subsea_copilot.grounding import critic_context, source_texts, validate_assessment
 from subsea_copilot.llm.copilot_cli import CopilotCLIChatModel
+from subsea_copilot.prompts import load_prompt
 from subsea_copilot.qualification import MODEL_METADATA_KEYS
-from subsea_copilot.runtime.agent import build_graph
+from subsea_copilot.runtime.agent import repair_model_messages, validate_reply
 from subsea_copilot.store import Store
 
 CHALLENGES = {
@@ -56,19 +55,20 @@ def main() -> None:
         ):
             raise ValueError("An existing genuine engineer-v2 answer is required")
         snapshot = store.get_window(task.snapshot_id)
-        sources = source_texts(task.result, snapshot, store.tool_receipts(task.id))
+        sources = source_texts(
+            task.result, snapshot, store.tool_receipts(task.id), task.knowledge_packet
+        )
         original = task.result
     if "OP-VALVE-001" not in sources:
         raise ValueError("Use the mature S4 operating-context investigation")
-    prompt = (Path(__file__).resolve().parents[1] / "prompts" / "critic.md").read_text(
-        encoding="utf-8"
-    )
+    compact = task.decision_policy == "llm-diagnosis-v1"
+    prompt = load_prompt("llm-critic" if compact else "critic").content
     rows = []
     report = {
         "passed": False,
         "mode": "live",
         "task_id": task.id,
-        "protocol": "grounding-v1",
+        "protocol": "semantic-grounding-v2" if compact else "grounding-v1",
         "results": rows,
         "limitations": [
             "Authored challenge set, not blind independent or field validation.",
@@ -86,37 +86,23 @@ def main() -> None:
             candidate.interpretation.answer.text = text
             candidate.interpretation.answer.references = ["OP-VALVE-001"]
         context = critic_context(task, candidate, sources, "critic-0")
-        graph = build_graph(
-            validator=lambda value, candidate=candidate: validate_assessment(
-                value, candidate, sources
-            ),
-            result_schema=GroundingAssessment.model_json_schema(),
-        )
-        config = {"configurable": {"thread_id": f"grounding-{name}"}}
-        output = graph.invoke(
-            {
-                "messages": [
-                    SystemMessage(content=prompt + "\nBOUND_CONTEXT\n" + json.dumps(context))
-                ],
-                "phase": "critic-0",
-                "repairs": 0,
-            },
-            config,
-        )
+        output = {
+            "messages": [SystemMessage(content=prompt + "\nBOUND_CONTEXT\n" + json.dumps(context))],
+            "repairs": 0,
+        }
         calls = []
         started = time.monotonic()
         error = None
         try:
-            while output.get("__interrupt__"):
-                request = output["__interrupt__"][0].value
-                if request["kind"] != "model" or len(calls) >= 2:
+            while "parsed" not in output and "failure" not in output:
+                if len(calls) >= 2:
                     raise ValueError("Critic is tool-free with at most one schema repair")
                 response = (
                     CopilotCLIChatModel(runtime_dir=settings.runtime_dir, model_id="gpt-6.1-sol")
                     .bind_tools([])
                     .invoke(
                         [
-                            *request["messages"],
+                            *repair_model_messages(output["messages"]),
                             SystemMessage(
                                 content='RUNTIME_REPLY_CONSTRAINTS\n{"final_only":true,"final_schema_source":"BOUND_CONTEXT.result_schema"}'
                             ),
@@ -129,7 +115,17 @@ def main() -> None:
                 )
                 if response.tool_calls:
                     raise ValueError("Critic attempted a tool action")
-                output = graph.invoke(Command(resume=response), config)
+                output["messages"].append(response)
+                validate_reply(
+                    output,
+                    lambda value, candidate=candidate: validate_assessment(
+                        value,
+                        candidate,
+                        sources,
+                        require_quotes=not compact,
+                        require_corrections=compact,
+                    ),
+                )
         except Exception as exc:
             error = {"code": getattr(exc, "code", "critic_failed"), "type": type(exc).__name__}
         assessment = output.get("parsed")

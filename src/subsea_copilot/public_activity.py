@@ -71,6 +71,10 @@ TOOL_PURPOSES = {
 
 def tool_selection(role: str, call: dict[str, Any]) -> dict[str, Any]:
     """Keep application policy, model-public explanations and missing explanations distinct."""
+    # Harness guide sections 9, 18 and 20: a tool span may come from mandatory
+    # intake rather than free model choice. Preserve origin and parameter
+    # provenance, and mark missing public explanations as missing rather than
+    # fabricate a private rationale. Declared references are motivations only.
     origin = call.get("origin", "model_request")
     title, purpose = TOOL_PURPOSES.get(
         call["name"], ("Read scoped evidence", "Check only authorized evidence.")
@@ -88,30 +92,37 @@ def tool_selection(role: str, call: dict[str, Any]) -> dict[str, Any]:
         "title": title,
         "purpose": purpose,
         "decision_summary": (
-            intake["why_this_call"] if intake else
-            f"Application-required intake for {ROLE_NAMES[role]}. {purpose}"
-            if required else summary or None
+            intake["why_this_call"]
+            if intake
+            else f"Application-required intake for {ROLE_NAMES[role]}. {purpose}"
+            if required
+            else summary or None
         ),
         "application_selection": intake,
-        "parameter_summary": (
-            intake["why_these_parameters"] if intake else parameters or None
-        ),
+        "parameter_summary": (intake["why_these_parameters"] if intake else parameters or None),
         "parameter_provenance": (
-            "application_required_intake" if intake else "model_public" if parameters
+            "application_required_intake"
+            if intake
+            else "model_public"
+            if parameters
             else "not_recorded"
         ),
-        "declared_source_references": (
-            call.get("source_references", []) if not required else []
-        ),
+        "declared_source_references": (call.get("source_references", []) if not required else []),
         "source_reference_authority": (
             "Model-declared motivation only; not validated citations or tool authorization."
         ),
         "decision_provenance": (
-            "application_required_intake" if required else "model_public" if summary
+            "application_required_intake"
+            if required
+            else "model_public"
+            if summary
             else "not_recorded"
         ),
         "selection_rule": (
-            intake["rule"] if intake else "required-intake-v1" if required
+            intake["rule"]
+            if intake
+            else "required-intake-v1"
+            if required
             else "observed_model_tool_request"
         ),
         "model_call_id": None if required else call.get("model_call_id"),
@@ -135,6 +146,9 @@ def public_check(
     completed: bool = False,
 ) -> dict[str, Any]:
     """Separate requested intent, successful observations and failures in UI-safe summaries."""
+    # Requested is not executed; completed is not automatically successful.
+    # This UI projection is not the evidence ledger and must not convert a failed
+    # or partial check into a healthy-instrument or no-leak finding.
     title, purpose = TOOL_PURPOSES.get(
         tool, ("Read scoped evidence", "Check only the evidence authorized for this agent.")
     )

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="950" height="440" viewBox="0 0 950 440" role="img" aria-labelledby="title description">
+<title id="title">P5: Bốn trạm đo và vùng ưu tiên kiểm tra 600–1000 m</title>
+<desc id="description">Trạm tại 500, 700, 900 và 1100 m hụt áp A/B lần lượt 1.00/0.99, 1.33/1.35, 1.32/1.30 và 0.92/0.92 bar. Hai trạm giữa mạnh hơn. Ranh giới 600 và 1000 m là trung điểm đến hai trạm liền kề yếu hơn, không phải tọa độ rò rỉ.</desc>
+<rect width="950" height="440" rx="12" fill="white"/>
+<g font-family="Segoe UI, Arial, sans-serif" fill="#172b4d">
+<text x="32" y="34" font-size="23" font-weight="700">P5: Ưu tiên vùng quanh hai trạm giảm áp mạnh nhất</text>
+<text x="32" y="61" font-size="15">Bốn trạm ở vùng giữa P5; số trong ô là phần hụt so với mức bình thường, đơn vị bar</text>
+<rect x="250" y="206" width="440" height="82" rx="8" fill="#dff2e7"/>
+<g fill="#f1f5f9" stroke="#b8c7d7"><rect x="70" y="88" width="140" height="94" rx="8"/><rect x="730" y="88" width="140" height="94" rx="8"/></g>
+<g fill="#fff1ed" stroke="#b33324"><rect x="290" y="88" width="140" height="94" rx="8"/><rect x="510" y="88" width="140" height="94" rx="8"/></g>
+<g font-size="16" text-anchor="middle">
+<g font-weight="700"><text x="140" y="113">500 m / trạm 3</text><text x="360" y="113">700 m / trạm 4</text><text x="580" y="113">900 m / trạm 5</text><text x="800" y="113">1100 m / trạm 6</text></g>
+<text x="140" y="141">A hụt 1.00</text><text x="140" y="165">B hụt 0.99</text>
+<text x="360" y="141">A hụt 1.33</text><text x="360" y="165">B hụt 1.35</text>
+<text x="580" y="141">A hụt 1.32</text><text x="580" y="165">B hụt 1.30</text>
+<text x="800" y="141">A hụt 0.92</text><text x="800" y="165">B hụt 0.92</text>
+<text x="140" y="202">Yếu hơn</text><text x="360" y="202" fill="#9d251b">Mạnh hơn</text><text x="580" y="202" fill="#9d251b">Mạnh hơn</text><text x="800" y="202">Yếu hơn</text>
+</g>
+<path d="M75 240H875" stroke="#64748b" stroke-width="8" stroke-linecap="round"/>
+<path d="M250 240H690" stroke="#16815c" stroke-width="8"/>
+<g fill="#64748b"><circle cx="140" cy="240" r="10"/><circle cx="800" cy="240" r="10"/></g>
+<g fill="#b33324"><circle cx="360" cy="240" r="10"/><circle cx="580" cy="240" r="10"/></g>
+<path d="M250 215V310 M690 215V310" stroke="#16815c" stroke-width="2" stroke-dasharray="6 4"/>
+<g text-anchor="middle" fill="#075e55" font-size="17" font-weight="700"><text x="250" y="334">600 m</text><text x="690" y="334">1000 m</text><text x="470" y="276">VÙNG ƯU TIÊN KIỂM TRA</text></g>
+<g text-anchor="middle" font-size="14"><text x="250" y="357">Giữa 500 và 700</text><text x="690" y="357">Giữa 900 và 1100</text></g>
+<text x="32" y="397" font-size="15">Dải tô xanh là đề xuất kiểm tra trước, không bảo đảm có rò rỉ bên trong.</text>
+<text x="32" y="422" font-size="14">Hai trạm bên ngoài vẫn giảm áp; “yếu hơn” không có nghĩa là không bị ảnh hưởng.</text>
+</g></svg>

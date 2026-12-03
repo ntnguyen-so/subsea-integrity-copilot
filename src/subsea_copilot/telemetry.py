@@ -79,6 +79,10 @@ def _hash(value: object) -> str:
 
 def _safe(key: str, value: object, content_enabled: bool) -> object | None:
     """Filter before export: hash scope identities, drop secrets and bound opted-in content."""
+    # Harness guide section 20: content capture is opt-in/redacted and intentionally
+    # excludes private reasoning. An empty trace input/output can reflect capture
+    # policy; inspect task-local durable receipts before concluding evidence was
+    # absent. The local JSONL audit remains content-free even with exporter capture.
     if (
         len(key) > 180
         or _SENSITIVE.search(key)
@@ -99,12 +103,12 @@ def _safe(key: str, value: object, content_enabled: bool) -> object | None:
             "redacted_sha256": _hash(value),
             "note": f"[Capture truncated at {TRACE_CONTENT_LIMIT} characters]",
         }
-        preview = value[:TRACE_CONTENT_LIMIT // 2]
+        preview = value[: TRACE_CONTENT_LIMIT // 2]
         while True:
             bounded = json.dumps({"capture": capture, "preview": preview}, ensure_ascii=False)
             if len(bounded) <= TRACE_CONTENT_LIMIT:
                 return bounded
-            preview = preview[:len(preview) // 2]
+            preview = preview[: len(preview) // 2]
     if type(value) in {bool, int, float}:
         if isinstance(value, float) and not math.isfinite(value):
             return None
@@ -116,6 +120,10 @@ def _safe(key: str, value: object, content_enabled: bool) -> object | None:
 
 class _ObservedExporter(SpanExporter):
     """Track delivery without mistaking SDK enqueue/flush for stored trace visibility."""
+
+    # Export success only means the collector accepted a batch. It does not prove
+    # the full connected tree is queryable, that a guardrail accepted the report,
+    # or that any model diagnosis is physically correct. Keep those claims apart.
 
     def __init__(self, delegate: SpanExporter) -> None:
         self.delegate = delegate
@@ -204,6 +212,11 @@ def _stored_tree_matches(
     required_types: Sequence[str],
 ) -> bool:
     """Require requested types plus a connected acyclic single-root, single-session agent tree."""
+    # Agent spans describe attempts/phases, not necessarily distinct role tasks.
+    # A coordinator can wait/resume under multiple spans; compare persisted task
+    # IDs, call receipts and phase labels before inferring how many agents ran.
+    # Regression tests can establish these trace/tree contracts, not statistical
+    # field reliability or deterministic diagnostic output from a saved example.
     required = {kind.lower() for kind in required_types}
     if not required <= {str(item.get("type", "")).lower() for item in observations}:
         return False

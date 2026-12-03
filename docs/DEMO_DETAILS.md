@@ -1,14 +1,126 @@
-# Demo and evaluation reference
+# Run Subsea Lens locally
 
-Start with the [README](../README.md) for installation and login. This guide
-contains operating commands, not a development changelog. For design and code
-navigation, see the [engineering report](REPORT.md); for measured outcomes and
-retained failures, see [qualification results](RESULTS.md).
+Use this guide to install the local dashboard, replay saved cases and run a new
+investigation. The [README](../README.md) introduces the project;
+[architecture](AGENT_ARCHITECTURE.md) explains its design;
+[qualification history](RESULTS.md) retains measured outcomes and failed attempts.
 
-**Synthetic data only. Read-only decision support, not a safety system.**
-Run commands from the repository root in PowerShell with the owned environment
-loaded. Live investigations and report mapping use hosted inference and consume
-your Copilot allowance; playback and document export do not.
+The demo uses synthetic data and read-only investigation tools. Run commands
+from the repository root in PowerShell 7. Fresh investigations use hosted inference
+and consume your Copilot allowance. New reports supply map findings without a
+separate model call; older prose-only reports may need hosted extraction.
+Playback and document export use local data.
+
+## Install and start
+
+### Install Windows tools
+
+For a new Windows installation, open **PowerShell as Administrator** and run
+the following block. It installs WSL, PowerShell 7, Git, uv, Node.js and
+Docker Desktop. Approve the installation and local-script prompts.
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
+
+if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+    Install-PackageProvider -Name NuGet -Force | Out-Null
+    Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery
+    Repair-WinGetPackageManager -AllUsers
+}
+
+wsl --install --no-distribution
+winget install --id Microsoft.PowerShell --exact --source winget --accept-package-agreements --accept-source-agreements
+winget install --id Git.Git --exact --source winget --accept-package-agreements --accept-source-agreements
+winget install --id astral-sh.uv --exact --source winget --accept-package-agreements --accept-source-agreements
+winget install --id OpenJS.NodeJS.LTS --exact --source winget --accept-package-agreements --accept-source-agreements
+winget install --id Docker.DockerDesktop --exact --source winget --accept-package-agreements --accept-source-agreements
+```
+
+Restart Windows, then open **PowerShell 7** under your usual account.
+
+### Install the project and open the dashboard
+
+Run this block in PowerShell 7. Complete Docker Desktop's first-run prompts.
+The commands clone the project, install Python 3.11 and dependencies, create
+local credentials, prepare PostgreSQL and start the server.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+
+wsl --update
+docker desktop start --timeout 180
+docker desktop engine use linux
+
+Set-Location $HOME
+git clone https://github.com/ntnguyen-so/subsea-integrity-copilot.git
+Set-Location subsea-integrity-copilot
+uv sync --locked --python 3.11
+npm ci
+
+$secretFile = Join-Path $env:LOCALAPPDATA 'SubseaCopilot\secrets.json'
+if (-not (Test-Path -LiteralPath $secretFile)) {
+    .\tools\bootstrap.ps1
+}
+. .\tools\load-environment.ps1
+$env:SUBSEA_TELEMETRY_ENABLED = '0'
+docker compose up -d --wait db
+uv run --no-sync subsea migrate
+
+Write-Host "Dashboard: http://127.0.0.1:8086"
+Write-Host "Username: operator"
+Write-Host "Password: $env:SUBSEA_OPERATOR_PASSWORD"
+uv run --no-sync subsea serve
+```
+
+Open **http://127.0.0.1:8086** and sign in as `operator` using the printed
+password. This local dashboard login is separate from GitHub sign-in.
+Keep the terminal open while using the dashboard.
+
+Keep the credentials private. They are stored in
+`%LOCALAPPDATA%\SubseaCopilot\secrets.json` and reused on later starts.
+Begin with **Evaluation → Detection** or **Live → Sensor alerts only**.
+
+## Enable new AI investigations
+
+Fresh AI investigations require a signed-in GitHub Copilot account with access
+to `gpt-6.1-sol`. The model-access check and new reports consume your allowance.
+
+Press **Ctrl+C** in the server terminal and leave the database running. In that
+same terminal, install Copilot, sign in and check model access:
+
+```powershell
+npm install --global @github/copilot
+copilot login
+uv run --no-sync subsea provider-check --mode live --model gpt-6.1-sol
+uv run --no-sync subsea serve
+```
+
+After a successful check and server startup, choose **Live → S7 →
+Agent-assisted investigation**.
+
+## Stop and return later
+
+Press **Ctrl+C** in the server terminal, then stop PostgreSQL:
+
+```powershell
+docker compose stop db
+```
+
+For a later session, open PowerShell 7 and run:
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+Set-Location (Join-Path $HOME 'subsea-integrity-copilot')
+. .\tools\load-environment.ps1
+$env:SUBSEA_TELEMETRY_ENABLED = '0'
+docker desktop start --timeout 180
+docker compose up -d --wait db
+uv run --no-sync subsea serve
+```
+
+The local credentials and database remain available between sessions.
 
 ## Choose a walkthrough
 
@@ -24,9 +136,14 @@ S1-S6 have 24 instruments on three segments; S7 has 112 on seven segments.
 S7 is the customer brief's selected example; S1 is the smaller code walkthrough.
 Neither is a hydraulic or field-accuracy validation.
 
-Monitoring warnings do not wait for models. Agent reports apply only to their
-pinned windows; a missing report is not a healthy-pipeline verdict. The dashboard
-has no general chat/question-entry interface.
+The [S7 case study](S7_AGENT_INVESTIGATION_DEEP_DIVE.md)
+([Tiếng Việt](S7_AGENT_INVESTIGATION_DEEP_DIVE_VI.md)) explains the readings and
+saved reports. Use the [measurement reference](S7_SENSOR_DEEP_DIVE.md) for formulas,
+[architecture](AGENT_ARCHITECTURE.md) for execution, and
+[evaluation method](EVALUATION_DEEP_DIVE.md) for scoring.
+
+Monitoring warnings continue independently of model execution. Agent reports
+apply to their pinned windows; inspect report status and evidence at that time.
 
 ## Dashboard recorded walkthrough
 
@@ -75,8 +192,9 @@ uv run --no-sync python tools\prepare-agent-playback.py --runs runtime\recording
 ```
 
 `--record` requires validated terminal reports, final grounding acceptance and
-verified stored traces. Supported reports also need completed report-to-map
-extraction. A reviewed abstention is a valid recording, not a supported physical
+verified stored traces. Supported reports also need a completed map artifact.
+New reports supply reviewed typed findings; older prose reports use extraction.
+A reviewed abstention is a valid recording, not a supported physical
 diagnosis or leak clearance. Raw manifests and failed attempts remain available.
 `--workers` controls checkpoint concurrency, not parallel reasoning inside a root.
 
@@ -96,8 +214,9 @@ permission to substitute a different execution.
 
 ### Prepare missing report mappings
 
-Normal live investigations save their own report-to-map extraction. Preparing
-older recordings is a separate **hosted** operation:
+New investigations save their reviewed map findings without another model call.
+Preparing a missing mapping for an older prose-only recording is a separate
+**hosted** operation:
 
 ```powershell
 uv run --no-sync python tools\prepare-report-mapping.py --library
@@ -131,145 +250,80 @@ $env:SUBSEA_SYNTHETIC_ONLY = '1'
 uv run --no-sync subsea serve
 ```
 
-Only enable content capture for the explicitly synthetic data. Export success
-does not prove a trace is stored: use the task's original trace link/verification.
-The console shows reported usage and a labelled API-equivalent cost estimate,
-**not a Copilot bill**; missing telemetry is unknown, not zero.
+Use the task's original trace link and stored-tree verification to check delivery.
+The console shows reported usage and a labelled API-equivalent estimate;
+Copilot billing is separate, and missing usage stays unknown.
 
-The owned environment loader now enables detailed capture for this synthetic demo.
-Set `$env:SUBSEA_TRACE_CONTENT = '0'` **before** dot-sourcing it to opt out.
-Ordinary application defaults still require both capture and synthetic-only flags.
-Restart existing API/worker processes after changing code or capture settings;
-old traces are not backfilled.
+The owned loader enables detailed capture for this synthetic demo. To opt out,
+set `$env:SUBSEA_TRACE_CONTENT = '0'` before dot-sourcing it. Content capture
+requires both capture and synthetic-only flags. Restart API/worker processes
+after changing settings; old traces retain their original content.
 
-To debug a **new** detailed trace, open the individual observation's Preview:
+In Langfuse, select an observation and open **Preview** for Input/Output,
+**Attributes → Metadata** for summaries, or **Log View** for activity order:
 
-- **Tool Input:** `selection` separates application-required intake from a
-  model-public `decision_summary`, or explicitly marks it `not_recorded`.
-  It includes the intended check, applicable knowledge IDs and the originating
-  model call/span/turn. `arguments` and `scope` show the actual requested read,
-  pinned input hash, simulation window and source clock. A declared purpose is
-  not proof that the call or its eventual interpretation was appropriate.
-  Start with the top-level **`why_this_call`** and **`why_these_parameters`**.
-  A tool's generic purpose is not its selection justification.
-  For model requests, `parameter_provenance` and `declared_source_references`
-  preserve the actual public parameter explanation and its stated motivating
-  sources; missing explanations remain `not_recorded`, never inferred.
-  Declared references are not automatically validated citations.
-  For application intake, `selection.application_selection` records the rule,
-  trigger and exact source/range/page/batch selection. This is application policy,
-  not a fabricated model choice. No extra inference is added to narrate it.
-- **Generation Input and Metadata:** Input is the actual message view;
-  `model.context.input` records available tool schemas, transport instructions,
-  receipt identities, context limits, and archived/consolidated receipts.
-  An available receipt is not necessarily a source used in the answer.
-- **Tool Output:** `execution` distinguishes accepted, executed, replayed and
-  new progress. `result` contains the returned evidence or handoff, including
-  original references and comparison pagination. A failed read exposes its
-  diagnostic instead of a successful finding; unexpected errors are re-raised.
-- **Review Output:** structural/domain validation `passed` is separate from
-  semantic `accept`/`revise`. Review observations expose every verdict, reason,
-  support reference and correction, plus the candidate hash. A reviewer allowing
-  publication does not bypass the remaining publication gates.
-- **Failures and repairs:** inspect `error.code`, the failed phase, safe exception
-  type/SQLSTATE when available, structured validation feedback and the next
-  repair observation. Transport repair consumes the same persisted call budget.
+| Inspect | Fields and meaning |
+|---|---|
+| Agent procedure | `execution_procedure`, `workflow.intake.input`: role, required reads, application rules and checkpoint reuse |
+| Tool choice | `why_this_call`, `why_these_parameters`, `selection`: application/model origin, public reason, exact arguments, scope and selected sources |
+| Parameter provenance | `parameter_provenance`, `declared_source_references`: the model's declared explanation; check references against executed receipts |
+| Generation context | `model.context.input`: actual message view, available tools, limits and archived receipts |
+| Tool result | `execution`, `result`: execution/acceptance status, original evidence and pagination |
+| Review | `accept`/`revise`, reasons, corrections, support references and candidate hash; separate from structural `passed` |
+| Handoff | `why_this_handoff`, `why_this_scope`: constrained plan and actual recipient |
+| Failure | `error.code`, phase, safe exception type/SQLSTATE and repair feedback |
 
-The explanations cover **all registered tools and roles**, including the retained
-legacy policy; not only Sensor Quality:
+For summaries without opening every child span, use `agent.selection.summary`
+and `agent.tool_calls.input.calls`. Numbered `agent.tool_call.N.*` previews stop
+at 64; the structured list remains subject to capture limits. Generations expose
+`model.selection.summary`, `model.tool_decision.N.*` and `model.next_step`.
+Tool, guardrail and handoff spans expose goals, result summaries and next steps.
+An unrecorded public reason remains `not_recorded`.
 
-| Read | What its selection explanation must distinguish |
-| --- | --- |
-| `ontology.neighbors` | Version-bound sensor/tap/gateway layout, not a pressure-history range query |
-| `quality.coverage` | Expected/received/usable counts for the inherited window; absence is not zero |
-| `quality.conflicts` | Conflicts and hard exclusions versus usable anomalous readings; a mandatory check does not imply a conflict exists |
-| `quality.sensor_patterns` | Ranked finding IDs, concern priorities, offset/page size and histories not read by this page |
-| `pressure.measurements` | Actual pinned network measurements before choosing a cause; no screening hypothesis supplied as a diagnosis |
-| `evidence.get` | Explicit sources, source tasks or quality-claim/read links, batch boundaries, and archived-receipt retrieval when model-requested |
-| `task.result` | Compatible specialist identity and precise comparison delivery: one-page current policy, all cited comparisons in legacy reviewed context, or result-only protocols |
-| `history.search` | Concrete operating/calibration counter-question, chosen query/assets and incident-time validity |
-| `history.read` | Actual preceding search hits, original bodies including contradictions, source search-call IDs and bounded document groups |
-| `history.compare` | Chosen sensor group, actual historical start/split/end, paired-only choice and why these differ from the monitoring window |
-| `event.assess` / `event.counterevidence` | Legacy screening prerequisites and opposing evidence, not physical confirmation |
-| `location.fit` | Legacy eligibility gate and fit limitations, not an exact proven leak point |
-| `criteria.explain` | Legacy publication/decision limits, not permission to override an unresolved cause |
+Required intake, a submitted answer, Python validation and semantic review are
+different steps. Submission asks the graph to validate a candidate; a passed
+guardrail may validate a review whose decision is still `revise`. Follow the
+final task outcome. The [saved S7 trace](S7_AGENT_INVESTIGATION_DEEP_DIVE.md#a-correction-in-the-saved-trace)
+shows the distinction.
 
-For example, at a pinned monitoring window `[60,120)` and source clock `125s`,
-the tool must not describe a history comparison as necessarily using the same
-60 seconds. Initial comparisons have their own bounded lookback and midpoint
-split; model-requested comparisons must explain their actual chosen boundaries.
-Likewise, two initial `evidence.get` calls may be disjoint groups of 24 and 2
-sources referenced by completed quality reads. **24 is the application's upfront
-batch size**, not the gateway's maximum ID allowance or a diagnostic threshold.
-The trace links each selected source back to the returned claim and source call.
-
-Open each **handoff Input** for `why_this_handoff` and `why_this_scope`.
-The validated plan and application prerequisite order are distinct from a free
-model choice; constrained plans must not be narrated as independent model insight.
-Older traces are not rewritten when these explanations are added.
-
-#### Why does an agent read tools, submit an answer, then run a guardrail?
-
-The tree is an execution sequence, not a list of autonomous model decisions.
-Open the **parent agent Input** for `execution_procedure`: the role's job,
-mandatory read names, who executes them, allowed next steps and validation limits.
-Its **Metadata > `workflow.intake.input`** lists the actual upfront calls and
-their IDs. A resumed conversation explicitly identifies checkpoint reuse instead
-of inventing a fresh intake sequence.
-
-For S7 +120s, Sensor Quality's four required names are `ontology.neighbors`,
-`quality.conflicts`, `quality.coverage` and `quality.sensor_patterns`.
-The returned quality claims reference 26 sources, so application code adds two
-`evidence.get` batches of 24 and 2. That makes **six calls to five distinct tools**,
-all before the first model turn. Six is not a quota, an anomaly threshold or
-evidence that the model decided six reads were sufficient. The health page is
-bounded; unreviewed instruments are not declared healthy.
-
-The subsequent **Generation Output > `workflow_transition`** exposes the actual
-runtime preference, final-only constraint, outstanding mandatory reads and number
-of model tool requests. No tool requests means the graph tries to parse and
-validate the submitted candidate. **Submit answer is not another tool call or an
-accepted answer.** The model's unreported reason for stopping remains
-`not_recorded`; do not infer confidence from this route.
-
-The **answer-check Output** explains `why_this_check`, `execution_authority`,
-the validator entry point, its contract, pass/failure routing and limits.
-This guardrail executes Python validation, not another model call. It checks the
-structured result and applicable scope, receipt, source and role requirements.
-It does not independently establish that specialist prose is correct or that a
-physical fault exists. The engineer-v2 coordinator has a separate semantic
-review before publishing its report. Finally, the **agent Output >
-`execution_summary`** explains completion and the next recipient.
-
-For the CustomerOps-style **Attributes** view, expand **Metadata**. Agent spans
-expose `agent.goal`, `agent.purpose`, `agent.procedure` and `agent.tools.input`.
-For the reason behind **each actual call without opening child spans**, read
-`agent.selection.summary`, numbered `agent.tool_call.N.*` previews and
-`agent.tool_calls.input.calls`. Every call includes its application/model origin,
-public reason, parameter explanation, exact arguments, trigger, source selection,
-result and execution status. `workflow.intake.input.calls` includes the same
-details for upfront intake only; those calls are application policy, **not model
-choices**. Preview indices stop at 64 to preserve span attributes; the structured
-call list retains all dispatches within the explicit content-capture size bound.
-Generations expose `model.selection.summary`, numbered
-`model.tool_decision.N.*` explanations (including parameter choices and
-provenance), and `model.next_step`. Tool spans expose `tool.goal`,
-`selection.summary`, `selection.parameter.summary` and `tool.result.summary`.
-Guardrails expose `guardrail.goal`, `guardrail.validator.name`,
-`guardrail.result.summary` and `guardrail.next_step`; handoffs expose their goal
-and next step too. These are projections of the same captured decisions and
-application rules, not newly inferred model reasoning. Full Input/Output remains
-available. Explanatory content still requires synthetic content-capture opt-in,
-is redacted and bounded, and is excluded from the content-free local audit.
-
-Captured fields are redacted and capped at **524,288 characters per field**.
-Oversized captures remain valid JSON with an explicit `capture.truncated` flag,
-a redacted-content fingerprint and a partial `preview`; they are not full
-transcripts. Provider-private reasoning and credentials are excluded, and the
-local telemetry audit remains content-free.
+Captures are redacted and capped at 524,288 characters per field. Oversized
+fields retain valid JSON with `capture.truncated`, a fingerprint and a partial
+`preview`. Credentials and provider-private reasoning are excluded; the local
+telemetry audit is content-free.
 
 When a server holds Python executables open on Windows, use `--no-sync` for
 auxiliary commands. Install/restore dependencies before starting the server.
+
+## Data and credentials
+
+The dashboard password and database credentials belong in the local secrets file
+created by `tools\bootstrap.ps1`. Keep them out of source control, screenshots
+and exported evidence. The operator session is separate from Copilot
+authentication. Bind the demonstration to loopback; review authentication,
+TLS, access policy and infrastructure before exposing it elsewhere.
+
+Playback and numerical screening use local data. Fresh investigations send
+prompts and selected measurements/records to the configured Copilot service.
+Report mapping and model judges also make hosted calls. Optional tracing can
+retain source content. Use the supplied synthetic data; assess authorization,
+provider terms and retention before introducing any real or confidential data.
+
+## If something fails
+
+| Problem | Check and recovery |
+|---|---|
+| Dashboard unavailable | Keep the serving terminal open; check Docker Desktop and `docker compose ps db`, then inspect the server error |
+| Missing local password | Reload `tools\load-environment.ps1`; keep the original secrets file and database together |
+| Authentication, quota or model error | Check Copilot sign-in and `subsea provider-check`; preserve the failed attempt before an explicit new run |
+| Failed or withheld investigation | Open task detail and its earliest child error, receipts and review rounds; retain task/input IDs and spent allowance |
+| Accepted report with missing overlay | Check the separate mapping status and report quotations; prepare older mappings explicitly |
+| Empty trace Preview | Inspect task receipts/casefile; earlier uncaptured content cannot be recovered by toggling capture |
+| Missing recording library | Use bundled Detection playback or explicitly prepare a new library; the app does not silently substitute saved output for fresh inference |
+
+Preserve failed artifacts and use a new output directory for a rerun. Restart
+processes after changing code or settings. Avoid deleting database volumes or
+resetting budgets to make a run appear successful. Detailed read-only endpoints
+and the saved failure-review example are in the [S7 case study](S7_AGENT_INVESTIGATION_DEEP_DIVE.md#inspect-a-saved-execution).
 
 ## Reproduce evaluation
 
@@ -283,13 +337,13 @@ hashes; they do not automatically qualify current code.
 . .\tools\load-environment.ps1
 $env:SUBSEA_TRACE_CONTENT = '1'
 $env:SUBSEA_SYNTHETIC_ONLY = '1'
-uv run --no-sync subsea spatial-evaluation --split development `
+uv run --no-sync subsea lab spatial-evaluation --split development `
   --seed 20261109 --output eval\results\spatial-development-new
 # Freeze code/prompts before the separate held-out measurement run.
-uv run --no-sync subsea spatial-evaluation --split held_out `
+uv run --no-sync subsea lab spatial-evaluation --split held_out `
   --seed 20261110 --output eval\results\spatial-held-out-new
 # Start all three independent suites together (eight network workers).
-uv run --no-sync subsea spatial-evaluation --suite all --split held_out `
+uv run --no-sync subsea lab spatial-evaluation --suite all --split held_out `
   --seed 20261110 --output eval\results\spatial-all-new
 ```
 
@@ -327,24 +381,18 @@ scores or mistake scripted contract checks for hosted trials.
 
 ## Development checks
 
-Offline checks do not need a model or database:
+Run the reusable check script from the repository root:
 
 ```powershell
-uv run --no-sync pytest -m "not integration and not live" --disable-socket -q
-uv run --no-sync ruff check .
-uv run --no-sync mypy src
-npm run typecheck
-npm run build
+pwsh -File tools\check.ps1
+pwsh -File tools\check.ps1 -Integration
 ```
 
-Integration fixtures reapply the owned database schema. **Stop the monitoring
-server and finish qualification runs first**; do not run migrations or competing
-integration-test processes against active workers.
-
-```powershell
-. .\tools\load-environment.ps1
-uv run --no-sync pytest -m integration -q
-```
+The default runs lint, format checks, mypy, offline pytest, TypeScript checking
+and the frontend build. `-Integration` adds scripted integration tests using an
+ephemeral loopback PostgreSQL container, fresh credentials and a separate runtime.
+It preserves the existing database/runtime and uses the cached pinned PostgreSQL
+16 image. See [the script](../tools/check.ps1) for prerequisites and cleanup.
 
 Browser tests need the console and installed Chrome; start the server again first:
 
@@ -353,26 +401,36 @@ npx playwright test console.spec.ts investigation-playback.spec.ts --reporter=li
 ```
 
 Specs explicitly opt in to hosted checks; read their prerequisites before enabling
-them. Windows Application Control has blocked the installed compiled `mypy` in
-prior runs; an approved environment is required before claiming a Python typecheck
-pass. Check outcomes for the actual checkout rather than copying old pass counts.
+them. Record results for the actual checkout and keep hosted trials separate from
+scripted software checks.
 
 ## Interview materials
 
-Use [ONE_PAGE_BRIEF.pdf](ONE_PAGE_BRIEF.pdf) as the single customer/submission
-brief; its editable source is [ONE_PAGE_BRIEF.md](ONE_PAGE_BRIEF.md).
+Use the [project brief](ONE_PAGE_BRIEF.md) and its
+[PDF](ONE_PAGE_BRIEF.pdf) for a short overview.
 Open [INTERVIEW_DECK.html](INTERVIEW_DECK.html) in Chrome/Edge with `assets/`
 alongside it. [INTERVIEW_DECK.pdf](INTERVIEW_DECK.pdf) is the print export.
-The deck covers the full meeting; the README links the 30-minute technical route.
+The deck is a presentation snapshot; the [architecture guide](AGENT_ARCHITECTURE.md#read-the-implementation)
+and experiment ledger provide current implementation detail.
 
 Rebuild locally without inference:
 
 ```powershell
 $env:UV_NO_SYNC = '1'  # Dependencies are already installed; leave running services alone.
-node scripts\render-brief.cjs
+node scripts\render-system-guide.cjs --all
 npm run deck:pdf
 npm run deck:test
 ```
 
-Rehearse recorded results for predictable timing. Any optional fresh investigation
-must be labelled live, and a failure must never be disguised as playback.
+The renderer uses project Python's `markdown-it`, installed Chrome/Playwright
+and the existing `uv --with pymupdf==2.1` PDF-link normalization path. Retained
+guides use ordinary code formulas and local illustrations, with embedded images
+for offline reading. Markdown is the authored source; regenerate HTML/PDF
+whenever it changes. The deck also checks page containment and offline navigation.
+Figure export reads the existing pack and evidence fixture without rewriting
+their provenance. Refresh those inputs explicitly with
+`uv run --no-sync python scripts\export-brief-evidence.py` only when intentionally
+regenerating the synthetic source.
+
+Use recorded cases for predictable timing. Label fresh investigations as live
+and preserve their actual outcome.

@@ -29,11 +29,16 @@ def _count(value: JsonValue) -> int | None:
 
 
 def summarize_usage(
-    tasks: Sequence[AgentTask], calls: Sequence[Mapping[str, JsonValue]],
+    tasks: Sequence[AgentTask],
+    calls: Sequence[Mapping[str, JsonValue]],
 ) -> dict[str, object]:
     """Report observed token totals, reservation/reporting coverage and partially priced cost."""
-    totals = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0,
-              "cache_write_tokens": 0}
+    totals = {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+    }
     reported = priced = cached_reported = 0
     cost = Decimal(0)
     models: set[str] = set()
@@ -68,14 +73,19 @@ def summarize_usage(
     expected = sum(task.model_calls for task in tasks)
     # Coverage counts remain visible even when only some calls can be priced.
     return {
-        **totals, "total_tokens": totals["input_tokens"] + totals["output_tokens"],
-        "reserved_calls": expected, "completed_calls": len(calls),
-        "reported_calls": reported, "cache_reported_calls": cached_reported,
-        "priced_calls": priced, "models": sorted(models),
+        **totals,
+        "total_tokens": totals["input_tokens"] + totals["output_tokens"],
+        "reserved_calls": expected,
+        "completed_calls": len(calls),
+        "reported_calls": reported,
+        "cache_reported_calls": cached_reported,
+        "priced_calls": priced,
+        "models": sorted(models),
         "cost_usd": float(cost) if priced else None,
         "cost_min_usd": float(cost) if priced else None,
         "cost_max_usd": float(cost) if priced else None,
-        "pricing_url": PRICING_URL, "pricing_date": PRICING_DATE,
+        "pricing_url": PRICING_URL,
+        "pricing_date": PRICING_DATE,
         "pricing_basis": "OpenAI Standard API equivalent; not a Copilot charge",
         "pricing_assumptions": (
             "All input tokens use standard input rates, with no cache adjustments. "
@@ -89,6 +99,7 @@ def summarize_usage(
                 "short": [float(rate) for rate in STANDARD_RATES[model][0]],
                 "long": [float(rate) for rate in STANDARD_RATES[model][1]],
             }
-            for model in sorted(models) if model in STANDARD_RATES
+            for model in sorted(models)
+            if model in STANDARD_RATES
         },
     }

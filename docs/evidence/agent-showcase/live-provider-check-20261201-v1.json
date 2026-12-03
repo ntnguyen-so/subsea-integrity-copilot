@@ -1,0 +1,10 @@
+{
+  "started_at": "2026-12-01T14:58:43.722907+00:00",
+  "purpose": "One explicitly requested synthetic hosted-availability probe before regression",
+  "requested_model": "gpt-6.1-sol",
+  "outcome": "unavailable",
+  "error_type": "ProviderError",
+  "error_code": "proxy_error",
+  "diagnostic": "Copilot request failed.",
+  "finished_at": "2026-12-01T14:58:50.246921+00:00"
+}

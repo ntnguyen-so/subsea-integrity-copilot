@@ -1,0 +1,345 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>From a pressure reading to an alert</title><style>
+  @page { size: A4; margin: 18mm 16mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: #172b4d; background: white; overflow-wrap: anywhere;
+    font: 10.4pt/1.5 "Segoe UI", Arial, sans-serif; }
+  main { max-width: 178mm; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 26pt; line-height: 1.2; color: #123952; margin: 0 0 16pt; }
+  h2 { font-size: 17pt; line-height: 1.25; color: #075e55;
+    border-bottom: 1px solid #b9d1cf; padding-bottom: 5pt; margin-top: 23pt; }
+  h3 { font-size: 13pt; color: #123952; margin-top: 17pt; }
+  h1, h2, h3, h4 { break-after: avoid; }
+  p { margin: 7pt 0; orphans: 3; widows: 3; }
+  a { color: #155e9b; text-decoration: none; overflow-wrap: anywhere; }
+  blockquote { margin: 12pt 0; padding: 5pt 12pt; border-left: 4px solid #08765f; }
+  ul, ol { padding-left: 20pt; }
+  li { margin: 3pt 0; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f0f4f8;
+    border: 1px solid #d5dfe8; border-radius: 5pt; padding: 10pt;
+    font: 8.6pt/1.5 Consolas, "Courier New", monospace; }
+  code { font: 0.88em Consolas, "Courier New", monospace; }
+  table { width: 100%; border-collapse: collapse; font-size: 9pt; margin: 11pt 0; }
+  th, td { padding: 6pt; border-bottom: 1px solid #ccd9e2; text-align: left;
+    vertical-align: top; overflow-wrap: anywhere; }
+  th { background: #e8f1f5; }
+  tr { break-inside: avoid; }
+  thead { display: table-header-group; }
+  figure { margin: 14pt 0; text-align: center; break-inside: avoid; }
+  figure svg, img { display: block; width: 100%; height: auto; max-height: 155mm; }
+  figcaption, .edition-nav { color: #4b6172; font-size: 9pt; }
+  .edition-nav { border-bottom: 1px solid #ccd9e2; padding-bottom: 8pt; margin-bottom: 18pt; }
+  @media screen and (max-width: 600px) {
+    body { font-size: 10pt; }
+    h1 { font-size: 22pt; }
+    table { display: block; overflow-x: auto; }
+    figure { overflow-x: auto; }
+    .diagram svg { min-width: 600px; }
+  }
+  @media print {
+    main { padding: 0; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
+</style></head><body><main>
+<nav class="edition-nav">Subsea Lens · <a href="S7_SENSOR_DEEP_DIVE.pdf">PDF</a>
+ · <a href="https://github.com/ntnguyen-so/subsea-integrity-copilot">Project</a></nav>
+<h1 id="from-a-pressure-reading-to-an-alert">From a pressure reading to an alert</h1>
+<p>I built the measurement pipeline to keep the units, arrival time and normal
+reference behind each alert visible. This reference follows S7, seed 2026,
+window <code>[50,110)</code>, assessed at source clock 115 seconds.</p>
+<p><a href="S7_AGENT_INVESTIGATION_DEEP_DIVE.html">S7 investigation</a> ·
+<a href="S7_SENSOR_DEEP_DIVE.html">HTML</a> · <a href="S7_SENSOR_DEEP_DIVE.pdf">PDF</a></p>
+<h2 id="the-network-and-reference">The network and reference</h2>
+<p>S7 has seven 1600 m sections, eight stations per section and two pressure
+instruments per station: 112 instruments across 11.2 km. Stations lie at
+100, 300, 500, 700, 900, 1100, 1300 and 1500 m. <code>P5-ST4-A</code> means section P5,
+station 4 at 700 m, instrument A.</p>
+<p>P1 connects to P2/P3; P2 connects to P4/P5; P3 connects to P6/P7. A/B pairs
+share a gateway, and multiple stations can share that measurement path.
+Coordinates are local metres; chainage is distance along a section from its start.</p>
+<p>The generator creates 60 baseline readings per instrument at seconds -60
+through -1, separately from replay at second 0 onward. Epoch is
+<code>2026-01-01T00:00:00Z</code>. Replay never updates this fixed reference.
+“Normal” is the synthetic input's declaration; field use would need an
+independently verified reference and an operating-regime/retraining policy.</p>
+<p>The simulator's nominal pressure in bar is:</p>
+<pre><code class="language-text">80 - 0.001 * chainage_m - (0.8 outside P1, otherwise 0)
+   + Gaussian noise + 0.02 * sin(second / 18)
+</code></pre>
+<p>Noise standard deviation is <code>0.04 * noise_multiplier</code>, with a seeded multiplier
+between 0.8 and 1.25. For <code>P5-ST4-A</code>, the nominal center before noise is 78.5 bar.
+These are illustrative signal recipes rather than a calibrated hydraulic model.</p>
+<h2 id="normalize-before-scoring">Normalize before scoring</h2>
+<p>Raw messages retain sensor/channel identity, value, unit, observation time,
+arrival time and original source. Named timezones become UTC. Pressure becomes bar:</p>
+<table>
+<thead>
+<tr>
+<th>Incoming unit</th>
+<th style="text-align:right">Multiply by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>bar</td>
+<td style="text-align:right">1</td>
+</tr>
+<tr>
+<td>kPa</td>
+<td style="text-align:right">0.01</td>
+</tr>
+<tr>
+<td>MPa</td>
+<td style="text-align:right">10</td>
+</tr>
+<tr>
+<td>Pa</td>
+<td style="text-align:right">0.00001</td>
+</tr>
+</tbody>
+</table>
+<p><code>P5-ST4-A</code> at +92 s arrives as <code>7814.290318 kPa</code>, or <code>78.142903 bar</code>.
+The original payload and transformations remain auditable.</p>
+<table>
+<thead>
+<tr>
+<th>Validity</th>
+<th>Treatment</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>usable</code></td>
+<td>Numeric pressure accepted for scoring when a baseline exists</td>
+</tr>
+<tr>
+<td><code>missing</code></td>
+<td>Absent value or recognized sentinel; contributes no usable observation</td>
+</tr>
+<tr>
+<td><code>malformed</code></td>
+<td>Invalid payload, timestamp, unit or sensor/channel</td>
+</tr>
+<tr>
+<td><code>impossible</code></td>
+<td>Outside the declared 0–250 bar validation range</td>
+</tr>
+<tr>
+<td><code>conflicted</code></td>
+<td>Contradictory payloads for the same source identity</td>
+</tr>
+</tbody>
+</table>
+<p>Recognized missing values include <code>None</code>, numeric/string <code>-9999</code>, <code>"null"</code> and
+<code>"n/a"</code>. Exact duplicates are ignored; conflicting versions quarantine the
+previously accepted version too. Usable pressure may still be anomalous:
+77 bar can pass physical validation while differing greatly from its reference.</p>
+<h2 id="calculate-the-anomaly-score">Calculate the anomaly score</h2>
+<p>For each instrument's usable baseline values:</p>
+<pre><code class="language-text">center = median(baseline)
+MAD = median(abs(value - center))
+scale = max(1.4826 * MAD, 0.04 bar)
+score = (current_pressure - center) / scale
+anomalous = abs(score) &gt;= 5
+</code></pre>
+<p><code>1.4826</code> is approximately <code>1 / 0.67449</code>: for Gaussian observations, the median
+absolute distance from the center is about <code>0.67449 * standard_deviation</code>.
+The multiplier puts MAD on a comparable scale. The 0.04 bar floor is a chosen
+demo policy, preventing nearly constant baselines from creating tiny thresholds.
+It needs calibration against real resolution, variability and false/missed alerts.</p>
+<p>For <code>P5-ST4-A</code>, the fitted center is <code>78.48589872544227 bar</code>,
+MAD is about <code>0.031118 bar</code>, and scale is <code>0.04613534888082826 bar</code>.
+Its anomaly band is approximately <code>[78.255222,78.716575] bar</code>.
+The +92 s reading has score -7.43 and remains usable.</p>
+<p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI5MDAiIGhlaWdodD0iNDIwIiB2aWV3Qm94PSIwIDAgOTAwIDQyMCIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsbGVkYnk9InRpdGxlIGRlc2NyaXB0aW9uIj4KICA8dGl0bGUgaWQ9InRpdGxlIj5TNyBzZWVkIDIwMjY6IFA1LVNUNC1BIHByZXNzdXJlIHZlcnN1cyBpdHMgZml4ZWQgYmFzZWxpbmUgYmFuZDwvdGl0bGU+CiAgPGRlc2MgaWQ9ImRlc2NyaXB0aW9uIj5TZWxlY3RlZCBhY3R1YWwgcmVhZGluZ3MgZnJvbSBzZWNvbmRzIDg5IHRocm91Z2ggMTA5LiBQcmVzc3VyZSBpcyA3OC40NTYyNjgsIDc4LjQ5OTQwOSwgNzguMzQ1NTgzLCA3OC4xNDI5MDMsIDc4LjAyMzAyMiwgNzcuNDg4NTQ4LCBhbmQgNzcuMTkxODUwIGJhciBhdCBzZWNvbmRzIDg5LCA5MCwgOTEsIDkyLCA5MywgMTAwLCBhbmQgMTA5LiBUaGUgZml4ZWQgbG93ZXIgdGhyZXNob2xkIGlzIDc4LjI1NTIyMiBiYXIsIHRoZSBjZW50ZXIgaXMgNzguNDg1ODk5IGJhciwgYW5kIHRoZSB1cHBlciB0aHJlc2hvbGQgaXMgNzguNzE2NTc1IGJhci4gVGhlIGZpcnN0IGFub21hbG91cyByZWFkaW5nIGlzIGF0IHNlY29uZCA5Mi48L2Rlc2M+CiAgPHJlY3Qgd2lkdGg9IjkwMCIgaGVpZ2h0PSI0MjAiIHJ4PSIxMiIgZmlsbD0iI2ZmZmZmZiIvPgogIDxnIGZvbnQtZmFtaWx5PSJBcmlhbCwgSGVsdmV0aWNhLCBzYW5zLXNlcmlmIiBmaWxsPSIjMTcyYjRkIj4KICAgIDx0ZXh0IHg9IjMyIiB5PSIzMyIgZm9udC1zaXplPSIyMSIgZm9udC13ZWlnaHQ9IjcwMCI+T25lIHNlbnNvcjogbm9ybWFsIHJlZmVyZW5jZSBzdGF5cyBmaXhlZCBhcyBwcmVzc3VyZSBmYWxsczwvdGV4dD4KICAgIDx0ZXh0IHg9IjMyIiB5PSI1NyIgZm9udC1zaXplPSIxNCI+UDUtU1Q0LUEgfCBTNyB8IHNlZWQgMjAyNiB8IHNlbGVjdGVkIGFjdHVhbCBzYW1wbGVzLCBqb2luZWQgZm9yIHJlYWRhYmlsaXR5PC90ZXh0PgogICAgPHJlY3QgeD0iODUiIHk9IjkyLjM0OCIgd2lkdGg9IjY1MCIgaGVpZ2h0PSI3My44MTYiIGZpbGw9IiNlMWYzZWIiLz4KICAgIDxnIHN0cm9rZT0iI2RjZTNlYiIgc3Ryb2tlLXdpZHRoPSIxIj4KICAgICAgPHBhdGggZD0iTTg1IDk1SDczNSBNODUgMTc1SDczNSBNODUgMjU1SDczNSBNODUgMzM1SDczNSIvPgogICAgPC9nPgogICAgPGcgZm9udC1zaXplPSIxMiIgdGV4dC1hbmNob3I9ImVuZCI+CiAgICAgIDx0ZXh0IHg9Ijc1IiB5PSI5OSI+NzguNzwvdGV4dD4KICAgICAgPHRleHQgeD0iNzUiIHk9IjE3OSI+NzguMjwvdGV4dD4KICAgICAgPHRleHQgeD0iNzUiIHk9IjI1OSI+NzcuNzwvdGV4dD4KICAgICAgPHRleHQgeD0iNzUiIHk9IjMzOSI+NzcuMjwvdGV4dD4KICAgIDwvZz4KICAgIDx0ZXh0IHg9IjI5IiB5PSIyMjgiIGZvbnQtc2l6ZT0iMTMiIHRyYW5zZm9ybT0icm90YXRlKC05MCAyOSAyMjgpIj5QcmVzc3VyZSAoYmFyKTwvdGV4dD4KICAgIDxwYXRoIGQ9Ik04NSA5Mi4zNDhINzM1IE04NSAxNjYuMTY0SDczNSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjYTIzYjAwIiBzdHJva2Utd2lkdGg9IjEuNSIgc3Ryb2tlLWRhc2hhcnJheT0iNyA1Ii8+CiAgICA8cGF0aCBkPSJNODUgMTI5LjI1Nkg3MzUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzEzNzQ1NSIgc3Ryb2tlLXdpZHRoPSIxLjUiIHN0cm9rZS1kYXNoYXJyYXk9IjMgNCIvPgogICAgPGcgZm9udC1zaXplPSIxMiI+CiAgICAgIDx0ZXh0IHg9Ijc0NSIgeT0iOTYiPlVwcGVyOiA3OC43MTY1NzU8L3RleHQ+CiAgICAgIDx0ZXh0IHg9Ijc0NSIgeT0iMTMzIj5DZW50ZXI6IDc4LjQ4NTg5OTwvdGV4dD4KICAgICAgPHRleHQgeD0iNzQ1IiB5PSIxNzAiPkxvd2VyOiA3OC4yNTUyMjI8L3RleHQ+CiAgICA8L2c+CiAgICA8cGF0aCBkPSJNODUgODBWMzUwSDczNSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNTI2NDdhIiBzdHJva2Utd2lkdGg9IjEuNSIvPgogICAgPHBvbHlsaW5lIHBvaW50cz0iODUsMTMzLjk5NyAxMTcuNSwxMjcuMDk1IDE1MCwxNTEuNzA3IDE4Mi41LDE4NC4xMzYgMjE1LDIwMy4zMTYgNDQyLjUsMjg4LjgzMiA3MzUsMzM2LjMwNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMjg1ZGE4IiBzdHJva2Utd2lkdGg9IjIuNSIvPgogICAgPGcgZmlsbD0iIzI4NWRhOCIgc3Ryb2tlPSIjZmZmZmZmIiBzdHJva2Utd2lkdGg9IjEuNSI+CiAgICAgIDxjaXJjbGUgY3g9Ijg1IiBjeT0iMTMzLjk5NyIgcj0iNSIvPgogICAgICA8Y2lyY2xlIGN4PSIxMTcuNSIgY3k9IjEyNy4wOTUiIHI9IjUiLz4KICAgICAgPGNpcmNsZSBjeD0iMTUwIiBjeT0iMTUxLjcwNyIgcj0iNSIvPgogICAgPC9nPgogICAgPGcgZmlsbD0iI2IzMzMyNCIgc3Ryb2tlPSIjZmZmZmZmIiBzdHJva2Utd2lkdGg9IjEuNSI+CiAgICAgIDxjaXJjbGUgY3g9IjE4Mi41IiBjeT0iMTg0LjEzNiIgcj0iNiIvPgogICAgICA8Y2lyY2xlIGN4PSIyMTUiIGN5PSIyMDMuMzE2IiByPSI2Ii8+CiAgICAgIDxjaXJjbGUgY3g9IjQ0Mi41IiBjeT0iMjg4LjgzMiIgcj0iNiIvPgogICAgICA8Y2lyY2xlIGN4PSI3MzUiIGN5PSIzMzYuMzA0IiByPSI2Ii8+CiAgICA8L2c+CiAgICA8cGF0aCBkPSJNMTkxIDE4NUwyNjAgMTkwSDMzMCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjYjMzMzI0IiBzdHJva2Utd2lkdGg9IjEuMyIvPgogICAgPHRleHQgeD0iMzQwIiB5PSIxOTQiIGZvbnQtc2l6ZT0iMTMiIGZpbGw9IiM5ZDI1MWIiPis5MiBzOiA3OC4xNDI5MDMgYmFyPC90ZXh0PgogICAgPHRleHQgeD0iMzQwIiB5PSIyMTIiIGZvbnQtc2l6ZT0iMTMiIGZpbGw9IiM5ZDI1MWIiPnNjb3JlIC03LjQzOiBmaXJzdCB0aHJlc2hvbGQgY3Jvc3Npbmc8L3RleHQ+CiAgICA8ZyBmb250LXNpemU9IjEyIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj4KICAgICAgPHRleHQgeD0iODUiIHk9IjM2OSI+ODk8L3RleHQ+CiAgICAgIDx0ZXh0IHg9IjE4Mi41IiB5PSIzNjkiPjkyPC90ZXh0PgogICAgICA8dGV4dCB4PSI0NDIuNSIgeT0iMzY5Ij4xMDA8L3RleHQ+CiAgICAgIDx0ZXh0IHg9IjczNSIgeT0iMzY5Ij4xMDk8L3RleHQ+CiAgICAgIDx0ZXh0IHg9IjQxMCIgeT0iMzk0IiBmb250LXNpemU9IjEzIj5SZXBsYXkgdGltZSAoc2Vjb25kcyBhZnRlciBlcG9jaCk8L3RleHQ+CiAgICA8L2c+CiAgPC9nPgo8L3N2Zz4K" alt="Selected actual pressure readings and the fixed reference band"></p>
+<table>
+<thead>
+<tr>
+<th>Replay second</th>
+<th style="text-align:right">Pressure, bar</th>
+<th style="text-align:right">Score</th>
+<th>Anomalous</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>89</td>
+<td style="text-align:right">78.456268</td>
+<td style="text-align:right">-0.64</td>
+<td>No</td>
+</tr>
+<tr>
+<td>90</td>
+<td style="text-align:right">78.499409</td>
+<td style="text-align:right">+0.29</td>
+<td>No</td>
+</tr>
+<tr>
+<td>91</td>
+<td style="text-align:right">78.345583</td>
+<td style="text-align:right">-3.04</td>
+<td>No</td>
+</tr>
+<tr>
+<td>92</td>
+<td style="text-align:right">78.142903</td>
+<td style="text-align:right">-7.43</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>100</td>
+<td style="text-align:right">77.488548</td>
+<td style="text-align:right">-21.62</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>109</td>
+<td style="text-align:right">77.191850</td>
+<td style="text-align:right">-28.05</td>
+<td>Yes</td>
+</tr>
+</tbody>
+</table>
+<p>The simulated disturbance starts at +90 s, but this instrument first crosses
+the threshold at +92 s. Scores are signed departures, with no probability or
+field-validated false-alarm guarantee attached.</p>
+<h2 id="count-usable-and-missing-observations">Count usable and missing observations</h2>
+<p>The default 60-second window advances every 5 seconds. <code>[50,110)</code> includes
+integer seconds 50 through 109; overlapping windows reuse some observations.</p>
+<pre><code class="language-text">expected = ceil(window_seconds / sample_interval_seconds) = 60
+missing = max(0, expected - distinct_usable_timestamps)
+</code></pre>
+<p>Counts use distinct event timestamps. This aggregate coverage rule assumes the
+demo's regular sampling; irregular field streams need an appropriate policy.
+Missing data means unknown pressure.</p>
+<p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI5MDAiIGhlaWdodD0iMzcwIiB2aWV3Qm94PSIwIDAgOTAwIDM3MCIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsbGVkYnk9InRpdGxlIGRlc2NyaXB0aW9uIj4KICA8dGl0bGUgaWQ9InRpdGxlIj5TNyBzYW1wbGUgY292ZXJhZ2U6IGV4cGVjdGVkLCByZWNlaXZlZCwgYW5kIHVzYWJsZSBhcmUgZGlmZmVyZW50IGNvdW50czwvdGl0bGU+CiAgPGRlc2MgaWQ9ImRlc2NyaXB0aW9uIj5Gb3Igd2luZG93IFs1MCwgMTEwKSwgUDUtU1Q0LUEgaGFzIDYwIGV4cGVjdGVkLCA2MCByZWNlaXZlZCwgYW5kIDYwIHVzYWJsZSB0aW1lc3RhbXBzLCB3aXRoIHplcm8gbWlzc2luZy4gUDMtU1Q1LUIgaGFzIDYwIGV4cGVjdGVkLCA1MyByZWNlaXZlZCwgYW5kIDUzIHVzYWJsZSB0aW1lc3RhbXBzLCB3aXRoIHNldmVuIG1pc3NpbmcuIFA0LVNUOC1BIGhhcyA2MCBleHBlY3RlZCwgNjAgcmVjZWl2ZWQsIGFuZCA1NCB1c2FibGUgdGltZXN0YW1wcywgd2l0aCBzaXggbWlzc2luZy48L2Rlc2M+CiAgPHJlY3Qgd2lkdGg9IjkwMCIgaGVpZ2h0PSIzNzAiIHJ4PSIxMiIgZmlsbD0iI2ZmZmZmZiIvPgogIDxnIGZvbnQtZmFtaWx5PSJBcmlhbCwgSGVsdmV0aWNhLCBzYW5zLXNlcmlmIiBmaWxsPSIjMTcyYjRkIj4KICAgIDx0ZXh0IHg9IjMyIiB5PSIzMyIgZm9udC1zaXplPSIyMSIgZm9udC13ZWlnaHQ9IjcwMCI+UmVjZWl2aW5nIGEgbWVzc2FnZSBkb2VzIG5vdCBndWFyYW50ZWUgYSB1c2FibGUgcmVhZGluZzwvdGV4dD4KICAgIDx0ZXh0IHg9IjMyIiB5PSI1NyIgZm9udC1zaXplPSIxNCI+UzcgfCBzZWVkIDIwMjYgfCB3aW5kb3cgWzUwLCAxMTApIHNlY29uZHMgfCBhc3Nlc3NlZCBhdCBzb3VyY2UgY2xvY2sgMTE1PC90ZXh0PgogICAgPGcgZm9udC1zaXplPSIxMiI+CiAgICAgIDxyZWN0IHg9IjU0NSIgeT0iNzQiIHdpZHRoPSIxNCIgaGVpZ2h0PSIxNCIgZmlsbD0iIzcxODA5NiIvPgogICAgICA8dGV4dCB4PSI1NjUiIHk9Ijg2Ij5FeHBlY3RlZDwvdGV4dD4KICAgICAgPHJlY3QgeD0iNjUwIiB5PSI3NCIgd2lkdGg9IjE0IiBoZWlnaHQ9IjE0IiBmaWxsPSIjMjg1ZGE4Ii8+CiAgICAgIDx0ZXh0IHg9IjY3MCIgeT0iODYiPlJlY2VpdmVkPC90ZXh0PgogICAgICA8cmVjdCB4PSI3NTUiIHk9Ijc0IiB3aWR0aD0iMTQiIGhlaWdodD0iMTQiIGZpbGw9IiMxMzc0NTUiLz4KICAgICAgPHRleHQgeD0iNzc1IiB5PSI4NiI+VXNhYmxlPC90ZXh0PgogICAgPC9nPgogICAgPGcgc3Ryb2tlPSIjZGNlM2ViIiBzdHJva2Utd2lkdGg9IjEiPgogICAgICA8cGF0aCBkPSJNODUgMTA4SDgzNSBNODUgMTcySDgzNSBNODUgMjM2SDgzNSBNODUgMzAwSDgzNSIvPgogICAgPC9nPgogICAgPGcgZm9udC1zaXplPSIxMiIgdGV4dC1hbmNob3I9ImVuZCI+CiAgICAgIDx0ZXh0IHg9Ijc1IiB5PSIxMTIiPjYwPC90ZXh0PgogICAgICA8dGV4dCB4PSI3NSIgeT0iMTc2Ij40MDwvdGV4dD4KICAgICAgPHRleHQgeD0iNzUiIHk9IjI0MCI+MjA8L3RleHQ+CiAgICAgIDx0ZXh0IHg9Ijc1IiB5PSIzMDQiPjA8L3RleHQ+CiAgICA8L2c+CiAgICA8dGV4dCB4PSIyOSIgeT0iMjMyIiBmb250LXNpemU9IjEzIiB0cmFuc2Zvcm09InJvdGF0ZSgtOTAgMjkgMjMyKSI+RGlzdGluY3QgdGltZXN0YW1wczwvdGV4dD4KICAgIDxnIGZpbGw9IiM3MTgwOTYiPgogICAgICA8cmVjdCB4PSIxNDUiIHk9IjEwOCIgd2lkdGg9IjMyIiBoZWlnaHQ9IjE5MiIvPgogICAgICA8cmVjdCB4PSI0MDUiIHk9IjEwOCIgd2lkdGg9IjMyIiBoZWlnaHQ9IjE5MiIvPgogICAgICA8cmVjdCB4PSI2NjUiIHk9IjEwOCIgd2lkdGg9IjMyIiBoZWlnaHQ9IjE5MiIvPgogICAgPC9nPgogICAgPGcgZmlsbD0iIzI4NWRhOCI+CiAgICAgIDxyZWN0IHg9IjE4NSIgeT0iMTA4IiB3aWR0aD0iMzIiIGhlaWdodD0iMTkyIi8+CiAgICAgIDxyZWN0IHg9IjQ0NSIgeT0iMTMwLjQiIHdpZHRoPSIzMiIgaGVpZ2h0PSIxNjkuNiIvPgogICAgICA8cmVjdCB4PSI3MDUiIHk9IjEwOCIgd2lkdGg9IjMyIiBoZWlnaHQ9IjE5MiIvPgogICAgPC9nPgogICAgPGcgZmlsbD0iIzEzNzQ1NSI+CiAgICAgIDxyZWN0IHg9IjIyNSIgeT0iMTA4IiB3aWR0aD0iMzIiIGhlaWdodD0iMTkyIi8+CiAgICAgIDxyZWN0IHg9IjQ4NSIgeT0iMTMwLjQiIHdpZHRoPSIzMiIgaGVpZ2h0PSIxNjkuNiIvPgogICAgICA8cmVjdCB4PSI3NDUiIHk9IjEyNy4yIiB3aWR0aD0iMzIiIGhlaWdodD0iMTcyLjgiLz4KICAgIDwvZz4KICAgIDxnIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZvbnQtc2l6ZT0iMTIiPgogICAgICA8dGV4dCB4PSIxNjEiIHk9IjEwMSI+NjA8L3RleHQ+CiAgICAgIDx0ZXh0IHg9IjIwMSIgeT0iMTAxIj42MDwvdGV4dD4KICAgICAgPHRleHQgeD0iMjQxIiB5PSIxMDEiPjYwPC90ZXh0PgogICAgICA8dGV4dCB4PSI0MjEiIHk9IjEwMSI+NjA8L3RleHQ+CiAgICAgIDx0ZXh0IHg9IjQ2MSIgeT0iMTIzIj41MzwvdGV4dD4KICAgICAgPHRleHQgeD0iNTAxIiB5PSIxMjMiPjUzPC90ZXh0PgogICAgICA8dGV4dCB4PSI2ODEiIHk9IjEwMSI+NjA8L3RleHQ+CiAgICAgIDx0ZXh0IHg9IjcyMSIgeT0iMTAxIj42MDwvdGV4dD4KICAgICAgPHRleHQgeD0iNzYxIiB5PSIxMjAiPjU0PC90ZXh0PgogICAgICA8dGV4dCB4PSIyMDEiIHk9IjMyNCIgZm9udC1zaXplPSIxNCIgZm9udC13ZWlnaHQ9IjcwMCI+UDUtU1Q0LUE8L3RleHQ+CiAgICAgIDx0ZXh0IHg9IjQ2MSIgeT0iMzI0IiBmb250LXNpemU9IjE0IiBmb250LXdlaWdodD0iNzAwIj5QMy1TVDUtQjwvdGV4dD4KICAgICAgPHRleHQgeD0iNzIxIiB5PSIzMjQiIGZvbnQtc2l6ZT0iMTQiIGZvbnQtd2VpZ2h0PSI3MDAiPlA0LVNUOC1BPC90ZXh0PgogICAgICA8dGV4dCB4PSIyMDEiIHk9IjM0NiI+MCBtaXNzaW5nPC90ZXh0PgogICAgICA8dGV4dCB4PSI0NjEiIHk9IjM0NiI+NyBtaXNzaW5nOiBubyBtZXNzYWdlczwvdGV4dD4KICAgICAgPHRleHQgeD0iNzIxIiB5PSIzNDYiPjYgbWlzc2luZzogbnVsbCAvIHNlbnRpbmVsIHZhbHVlczwvdGV4dD4KICAgIDwvZz4KICAgIDxwYXRoIGQ9Ik04NSA5OFYzMDBIODM1IiBmaWxsPSJub25lIiBzdHJva2U9IiM1MjY0N2EiIHN0cm9rZS13aWR0aD0iMS41Ii8+CiAgPC9nPgo8L3N2Zz4K" alt="Expected, received and usable observations for three S7 instruments"></p>
+<table>
+<thead>
+<tr>
+<th>Instrument</th>
+<th style="text-align:right">Expected</th>
+<th style="text-align:right">Received</th>
+<th style="text-align:right">Usable</th>
+<th style="text-align:right">Missing</th>
+<th style="text-align:right">Anomalous</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P5-ST4-A</td>
+<td style="text-align:right">60</td>
+<td style="text-align:right">60</td>
+<td style="text-align:right">60</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">18</td>
+</tr>
+<tr>
+<td>P3-ST5-B</td>
+<td style="text-align:right">60</td>
+<td style="text-align:right">53</td>
+<td style="text-align:right">53</td>
+<td style="text-align:right">7</td>
+<td style="text-align:right">0</td>
+</tr>
+<tr>
+<td>P4-ST8-A</td>
+<td style="text-align:right">60</td>
+<td style="text-align:right">60</td>
+<td style="text-align:right">54</td>
+<td style="text-align:right">6</td>
+<td style="text-align:right">0</td>
+</tr>
+</tbody>
+</table>
+<p><code>P3-ST5-B</code> sends no message at 90, 93, 96, 99, 102, 105 and 108.
+<code>P4-ST8-A</code> sends missing sentinels at 92, 96, 100, 104 and 108, plus a generated
+null at 51. Received and usable therefore answer different questions.
+Malformed, impossible and conflicted records are also counted as
+<code>hard_excluded</code>; missing already reflects their lack of usable timestamps.</p>
+<p>For <code>P5-ST4-A</code>, anomalous seconds 92–109 form an 18-second run <code>[92,110)</code>.
+The window's maximum absolute score is 28.048974, with zero isolated spikes.
+Generic persistence counts either direction; directional runs are calculated
+separately.</p>
+<h2 id="keep-clocks-and-thresholds-separate">Keep clocks and thresholds separate</h2>
+<p>A record belongs to a window by <code>observed_at</code> and becomes available only after
+<code>received_at</code>. With five seconds of allowed lateness, <code>watermark = source_clock - 5</code>.
+At clock 115, the window ending at 110 can complete. A later arrival can revise
+a recent window within the default 120-second horizon relative to the watermark.
+The original evidence stays immutable.</p>
+<p>Warm-up applies before a full window, before endpoint plus lateness, or without
+enough baseline data. The first complete window is normally eligible at
+endpoint 60/source clock 65. An unassessed instrument has no health verdict.</p>
+<table>
+<thead>
+<tr>
+<th>Mechanism</th>
+<th>Default condition</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Sample anomaly</td>
+<td><code>abs(score) &gt;= 5</code></td>
+</tr>
+<tr>
+<td>Dashboard anomaly flag</td>
+<td><code>anomaly_count &gt; 0</code></td>
+</tr>
+<tr>
+<td>Dashboard missing/invalid flag</td>
+<td><code>missing &gt; 0 or hard_excluded &gt; 0</code></td>
+</tr>
+<tr>
+<td>Separate monitoring missing-data signal</td>
+<td><code>missing &gt; expected * 0.1</code></td>
+</tr>
+<tr>
+<td>Sustained-pattern analysis</td>
+<td>15 seconds of persistence</td>
+</tr>
+<tr>
+<td>Legacy deterministic instrument participation</td>
+<td>At least 60% usable coverage</td>
+</tr>
+</tbody>
+</table>
+<p>Six missing readings out of 60 trigger the dashboard flag but do not exceed
+10%; seven do. An instrument can carry both anomaly and missing flags.
+<code>QualityReport.status == NORMAL</code> describes its coverage/degradation rules,
+rather than guaranteeing normal pressure.</p>
+<h2 id="what-screening-leaves-unresolved">What screening leaves unresolved</h2>
+<p>S7 combines a P2 operating rise, a P7 gateway offset, a P5 pressure-loss pattern,
+individual drift/spikes/stuck readings and missing data. Correlated instruments
+can share an error. Quiet numerical alerts also cannot establish the absence
+of a smaller or masked physical event.</p>
+<p>Fresh measurement-only investigations compare these possibilities with
+readings and records. Historical <code>event.assess</code>/<code>location.fit</code> helpers have
+their own gates on legacy deterministic paths. They are separate from the
+current model's cause and inspection reasoning.</p>
+<h2 id="reproduce-without-a-server-or-model">Reproduce without a server or model</h2>
+<p>Run in PowerShell from the repository root with project dependencies installed:</p>
+<pre><code class="language-powershell">@'
+from subsea_copilot.diagnostics import analyze_window
+from subsea_copilot.ingest import normalize_records
+from subsea_copilot.synthetic import generate_scenario
+
+source = generate_scenario("S7", seed=2026, duration_seconds=115)
+snapshot = analyze_window(
+    source.pack,
+    normalize_records(source.baseline, source.pack),
+    normalize_records(source.records, source.pack),
+    "s7-measurements", 110, 115, source.epoch, screening_only=True,
+)
+for finding in snapshot.quality.findings:
+    if finding.sensor_id in {"P5-ST4-A", "P3-ST5-B", "P4-ST8-A"}:
+        print(finding)
+'@ | uv run --no-sync python -
+</code></pre>
+<p>Read <a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/src/subsea_copilot/ingest.py">ingestion</a>,
+<a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/src/subsea_copilot/anomaly.py">anomaly scoring</a>,
+<a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/src/subsea_copilot/diagnostics.py">window analysis</a> and
+<a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/src/subsea_copilot/monitoring.py">monitor scheduling</a> to follow the path.
+The <a href="S7_AGENT_INVESTIGATION_DEEP_DIVE.html">next case study</a> uses a later window,
+<code>[60,120)</code>. Its final-five-second pressures should be compared within that window.</p>
+</main></body></html>

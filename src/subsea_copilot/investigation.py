@@ -27,7 +27,9 @@ def history_reference_ids(receipts: list[dict[str, Any]]) -> dict[str, list[str]
     """Expose exact read identities, not inferred relevance or causal decisions."""
     reads = [receipt for receipt in receipts if not receipt.get("error")]
     documents = {
-        document["id"]: document for receipt in reads if receipt["name"] == "history.read"
+        document["id"]: document
+        for receipt in reads
+        if receipt["name"] == "history.read"
         for document in (receipt.get("result") or {}).get("documents", [])
     }
     return {
@@ -81,10 +83,12 @@ def validate_investigation(
             raise ValidationError("history_citations", "Duplicate historical references.")
     if any(i not in documents or not documents[i]["admissible"] for i in review.document_ids):
         raise ValidationError(
-            "history_citations", "Cite only fully read, current approved records.",
+            "history_citations",
+            "Cite only fully read, current approved records.",
             details={
                 "invalid_document_ids": [
-                    identifier for identifier in review.document_ids
+                    identifier
+                    for identifier in review.document_ids
                     if identifier not in documents or not documents[identifier]["admissible"]
                 ],
                 "allowed_document_ids": [*history_reference_ids(receipts)["document_ids"]],

@@ -35,10 +35,11 @@ export function inspectionReportMatches(detail: TaskDetail, window: WindowSnapsh
   const { task, casefile: file } = detail;
   return Boolean(file && task.parent_id === null && task.role === "operator_response"
     && ["SUCCEEDED", "ABSTAINED"].includes(task.state) && task.result && task.answer
-    && task.state === file.state && file.task_id === task.id
+    && task.state === file.state && task.mode === file.mode && file.task_id === task.id
     && task.snapshot_id === window.id && file.snapshot_id === window.id
     && task.site_id === window.site_id && task.generation_id === window.generation_id && file.generation_id === window.generation_id
     && file.input_hash === window.input_hash && file.pack_version === window.pack_version
+    && file.window_start === window.window_start && file.window_end === window.window_end
     && file.baseline_version === window.baseline_version && file.parameter_version === window.parameter_version);
 }
 

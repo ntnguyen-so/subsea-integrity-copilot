@@ -1,0 +1,347 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Why S7 needs more than a red dot</title><style>
+  @page { size: A4; margin: 18mm 16mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: #172b4d; background: white; overflow-wrap: anywhere;
+    font: 10.4pt/1.5 "Segoe UI", Arial, sans-serif; }
+  main { max-width: 178mm; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 26pt; line-height: 1.2; color: #123952; margin: 0 0 16pt; }
+  h2 { font-size: 17pt; line-height: 1.25; color: #075e55;
+    border-bottom: 1px solid #b9d1cf; padding-bottom: 5pt; margin-top: 23pt; }
+  h3 { font-size: 13pt; color: #123952; margin-top: 17pt; }
+  h1, h2, h3, h4 { break-after: avoid; }
+  p { margin: 7pt 0; orphans: 3; widows: 3; }
+  a { color: #155e9b; text-decoration: none; overflow-wrap: anywhere; }
+  blockquote { margin: 12pt 0; padding: 5pt 12pt; border-left: 4px solid #08765f; }
+  ul, ol { padding-left: 20pt; }
+  li { margin: 3pt 0; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f0f4f8;
+    border: 1px solid #d5dfe8; border-radius: 5pt; padding: 10pt;
+    font: 8.6pt/1.5 Consolas, "Courier New", monospace; }
+  code { font: 0.88em Consolas, "Courier New", monospace; }
+  table { width: 100%; border-collapse: collapse; font-size: 9pt; margin: 11pt 0; }
+  th, td { padding: 6pt; border-bottom: 1px solid #ccd9e2; text-align: left;
+    vertical-align: top; overflow-wrap: anywhere; }
+  th { background: #e8f1f5; }
+  tr { break-inside: avoid; }
+  thead { display: table-header-group; }
+  figure { margin: 14pt 0; text-align: center; break-inside: avoid; }
+  figure svg, img { display: block; width: 100%; height: auto; max-height: 155mm; }
+  figcaption, .edition-nav { color: #4b6172; font-size: 9pt; }
+  .edition-nav { border-bottom: 1px solid #ccd9e2; padding-bottom: 8pt; margin-bottom: 18pt; }
+  @media screen and (max-width: 600px) {
+    body { font-size: 10pt; }
+    h1 { font-size: 22pt; }
+    table { display: block; overflow-x: auto; }
+    figure { overflow-x: auto; }
+    .diagram svg { min-width: 600px; }
+  }
+  @media print {
+    main { padding: 0; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
+</style></head><body><main>
+<nav class="edition-nav">Subsea Lens · <a href="S7_AGENT_INVESTIGATION_DEEP_DIVE_VI.html">Tiếng Việt</a> · <a href="S7_AGENT_INVESTIGATION_DEEP_DIVE.pdf">PDF</a>
+ · <a href="https://github.com/ntnguyen-so/subsea-integrity-copilot">Project</a></nav>
+<h1 id="why-s7-needs-more-than-a-red-dot">Why S7 needs more than a red dot</h1>
+<p>I built Subsea Lens to help an engineer distinguish unusual pressure from a
+likely explanation. This saved example shows why: P2, P7 and P5 all have alerts,
+but their measurements and records point to different next checks.</p>
+<p><a href="S7_AGENT_INVESTIGATION_DEEP_DIVE.html">HTML</a> ·
+<a href="S7_AGENT_INVESTIGATION_DEEP_DIVE.pdf">PDF</a> ·
+<a href="S7_AGENT_INVESTIGATION_DEEP_DIVE_VI.html">Tiếng Việt</a></p>
+<h2 id="fix-the-case-before-comparing">Fix the case before comparing</h2>
+<p>S7 has seven 1600 m sections and 112 pressure instruments. This case uses seed
+2026, measurement window <code>[60,120)</code> and source clock 125. “Current pressure”
+below means the median usable value over <code>[115,120)</code>. The normal level is each
+instrument's separate baseline median.</p>
+<p>There are 6623 usable observations out of 6720 expected, about 98.56%.
+That is observation coverage; the saved health review is partial.
+The <a href="S7_SENSOR_DEEP_DIVE.html">measurement reference</a> explains screening using
+the earlier <code>[50,110)</code> window.</p>
+<p>Two saved reports use the same measurement hash but propose different inspection
+intervals:</p>
+<table>
+<thead>
+<tr>
+<th>Saved execution</th>
+<th>Root task</th>
+<th>P5 recommendation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/evidence/diagnosis-first-v2-S7-120.json">A: archived report</a></td>
+<td><code>95178929-c75b-5f84-9507-d9195a336311</code></td>
+<td>600–1000 m, using neighbor midpoints</td>
+</tr>
+<tr>
+<td><a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/evidence/s7-langfuse-trace-debug-summary.json">B: trace audit</a></td>
+<td><code>8801bed8-10f2-53c1-9c08-9e8ad1dcdc2e</code></td>
+<td>700–900 m, focusing on the strongest stations</td>
+</tr>
+</tbody>
+</table>
+<p>Both use input hash:</p>
+<pre><code class="language-text">ec4ffee81a413d9a78368b137bf29328b35704c34d76bb96a377dd4fe0177e00
+</code></pre>
+<p>The reports are historical development results, explained here without new
+inference. Equal measurements do not freeze model wording, follow-up reads or
+inspection proposals. Both intervals are proposed priorities for human review.</p>
+<h2 id="compare-the-records-with-the-readings">Compare the records with the readings</h2>
+<p>Operating history comes from the authored
+<a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/fixtures/synthetic/extended-operational-history.json">synthetic log</a>.
+The application loads it into database history; permitted tools discover
+records with <code>history.search</code> and open original bodies with <code>history.read</code>.
+<code>history.compare</code> calculates pressure comparisons.</p>
+<table>
+<thead>
+<tr>
+<th>Record</th>
+<th>What it says</th>
+<th>What to check</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OP-P2-EXTENDED-001</code></td>
+<td>P2 pressure-setting change at 90–145 s, about +0.4 bar</td>
+<td>Branch, timing, magnitude and availability</td>
+</tr>
+<tr>
+<td><code>MAINT-P7-GW-002</code></td>
+<td>Approved test on <code>gateway-P7-0</code>, about -0.75 bar</td>
+<td>Shared equipment and current revision; it supersedes <code>MAINT-P7-GW-001</code></td>
+</tr>
+<tr>
+<td><code>DRAFT-P5-EXTENDED-001</code></td>
+<td>Proposed P5 valve exercise</td>
+<td>Approval and evidence that it actually occurred</td>
+</tr>
+</tbody>
+</table>
+<p>The P2 record becomes available at second 100, so clock 125 can use it.
+Future records stay excluded. The log remains incomplete: an absent entry
+leaves uncertainty about operations.</p>
+<h2 id="p2-check-the-operating-explanation">P2: check the operating explanation</h2>
+<table>
+<thead>
+<tr>
+<th>Instrument</th>
+<th style="text-align:right">Normal, bar</th>
+<th style="text-align:right">Current, bar</th>
+<th style="text-align:right">Change</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P2-ST1-A</td>
+<td style="text-align:right">79.08</td>
+<td style="text-align:right">79.47</td>
+<td style="text-align:right">+0.39</td>
+</tr>
+<tr>
+<td>P2-ST1-B</td>
+<td style="text-align:right">79.09</td>
+<td style="text-align:right">79.52</td>
+<td style="text-align:right">+0.43</td>
+</tr>
+</tbody>
+</table>
+<p>The common upward change agrees with the record's +0.4 bar transition starting
+at 90 s. It supports an operating explanation for that pattern. P2-ST2-A's
+isolated spikes still need their own attention, and recovery at second 145
+lies beyond this window.</p>
+<h2 id="p7-check-the-shared-measurement-path">P7: check the shared measurement path</h2>
+<p>Odd stations 1/3/5/7 share <code>gateway-P7-0</code>; even stations use <code>gateway-P7-1</code>.
+Eight agreeing A/B instruments can therefore share one conversion error.</p>
+<table>
+<thead>
+<tr>
+<th>Instrument</th>
+<th>Gateway</th>
+<th style="text-align:right">Normal, bar</th>
+<th style="text-align:right">Current, bar</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P7-ST1-A</td>
+<td>0</td>
+<td style="text-align:right">79.09</td>
+<td style="text-align:right">78.32</td>
+</tr>
+<tr>
+<td>P7-ST1-B</td>
+<td>0</td>
+<td style="text-align:right">79.08</td>
+<td style="text-align:right">78.32</td>
+</tr>
+<tr>
+<td>P7-ST2-A</td>
+<td>1</td>
+<td style="text-align:right">78.89</td>
+<td style="text-align:right">78.88</td>
+</tr>
+<tr>
+<td>P7-ST2-B</td>
+<td>1</td>
+<td style="text-align:right">78.89</td>
+<td style="text-align:right">78.90</td>
+</tr>
+</tbody>
+</table>
+<p>The affected group, timing and approximate 0.75 bar offset fit the approved
+calibration test. This makes the shared measurement path worth checking.
+Agreement among those eight readings supplies less independent evidence than
+the count alone suggests; a simultaneous physical event remains possible.</p>
+<h2 id="p5-prioritize-the-stronger-local-loss">P5: prioritize the stronger local loss</h2>
+<p>Compare departures from each instrument's own normal reference:</p>
+<table>
+<thead>
+<tr>
+<th>Position on P5</th>
+<th style="text-align:right">A drop, bar</th>
+<th style="text-align:right">B drop, bar</th>
+<th>Gateway</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>500 m, ST3</td>
+<td style="text-align:right">1.0046</td>
+<td style="text-align:right">0.9905</td>
+<td>0</td>
+</tr>
+<tr>
+<td>700 m, ST4</td>
+<td style="text-align:right">1.3273</td>
+<td style="text-align:right">1.3527</td>
+<td>1</td>
+</tr>
+<tr>
+<td>900 m, ST5</td>
+<td style="text-align:right">1.3194</td>
+<td style="text-align:right">1.2966</td>
+<td>0</td>
+</tr>
+<tr>
+<td>1100 m, ST6</td>
+<td style="text-align:right">0.9215</td>
+<td style="text-align:right">0.9165</td>
+<td>1</td>
+</tr>
+</tbody>
+</table>
+<p>The strongest losses are around 700 and 900 m, across two gateways. Neighboring
+stations also lose pressure, but less. At 700 m, A/B medians fall from
+77.60/77.63 bar over <code>[90,105)</code> to 77.19/77.16 over <code>[105,120)</code>.
+The persistence, paired behavior and spatial pattern support inspection
+priority. The unapproved valve proposal supplies no confirmation of an
+operating action.</p>
+<p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI5NTAiIGhlaWdodD0iNDQwIiB2aWV3Qm94PSIwIDAgOTUwIDQ0MCIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsbGVkYnk9InRpdGxlIGRlc2NyaXB0aW9uIj4KPHRpdGxlIGlkPSJ0aXRsZSI+UDU6IEZvdXIgc3RhdGlvbnMgYW5kIHRoZSBwcm9wb3NlZCA2MDAtMTAwMCBtIGluc3BlY3Rpb24gcHJpb3JpdHk8L3RpdGxlPgo8ZGVzYyBpZD0iZGVzY3JpcHRpb24iPkF0IDUwMCwgNzAwLCA5MDAgYW5kIDExMDAgbSwgQS9CIHByZXNzdXJlIGRyb3BzIGFyZSAxLjAwLzAuOTksIDEuMzMvMS4zNSwgMS4zMi8xLjMwIGFuZCAwLjkyLzAuOTIgYmFyLiBUaGUgbWlkZGxlIHR3byBzdGF0aW9ucyBhcmUgc3Ryb25nZXIuIEJvdW5kcyA2MDAgYW5kIDEwMDAgbSBhcmUgbWlkcG9pbnRzIHRvIHdlYWtlciBuZWlnaGJvcnMsIG5vdCBsZWFrIGNvb3JkaW5hdGVzLjwvZGVzYz4KPHJlY3Qgd2lkdGg9Ijk1MCIgaGVpZ2h0PSI0NDAiIHJ4PSIxMiIgZmlsbD0id2hpdGUiLz4KPGcgZm9udC1mYW1pbHk9IlNlZ29lIFVJLCBBcmlhbCwgc2Fucy1zZXJpZiIgZmlsbD0iIzE3MmI0ZCI+Cjx0ZXh0IHg9IjMyIiB5PSIzNCIgZm9udC1zaXplPSIyMyIgZm9udC13ZWlnaHQ9IjcwMCI+UDU6IFByaW9yaXRpemUgdGhlIGFyZWEgYXJvdW5kIHRoZSB0d28gc3Ryb25nZXN0IHN0YXRpb25zPC90ZXh0Pgo8dGV4dCB4PSIzMiIgeT0iNjEiIGZvbnQtc2l6ZT0iMTUiPkZvdXIgc3RhdGlvbnMgaW4gY2VudHJhbCBQNTsgZWFjaCBib3ggc2hvd3MgcHJlc3N1cmUgbG9zdCBmcm9tIHRoYXQgc2Vuc29yJ3Mgbm9ybWFsIGxldmVsLCBpbiBiYXI8L3RleHQ+CjxyZWN0IHg9IjI1MCIgeT0iMjA2IiB3aWR0aD0iNDQwIiBoZWlnaHQ9IjgyIiByeD0iOCIgZmlsbD0iI2RmZjJlNyIvPgo8ZyBmaWxsPSIjZjFmNWY5IiBzdHJva2U9IiNiOGM3ZDciPjxyZWN0IHg9IjcwIiB5PSI4OCIgd2lkdGg9IjE0MCIgaGVpZ2h0PSI5NCIgcng9IjgiLz48cmVjdCB4PSI3MzAiIHk9Ijg4IiB3aWR0aD0iMTQwIiBoZWlnaHQ9Ijk0IiByeD0iOCIvPjwvZz4KPGcgZmlsbD0iI2ZmZjFlZCIgc3Ryb2tlPSIjYjMzMzI0Ij48cmVjdCB4PSIyOTAiIHk9Ijg4IiB3aWR0aD0iMTQwIiBoZWlnaHQ9Ijk0IiByeD0iOCIvPjxyZWN0IHg9IjUxMCIgeT0iODgiIHdpZHRoPSIxNDAiIGhlaWdodD0iOTQiIHJ4PSI4Ii8+PC9nPgo8ZyBmb250LXNpemU9IjE2IiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj4KPGcgZm9udC13ZWlnaHQ9IjcwMCI+PHRleHQgeD0iMTQwIiB5PSIxMTMiPjUwMCBtIC8gU1QzPC90ZXh0Pjx0ZXh0IHg9IjM2MCIgeT0iMTEzIj43MDAgbSAvIFNUNDwvdGV4dD48dGV4dCB4PSI1ODAiIHk9IjExMyI+OTAwIG0gLyBTVDU8L3RleHQ+PHRleHQgeD0iODAwIiB5PSIxMTMiPjExMDAgbSAvIFNUNjwvdGV4dD48L2c+Cjx0ZXh0IHg9IjE0MCIgeT0iMTQxIj5BIGRyb3A6IDEuMDA8L3RleHQ+PHRleHQgeD0iMTQwIiB5PSIxNjUiPkIgZHJvcDogMC45OTwvdGV4dD4KPHRleHQgeD0iMzYwIiB5PSIxNDEiPkEgZHJvcDogMS4zMzwvdGV4dD48dGV4dCB4PSIzNjAiIHk9IjE2NSI+QiBkcm9wOiAxLjM1PC90ZXh0Pgo8dGV4dCB4PSI1ODAiIHk9IjE0MSI+QSBkcm9wOiAxLjMyPC90ZXh0Pjx0ZXh0IHg9IjU4MCIgeT0iMTY1Ij5CIGRyb3A6IDEuMzA8L3RleHQ+Cjx0ZXh0IHg9IjgwMCIgeT0iMTQxIj5BIGRyb3A6IDAuOTI8L3RleHQ+PHRleHQgeD0iODAwIiB5PSIxNjUiPkIgZHJvcDogMC45MjwvdGV4dD4KPHRleHQgeD0iMTQwIiB5PSIyMDIiPldlYWtlcjwvdGV4dD48dGV4dCB4PSIzNjAiIHk9IjIwMiIgZmlsbD0iIzlkMjUxYiI+U3Ryb25nZXI8L3RleHQ+PHRleHQgeD0iNTgwIiB5PSIyMDIiIGZpbGw9IiM5ZDI1MWIiPlN0cm9uZ2VyPC90ZXh0Pjx0ZXh0IHg9IjgwMCIgeT0iMjAyIj5XZWFrZXI8L3RleHQ+CjwvZz4KPHBhdGggZD0iTTc1IDI0MEg4NzUiIHN0cm9rZT0iIzY0NzQ4YiIgc3Ryb2tlLXdpZHRoPSI4IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KPHBhdGggZD0iTTI1MCAyNDBINjkwIiBzdHJva2U9IiMxNjgxNWMiIHN0cm9rZS13aWR0aD0iOCIvPgo8ZyBmaWxsPSIjNjQ3NDhiIj48Y2lyY2xlIGN4PSIxNDAiIGN5PSIyNDAiIHI9IjEwIi8+PGNpcmNsZSBjeD0iODAwIiBjeT0iMjQwIiByPSIxMCIvPjwvZz4KPGcgZmlsbD0iI2IzMzMyNCI+PGNpcmNsZSBjeD0iMzYwIiBjeT0iMjQwIiByPSIxMCIvPjxjaXJjbGUgY3g9IjU4MCIgY3k9IjI0MCIgcj0iMTAiLz48L2c+CjxwYXRoIGQ9Ik0yNTAgMjE1VjMxMCBNNjkwIDIxNVYzMTAiIHN0cm9rZT0iIzE2ODE1YyIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtZGFzaGFycmF5PSI2IDQiLz4KPGcgdGV4dC1hbmNob3I9Im1pZGRsZSIgZmlsbD0iIzA3NWU1NSIgZm9udC1zaXplPSIxNyIgZm9udC13ZWlnaHQ9IjcwMCI+PHRleHQgeD0iMjUwIiB5PSIzMzQiPjYwMCBtPC90ZXh0Pjx0ZXh0IHg9IjY5MCIgeT0iMzM0Ij4xMDAwIG08L3RleHQ+PHRleHQgeD0iNDcwIiB5PSIyNzYiPkZJUlNUIElOU1BFQ1RJT04gUFJJT1JJVFk8L3RleHQ+PC9nPgo8ZyB0ZXh0LWFuY2hvcj0ibWlkZGxlIiBmb250LXNpemU9IjE0Ij48dGV4dCB4PSIyNTAiIHk9IjM1NyI+SGFsZndheTogNTAwIHRvIDcwMDwvdGV4dD48dGV4dCB4PSI2OTAiIHk9IjM1NyI+SGFsZndheTogOTAwIHRvIDExMDA8L3RleHQ+PC9nPgo8dGV4dCB4PSIzMiIgeT0iMzk3IiBmb250LXNpemU9IjE1Ij5UaGUgZ3JlZW4gc3RyaXAgaXMgYW4gaW5zcGVjdGlvbiByZWNvbW1lbmRhdGlvbiwgbm90IGd1YXJhbnRlZWQgbGVhayBjb250YWlubWVudC48L3RleHQ+Cjx0ZXh0IHg9IjMyIiB5PSI0MjIiIGZvbnQtc2l6ZT0iMTQiPlRoZSBvdXRzaWRlIGNvbXBhcmlzb24gc3RhdGlvbnMgYWxzbyBsb3NlIHByZXNzdXJlOyB3ZWFrZXIgZG9lcyBub3QgbWVhbiB1bmFmZmVjdGVkLjwvdGV4dD4KPC9nPjwvc3ZnPgo=" alt="P5 stations and archived example A's inspection interval"></p>
+<p>Report A places boundaries halfway to the weaker neighboring stations:
+<code>(500+700)/2 = 600 m</code> and <code>(900+1100)/2 = 1000 m</code>.
+That is a 400 m planning interval. Report B instead chooses 700–900 m and keeps
+500–1100 m as comparison context. The current model path has no mandatory
+midpoint formula, and neither recommendation measures the physical source.</p>
+<h2 id="a-correction-in-the-saved-trace">A correction in the saved trace</h2>
+<p>Trace B is <code>f96023e059e6586f6f9e136bf65cc8ba</code>.
+Its <a href="http://127.0.0.1:3001/project/subsea-copilot/traces/f96023e059e6586f6f9e136bf65cc8ba">local Langfuse link</a>
+requires the original trace service. The portable
+<a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/evidence/s7-langfuse-trace-debug-summary.json">audit</a> retains identifiers and findings.</p>
+<p>The saved execution uses <code>llm-diagnosis-v1</code>, <code>engineer-v2</code> and
+<code>semantic-grounding-v2</code>. It contains 67 observations: 5 agent attempts,
+10 model generations, 45 tool calls and 7 code guardrails. Three coordinator
+attempts plus two specialist attempts account for the five agent observations.
+The first coordinator span ends while waiting on children.</p>
+<p>Of the tools, 36 were required intake and nine were model-selected follow-up.
+Quality used six required calls, diagnosis 15 required plus nine selected,
+and coordinator synthesis 15 required. Diagnosis's four model calls and
+24 tools account for 29 children after its guardrail is included.</p>
+<p>Initial comparisons covered all instruments in batches of 24/24/24/24/16,
+using start/split/end 0/60/120 with paired usable data. A selected follow-up used
+80/100/120 for 24 instruments to check stuck-like behavior and finer patterns.
+These are distinct from the monitoring window and the offline illustration.</p>
+<p>The first report draft said:</p>
+<blockquote>
+<p>some archived comparison bodies were unavailable</p>
+</blockquote>
+<p>The source material did not establish that claim. Review returned <code>revise</code>;
+the author removed it, then the next review returned <code>accept</code>.
+All seven structural guardrails passed, including validation of the review
+that requested revision. The final report retains the real limitations:
+synthetic data, partial health review and incomplete operating logs.</p>
+<p>All 67 trace observations have null Input/Output. Activity names and times
+come from Langfuse; the document bodies, disputed sentence and review decisions
+were checked against persisted execution data attached to that trace.
+The database duration is 202.051 seconds; the trace spans about 199.748 seconds
+because their endpoints differ.</p>
+<h2 id="inspect-a-saved-execution">Inspect a saved execution</h2>
+<p>While signed into the local dashboard, open:</p>
+<pre><code class="language-text">/api/tasks/8801bed8-10f2-53c1-9c08-9e8ad1dcdc2e
+/api/tasks/76aec3ef-0dd2-5c30-ad8d-81efda5858dc
+/api/tasks/8801bed8-10f2-53c1-9c08-9e8ad1dcdc2e/casefile
+/api/tasks/8801bed8-10f2-53c1-9c08-9e8ad1dcdc2e/trace
+</code></pre>
+<p>These require the original database. Root detail includes tasks, child
+identities, receipts, harness events, review and mapping. Open child detail for
+specialist receipts. Match task IDs to <code>attributes.task_id</code> and call IDs to
+<code>attributes.call_id</code>; observation IDs identify trace nodes, not database calls.</p>
+<ol>
+<li>Check scenario, window, source clock and input hash first.</li>
+<li>Read final task state and the earliest meaningful child/tool error.
+<code>WAITING_ON_CHILD</code> describes progress; <code>FAILED</code> describes unsuccessful
+execution; <code>ABSTAINED</code> retains reviewed uncertainty.</li>
+<li>Check every review decision and the original source for a disputed sentence,
+even when structural checks pass.</li>
+<li>If only the overlay is wrong, compare mapping status, report hash and
+quotations with the accepted answer.</li>
+</ol>
+<p>Provider auth/quota/timeouts, rejected tools, <code>grounding_rejected</code>,
+<code>budget_blocked</code> and storage failures are execution diagnostics. Preserve the
+task/source identities and failed attempt before a separately identified rerun.
+Casefiles serve accepted or abstained handoffs; task detail and logs serve
+failed execution.</p>
+<p>Trace export acceptance alone does not establish stored delivery. Empty old
+capture cannot be recovered by enabling a flag later. See
+<a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/DEMO_DETAILS.md#live-runtime-and-observability">observability and privacy</a>
+for current capture controls and sanitized diagnostics.</p>
+<h2 id="reproduce-the-measurements-offline">Reproduce the measurements offline</h2>
+<p>The <a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/evidence/s7-agent-deep-dive-measurements.json">measurement receipt</a>
+and archived report remain available without the original services. Run:</p>
+<pre><code class="language-powershell">@'
+import json
+from pathlib import Path
+from subsea_copilot.diagnostics import analyze_window
+from subsea_copilot.ingest import normalize_records
+from subsea_copilot.synthetic import generate_scenario
+
+source = generate_scenario("S7", seed=2026, duration_seconds=125)
+snapshot = analyze_window(
+    source.pack, normalize_records(source.baseline, source.pack),
+    normalize_records(source.records, source.pack),
+    "s7-agent-guide", 120, 125, source.epoch, screening_only=True,
+)
+archived = json.loads(
+    (Path("docs") / "evidence" / "diagnosis-first-v2-S7-120.json")
+    .read_text(encoding="utf-8")
+)
+assert snapshot.input_hash == archived["input_hash"]
+summaries = {
+    item.sensor_id: item.value for item in snapshot.evidence.values()
+    if item.kind == "channel_summary"
+}
+for station in [3, 4, 5, 6]:
+    values = [
+        summaries[f"P5-ST{station}-{side}"]["recent_5s_pressure_drop_bar"]
+        for side in ["A", "B"]
+    ]
+    print(station, *(round(value, 4) for value in values))
+'@ | uv run --no-sync python -
+</code></pre>
+<p>This checks the shared measurement hash and the four P5 rows above. It calls
+neither a model nor a database. The example uses simulated evidence;
+engineers would still need physical checks to establish cause and location.</p>
+</main></body></html>

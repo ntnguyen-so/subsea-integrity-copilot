@@ -32,54 +32,66 @@ def publish_recorded_receipts(output: Path) -> dict[str, Any]:
             trace_id = judge["trace"]["trace_id"]
             observations = fetch_stored_observations(trace_id)
             generations = [
-                observation for observation in observations
+                observation
+                for observation in observations
                 if str(observation["type"]).lower() == "generation"
             ]
             directory = output / "stored-rejected-observations"
             directory.mkdir(parents=True, exist_ok=True)
             (directory / f"{trace_id}.json").write_text(
-                json.dumps(observations, indent=2, allow_nan=False), encoding="utf-8",
+                json.dumps(observations, indent=2, allow_nan=False),
+                encoding="utf-8",
             )
-            failures.append({
-                "identity": judge["identity"], "trace_id": trace_id,
-                "local_error_code": judge["error_code"],
-                "stored_tree_verified": telemetry.verify_trace(
-                    trace_id, required_types=["generation"],
-                ),
-                "stored_input_matches_original_submission": any(
-                    content_hash(normalized_content(observation["input"]))
-                    == judge["input_sha256"] for observation in generations
-                ),
-                "stored_output_present": any(
-                    normalized_content(observation["output"]) not in (None, "", {}, [])
-                    for observation in generations
-                ),
-                "stored_error_code_matches": any(
-                    observation["public_model_metadata"].get("error.code") == judge["error_code"]
-                    for observation in generations
-                ),
-                "stored_levels": [observation.get("level") for observation in generations],
-                "stored_public_error_metadata": [
-                    {
-                        key: value for key, value in observation["public_model_metadata"].items()
-                        if key in {"error.code", "error.type", "judge.outcome"}
-                    }
-                    for observation in generations
-                ],
-                "observed_model": judge["model_receipt"]["observed_model"],
-                "request_id": judge["model_receipt"]["request_id"],
-                "calls": judge["model_calls"], "elapsed_seconds": judge["elapsed_seconds"],
-                "output_gap": (
-                    "Original code recorded output only after transport validation. Missing wire "
-                    "mode rejected these real calls before output capture. Original response text "
-                    "was not retained; it cannot be truthfully reconstructed or backfilled."
-                ),
-            })
+            failures.append(
+                {
+                    "identity": judge["identity"],
+                    "trace_id": trace_id,
+                    "local_error_code": judge["error_code"],
+                    "stored_tree_verified": telemetry.verify_trace(
+                        trace_id,
+                        required_types=["generation"],
+                    ),
+                    "stored_input_matches_original_submission": any(
+                        content_hash(normalized_content(observation["input"]))
+                        == judge["input_sha256"]
+                        for observation in generations
+                    ),
+                    "stored_output_present": any(
+                        normalized_content(observation["output"]) not in (None, "", {}, [])
+                        for observation in generations
+                    ),
+                    "stored_error_code_matches": any(
+                        observation["public_model_metadata"].get("error.code")
+                        == judge["error_code"]
+                        for observation in generations
+                    ),
+                    "stored_levels": [observation.get("level") for observation in generations],
+                    "stored_public_error_metadata": [
+                        {
+                            key: value
+                            for key, value in observation["public_model_metadata"].items()
+                            if key in {"error.code", "error.type", "judge.outcome"}
+                        }
+                        for observation in generations
+                    ],
+                    "observed_model": judge["model_receipt"]["observed_model"],
+                    "request_id": judge["model_receipt"]["request_id"],
+                    "calls": judge["model_calls"],
+                    "elapsed_seconds": judge["elapsed_seconds"],
+                    "output_gap": (
+                        "Original code recorded output only after transport validation. "
+                        "Missing wire mode rejected these real calls before output capture. "
+                        "Original response text was not retained; it cannot be truthfully "
+                        "reconstructed or backfilled."
+                    ),
+                }
+            )
     finally:
         telemetry.close()
 
     original_g3 = next(
-        row for row in report["agent_attempts"]
+        row
+        for row in report["agent_attempts"]
         if row["case_id"] == "G3" and row["state"] == "FAILED"
     )
     selected_g3 = next(row for row in report["cases"] if row["case_id"] == "G3")
@@ -91,8 +103,10 @@ def publish_recorded_receipts(output: Path) -> dict[str, Any]:
         row["source_truth"] for row in original_manifest["cases"] if row["case_id"] == "G3"
     )
     failed_agent = {
-        "case_id": "G3", "root_task_id": original_g3["root_ids"][0],
-        "replay_id": original_g3["generation_id"], "state": original_g3["state"],
+        "case_id": "G3",
+        "root_task_id": original_g3["root_ids"][0],
+        "replay_id": original_g3["generation_id"],
+        "state": original_g3["state"],
         "error_code": original_g3["error_code"],
         "agent_calls": original_g3["agent"]["fresh_model_calls"],
         "agent_elapsed_seconds": original_g3["agent"]["elapsed_seconds"],
@@ -106,7 +120,8 @@ def publish_recorded_receipts(output: Path) -> dict[str, Any]:
         ),
     }
     history = {
-        "all_attempts_passed": False, "failed_agent_attempt": failed_agent,
+        "all_attempts_passed": False,
+        "failed_agent_attempt": failed_agent,
         "rejected_judge_attempts": failures,
         "changes_and_reruns": [
             "No golden source recipe, source truth, baseline, geometry, admission gate, numerical "
@@ -146,11 +161,24 @@ def publish_recorded_receipts(output: Path) -> dict[str, Any]:
     }
     judgments = [
         {
-            key: judge.get(key) for key in (
-                "identity", "status", "passed", "expected_pass", "rubric_version",
-                "rubric_sha256", "judge_protocol_version", "verdict", "trace",
-                "input_sha256", "output_sha256", "input_chars", "output_chars",
-                "elapsed_seconds", "model_calls", "model_receipt",
+            key: judge.get(key)
+            for key in (
+                "identity",
+                "status",
+                "passed",
+                "expected_pass",
+                "rubric_version",
+                "rubric_sha256",
+                "judge_protocol_version",
+                "verdict",
+                "trace",
+                "input_sha256",
+                "output_sha256",
+                "input_chars",
+                "output_chars",
+                "elapsed_seconds",
+                "model_calls",
+                "model_receipt",
             )
         }
         for judge in [
@@ -161,11 +189,21 @@ def publish_recorded_receipts(output: Path) -> dict[str, Any]:
     artifacts = {
         "golden-dataset-manifest.json": manifest,
         "qualification-summary.json": {
-            key: receipt[key] for key in (
-                "passed_selected_coverage", "run_id", "tenant_id", "site_id",
-                "model_calls_all_attempts", "substantive_agent_attempt_count",
-                "failed_agent_attempt_count", "all_attempts_passed", "cases", "limitations",
-                "source_display", "qa_command", "qa_browser_environment_command",
+            key: receipt[key]
+            for key in (
+                "passed_selected_coverage",
+                "run_id",
+                "tenant_id",
+                "site_id",
+                "model_calls_all_attempts",
+                "substantive_agent_attempt_count",
+                "failed_agent_attempt_count",
+                "all_attempts_passed",
+                "cases",
+                "limitations",
+                "source_display",
+                "qa_command",
+                "qa_browser_environment_command",
             )
         },
         "qualification-failures.json": history,
@@ -175,10 +213,20 @@ def publish_recorded_receipts(output: Path) -> dict[str, Any]:
             "verified_at": utc_now().isoformat(),
             "runtime_and_completed_judge_trees": [
                 {
-                    **{key: entry.get(key) for key in (
-                        "kind", "case_id", "task_id", "role", "identity", "trace",
-                        "expected_input_hash", "expected_output_hash", "stored_tree_verified",
-                    )},
+                    **{
+                        key: entry.get(key)
+                        for key in (
+                            "kind",
+                            "case_id",
+                            "task_id",
+                            "role",
+                            "identity",
+                            "trace",
+                            "expected_input_hash",
+                            "expected_output_hash",
+                            "stored_tree_verified",
+                        )
+                    },
                     "stored_io_verified": entry["stored_content"]["passed"],
                     "stored_generation_count": sum(
                         row["type"] == "generation"
@@ -190,7 +238,9 @@ def publish_recorded_receipts(output: Path) -> dict[str, Any]:
                     "hidden_truth_absent_from_runtime_inputs": all(
                         row.get("hidden_truth_absent_from_stored_input") is True
                         for row in entry["stored_content"]["observations"]
-                    ) if entry["kind"] == "runtime_agent" else None,
+                    )
+                    if entry["kind"] == "runtime_agent"
+                    else None,
                 }
                 for entry in report["trace_evidence"]
             ],
@@ -208,8 +258,11 @@ def publish_recorded_receipts(output: Path) -> dict[str, Any]:
         (destination / name).write_text(serialized, encoding="utf-8")
         sizes[name] = len(serialized.encode("utf-8"))
     return {
-        "passed": True, "scope": "Public receipt export, not all-attempt qualification success.",
-        "all_attempts_passed": False, "model_calls": 0, "destination": str(destination),
+        "passed": True,
+        "scope": "Public receipt export, not all-attempt qualification success.",
+        "all_attempts_passed": False,
+        "model_calls": 0,
+        "destination": str(destination),
         "artifact_bytes": sizes,
         "historical_rejected_judge_outputs_complete": all(
             failure["stored_output_present"] for failure in failures

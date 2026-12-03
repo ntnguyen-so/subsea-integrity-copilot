@@ -58,6 +58,9 @@ TRANSPORT_REPAIR_HINTS = {
 
 def transport_diagnostic(stage: object) -> dict[str, str]:
     """Map only known envelope-failure stages to application-authored repair instructions."""
+    # Harness guide section 16: outer-envelope repair differs from result-schema
+    # repair and semantic author revision. Do not echo raw provider text as new
+    # instructions; only known failure stages select application-owned guidance.
     known_stage = stage if isinstance(stage, str) and stage in TRANSPORT_REPAIR_HINTS else "unknown"
     return {
         "code": "invalid_structured_output",
@@ -74,6 +77,9 @@ def transport_diagnostic(stage: object) -> dict[str, str]:
 
 def validation_diagnostic(error: Exception) -> dict[str, Any]:
     """Expose at most 32 schema issues and bound/redact the serialized public payload."""
+    # Feedback should identify the rejected field/contract without copying input
+    # values or secrets into public events. It explains a failed check; it never
+    # creates replacement evidence or grants another retry by itself.
     code = error.code if isinstance(error, ValidationError) else "structure"
     feedback = (
         str(error)

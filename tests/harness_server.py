@@ -20,47 +20,54 @@ class HarnessProbe(ScriptedChatModel):
     max_prompt_chars: int = 144000
 
     def _generate(self, messages, **kwargs):
-        context = json.loads(next(
-            message.content.split("\nBOUND_CONTEXT\n", 1)[1]
-            for message in messages
-            if isinstance(message, SystemMessage) and "\nBOUND_CONTEXT\n" in message.content
-        ))
+        context = json.loads(
+            next(
+                message.content.split("\nBOUND_CONTEXT\n", 1)[1]
+                for message in messages
+                if isinstance(message, SystemMessage) and "\nBOUND_CONTEXT\n" in message.content
+            )
+        )
         repairing = any(
-            isinstance(message, HumanMessage)
-            and message.additional_kwargs.get("validation_repair")
+            isinstance(message, HumanMessage) and message.additional_kwargs.get("validation_repair")
             for message in messages
         )
         response = super()._generate(messages, **kwargs)
         message = response.generations[0].message
-        if context["phase"] == "plan" and not repairing:
-            plan = json.loads(message.content)
-            plan["schema_version"] = 999
-            message.content = json.dumps(plan)
-        elif context["phase"] == "answer" and "denial control" in context["question"]:
+        if context["phase"] == "answer" and "denial control" in context["question"]:
             message.content = ""
-            message.tool_calls = [{
-                "id": "controlled-denial", "name": "unauthorized.write",
-                "args": context["scope"],
-            }]
+            message.tool_calls = [
+                {
+                    "id": "controlled-denial",
+                    "name": "unauthorized.write",
+                    "args": context["scope"],
+                }
+            ]
         elif self.role == "event_diagnosis" and context["phase"] == "answer":
             requests = [
-                call for item in messages if isinstance(item, AIMessage)
-                for call in item.tool_calls
+                call for item in messages if isinstance(item, AIMessage) for call in item.tool_calls
             ]
             if not any(call["args"].get("receipt_id") for call in requests):
                 archives = [
-                    item for item in messages if isinstance(item, HumanMessage)
-                    and isinstance(item.content, str) and '"archived_receipts":' in item.content
+                    item
+                    for item in messages
+                    if isinstance(item, HumanMessage)
+                    and isinstance(item.content, str)
+                    and '"archived_receipts":' in item.content
                 ]
                 if archives:
                     receipt = json.loads(archives[-1].content)["archived_receipts"][0]
                     message.content = ""
-                    message.tool_calls = [{
-                        "id": "controlled-rehydrate", "name": "evidence.get",
-                        "args": {
-                            **context["scope"], "ids": [], "receipt_id": receipt["receipt_id"],
-                        },
-                    }]
+                    message.tool_calls = [
+                        {
+                            "id": "controlled-rehydrate",
+                            "name": "evidence.get",
+                            "args": {
+                                **context["scope"],
+                                "ids": [],
+                                "receipt_id": receipt["receipt_id"],
+                            },
+                        }
+                    ]
             if not message.tool_calls and not repairing:
                 candidate = json.loads(message.content)
                 candidate["limitations"].append("controlled_unknown_limitation")
@@ -79,12 +86,16 @@ def main() -> None:
     parser.add_argument("--runtime-dir", type=Path, required=True)
     args = parser.parse_args()
     settings = replace(
-        Settings.from_env(), port=args.port, tenant_id=args.tenant, runtime_dir=args.runtime_dir,
+        Settings.from_env(),
+        port=args.port,
+        tenant_id=args.tenant,
+        runtime_dir=args.runtime_dir,
     )
 
     def probe(**kwargs: Any) -> HarnessProbe:
         return HarnessProbe(
-            **kwargs, max_prompt_chars=110000 if kwargs["role"] == "event_diagnosis" else 144000,
+            **kwargs,
+            max_prompt_chars=110000 if kwargs["role"] == "event_diagnosis" else 144000,
         )
 
     api.ScriptedChatModel = probe

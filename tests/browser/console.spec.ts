@@ -114,13 +114,12 @@ test("recorded monitoring, sensor evidence and keyboard navigation work without 
   await page.keyboard.press("Enter");
   await expect(page.locator("#sensor-title")).not.toHaveText("Select a sensor");
   await expect(page.locator("#channel-charts svg")).not.toHaveCount(0);
-  await page.locator("#inspect-raw").click();
   await expect(page.locator("#tab-live")).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".manual-panel #panel-evidence")).toBeVisible();
-  await expect(page.locator(".inspection-samples table")).toBeVisible();
-  await page.locator("#source-audit > summary").click();
-  await expect(page.locator("#raw-table table")).toBeVisible();
+  await expect(page.locator("#panel-evidence")).toHaveCount(0);
+  await expect(page.locator("#source-audit, #raw-table, #evidence-detail, #evidence-chips")).toHaveCount(0);
   await page.locator("#tab-live").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator("#tab-maintenance")).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("ArrowDown");
   await expect(page.locator("#tab-evaluation")).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Home");
@@ -200,9 +199,14 @@ test("paused live monitoring reviews a previous window then returns to the sourc
   await expect(page.locator("#topology")).toHaveAttribute("data-source-seconds", "10");
   expect(writes).toEqual([]);
   await forward.click();
-  await expect(page.locator("#source-clock")).toHaveAttribute("data-seconds", "20");
+  await expect(page.locator("#source-clock-label")).toHaveText("MEASUREMENT WINDOW END / UTC");
+  await expect(page.locator("#source-clock")).toHaveAttribute("data-confirmed-seconds", "20");
+  await expect(page.locator("#source-clock")).toHaveAttribute("data-seconds", "15");
+  await expect(page.locator("#topology")).toHaveAttribute("data-source-seconds", "15");
   expect(writes).toHaveLength(1);
-  const current = await (await page.request.get(`/api/replays/${replay.id}/projection`)).json();
+  const current: Projection = await (await page.request.get(`/api/replays/${replay.id}/projection`)).json();
+  expect(current.replay.clock_seconds).toBe(20);
+  expect(current.latest_window?.end_seconds).toBe(15);
   expect(current.replay.state).toBe("PAUSED");
   expect(current.tasks).toEqual([]);
   let clock = current.replay.clock_seconds;
@@ -212,6 +216,10 @@ test("paused live monitoring reviews a previous window then returns to the sourc
     await expect(page.locator("#step")).toHaveText(`Forward ${speed}s`);
     await page.locator("#step").click();
     clock += speed;
-    await expect(page.locator("#source-clock")).toHaveAttribute("data-seconds", String(clock));
+    const endpoint = Math.max(0, Math.floor((clock - current.pack.lateness_seconds)
+      / current.pack.hop_seconds) * current.pack.hop_seconds);
+    await expect(page.locator("#source-clock")).toHaveAttribute("data-confirmed-seconds", String(clock));
+    await expect(page.locator("#source-clock")).toHaveAttribute("data-seconds", String(endpoint));
+    await expect(page.locator("#topology")).toHaveAttribute("data-source-seconds", String(endpoint));
   }
 });

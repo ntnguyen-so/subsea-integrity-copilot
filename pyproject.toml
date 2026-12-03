@@ -9,7 +9,7 @@ dependencies = [
     "fastapi>=0.143.1",
     "github-copilot-sdk==1.0.30",
     "langchain-core>=1,<2",
-    "langgraph>=1.2.15,<1.3",
+    "langgraph-checkpoint>=4.3,<5",
     "langgraph-checkpoint-postgres>=3.1.3,<4",
     "numpy>=2,<3",
     "opentelemetry-exporter-otlp-proto-http>=1.45.1,<2",
@@ -19,6 +19,9 @@ dependencies = [
     "tzdata>=2026.5",
     "uvicorn>=0.54.0",
 ]
+
+[project.optional-dependencies]
+retrieval = ["fastembed>=0.7,<1"]
 
 [project.scripts]
 subsea = "subsea_copilot.cli:main"

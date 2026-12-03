@@ -173,7 +173,9 @@ def _pressure_peak_focus(
     bands: dict[float, float] = {}
     for position, sensors in grouped.items():
         if len(sensors) < 2 or any(
-            sensor.id not in deficits or sensor.id not in scales or scales[sensor.id] <= 0
+            sensor.id not in deficits
+            or sensor.id not in scales
+            or scales[sensor.id] <= 0
             or (weights is not None and weights.get(sensor.id, 0) < pack.min_coverage)
             for sensor in sensors
         ):
@@ -193,14 +195,16 @@ def _pressure_peak_focus(
     first, last = positions.index(core[0]), positions.index(core[-1])
     if peak <= band or first == 0 or last == len(positions) - 1:
         return LocationFit(status="withheld", reason="Pressure peak has no bounding station pair")
-    if positions[first:last + 1] != core:
+    if positions[first : last + 1] != core:
         return LocationFit(
-            status="ambiguous", reason="Multiple or incompletely observed pressure peaks",
+            status="ambiguous",
+            reason="Multiple or incompletely observed pressure peaks",
         )
     before, after = positions[first - 1], positions[last + 1]
     if before not in measured or after not in measured:
         return LocationFit(
-            status="withheld", reason="Pressure-peak comparison station is unavailable",
+            status="withheld",
+            reason="Pressure-peak comparison station is unavailable",
         )
     if min(measured[position] for position in core) - max(measured[before], measured[after]) < band:
         return LocationFit(
@@ -214,7 +218,8 @@ def _pressure_peak_focus(
         or len({sensor.failure_domain_id for sensor in witnesses}) < pack.min_failure_domains
     ):
         return LocationFit(
-            status="withheld", reason="Pressure-peak comparisons lack independent observers",
+            status="withheld",
+            reason="Pressure-peak comparisons lack independent observers",
         )
     lower, upper = (before + core[0]) / 2, (core[-1] + after) / 2
     if upper - lower > pack.max_location_width_m:
@@ -222,13 +227,18 @@ def _pressure_peak_focus(
     segment = next(segment for segment in pack.segments if segment.id == segment_id)
     candidates = [
         LocationCandidate(
-            segment_id=segment_id, chainage_m=value, position=point_at_chainage(segment, value),
+            segment_id=segment_id,
+            chainage_m=value,
+            position=point_at_chainage(segment, value),
         )
         for value in [median([lower, upper]), lower, upper]
     ]
     return LocationFit(
-        status="located", best=candidates[0], compatible=candidates[1:],
-        inspection_start_m=lower, inspection_end_m=upper,
+        status="located",
+        best=candidates[0],
+        compatible=candidates[1:],
+        inspection_start_m=lower,
+        inspection_end_m=upper,
         station_bracket_m=[before, core[0], core[-1], after],
         method="pressure-peak-focus-v1",
         reason="Priority inspection focus around a unique measured pressure-deficit peak, "

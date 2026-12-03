@@ -71,7 +71,7 @@ class SessionManager:
             expected = hmac.new(
                 self._signing_key, encoded.encode("ascii"), hashlib.sha256
             ).hexdigest()
-            if not hmac.compare_digest(supplied, expected):
+            if not supplied.isascii() or not hmac.compare_digest(supplied, expected):
                 raise AuthenticationError("Invalid operator session")
             value = json.loads(base64.urlsafe_b64decode(encoded))
         except (ValueError, UnicodeError) as exc:
@@ -88,5 +88,5 @@ class SessionManager:
 
     @staticmethod
     def check_csrf(principal: Principal, token: str | None) -> None:
-        if not token or not hmac.compare_digest(token, principal.csrf_token):
+        if not token or not token.isascii() or not hmac.compare_digest(token, principal.csrf_token):
             raise AuthenticationError("Valid CSRF token required")

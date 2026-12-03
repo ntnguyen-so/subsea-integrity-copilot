@@ -36,7 +36,9 @@ def load_cases() -> dict[str, Any]:
 
 
 def generate_golden(
-    case: dict[str, Any], seed: int = 20261107, duration_seconds: int = 120,
+    case: dict[str, Any],
+    seed: int = 20261107,
+    duration_seconds: int = 120,
     site_id: str = "northsea",
 ) -> ReplayDataset:
     """Generate a 60-second normal preroll plus a seeded post-start recording.
@@ -57,7 +59,9 @@ def generate_golden(
     if source:
         segment = next(s for s in pack.segments if s.id == source["segment_id"])
         probe = Sensor(
-            id="source-only", station_id="source-only", segment_id=segment.id,
+            id="source-only",
+            station_id="source-only",
+            segment_id=segment.id,
             chainage_m=source["chainage_m"],
             position=point_at_chainage(segment, source["chainage_m"]),
             failure_domain_id="source-only",
@@ -70,9 +74,7 @@ def generate_golden(
             center = 80 - sensor.chainage_m * 0.001 - (0.8 if sensor.segment_id != "P1" else 0)
             numeric_value = center + rng.uniform(-0.025, 0.025)
             if second >= 0:
-                if case["outage"] or (
-                    sensor.id in case["gap_sensor_ids"] and second % 3 == 0
-                ):
+                if case["outage"] or (sensor.id in case["gap_sensor_ids"] and second % 3 == 0):
                     continue
                 if source:
                     numeric_value -= source["strength_bar"] * math.exp(
@@ -85,9 +87,13 @@ def generate_golden(
                 value = "not-a-pressure"
             observed = epoch + timedelta(seconds=second)
             row = RawRecord(
-                sensor_id=sensor.id, channel="pressure",
-                observed_at=observed.isoformat(), received_at=observed.isoformat(),
-                value=value, unit="bar", source_id="synthetic-gateway",
+                sensor_id=sensor.id,
+                channel="pressure",
+                observed_at=observed.isoformat(),
+                received_at=observed.isoformat(),
+                value=value,
+                unit="bar",
+                source_id="synthetic-gateway",
                 source_record_id=f"measurement:{second}:{sensor.id}",
             )
             (baseline if second < 0 else records).append(row)
@@ -107,12 +113,17 @@ def measured_manifest(case: dict[str, Any], dataset: ReplayDataset) -> dict[str,
     from the inferred station-midpoint interval, never used to generate that interval.
     """
     snapshot = analyze_window(
-        dataset.pack, normalize_records(dataset.baseline, dataset.pack),
-        normalize_records(dataset.records, dataset.pack), "manifest-input",
-        60, 65, dataset.epoch,
+        dataset.pack,
+        normalize_records(dataset.baseline, dataset.pack),
+        normalize_records(dataset.records, dataset.pack),
+        "manifest-input",
+        60,
+        65,
+        dataset.epoch,
     )
     summaries = {
-        item.sensor_id: item.value for item in snapshot.evidence.values()
+        item.sensor_id: item.value
+        for item in snapshot.evidence.values()
         if item.kind == "channel_summary"
     }
     inspection = (
@@ -120,8 +131,9 @@ def measured_manifest(case: dict[str, Any], dataset: ReplayDataset) -> dict[str,
             "segment_id": snapshot.location.best.segment_id,
             "start_m": snapshot.location.inspection_start_m,
             "end_m": snapshot.location.inspection_end_m,
-        } if snapshot.location and snapshot.location.status == "located"
-        and snapshot.location.best else None
+        }
+        if snapshot.location and snapshot.location.status == "located" and snapshot.location.best
+        else None
     )
     expected = case["expected"]
     observed_pressure = any(f.anomaly_count for f in snapshot.quality.findings)
@@ -133,7 +145,8 @@ def measured_manifest(case: dict[str, Any], dataset: ReplayDataset) -> dict[str,
         "affected_taps": affected == expected["affected_sensor_ids"],
         "quality_pattern": bool(
             any(f.missing or f.hard_excluded for f in snapshot.quality.findings)
-        ) == expected["missing_or_invalid"],
+        )
+        == expected["missing_or_invalid"],
     }
     findings = {f.sensor_id: f for f in snapshot.quality.findings}
     checks["explicit_fault_and_gap_patterns"] = (
@@ -146,22 +159,31 @@ def measured_manifest(case: dict[str, Any], dataset: ReplayDataset) -> dict[str,
         source = case["source"]
         segment = next(s for s in dataset.pack.segments if s.id == source["segment_id"])
         source_truth = {
-            **source, "position": point_at_chainage(segment, source["chainage_m"]).model_dump(),
+            **source,
+            "position": point_at_chainage(segment, source["chainage_m"]).model_dump(),
         }
         checks["source_inside_interval"] = bool(
-            inspection and inspection["segment_id"] == source["segment_id"]
+            inspection
+            and inspection["segment_id"] == source["segment_id"]
             and inspection["start_m"] <= source["chainage_m"] <= inspection["end_m"]
         )
     return {
-        "case_id": case["id"], "name": case["name"], "recipe": case,
-        "source_truth": source_truth, "dataset_sha256": dataset_hash(dataset),
+        "case_id": case["id"],
+        "name": case["name"],
+        "recipe": case,
+        "source_truth": source_truth,
+        "dataset_sha256": dataset_hash(dataset),
         "pack_version": dataset.pack.version,
         "sensor_positions": [sensor.model_dump(mode="json") for sensor in dataset.pack.sensors],
-        "raw_baseline_count": len(dataset.baseline), "raw_record_count": len(dataset.records),
+        "raw_baseline_count": len(dataset.baseline),
+        "raw_record_count": len(dataset.records),
         "first_complete_window": {
-            "end_seconds": 60, "clock_seconds": 65,
-            "hypothesis": snapshot.event.hypothesis, "inspection": inspection,
-            "supporting_sensor_ids": affected, "coverage": snapshot.quality.coverage,
+            "end_seconds": 60,
+            "clock_seconds": 65,
+            "hypothesis": snapshot.event.hypothesis,
+            "inspection": inspection,
+            "supporting_sensor_ids": affected,
+            "coverage": snapshot.quality.coverage,
             "quality_findings": [f.model_dump(mode="json") for f in snapshot.quality.findings],
             "pressure_summaries": summaries,
         },
@@ -171,7 +193,10 @@ def measured_manifest(case: dict[str, Any], dataset: ReplayDataset) -> dict[str,
 
 
 def write_manifest(
-    output: Path, *, write_inputs: bool = True, site_id: str = "northsea",
+    output: Path,
+    *,
+    write_inputs: bool = True,
+    site_id: str = "northsea",
 ) -> dict[str, Any]:
     """Persist evaluation truth/verification and optional label-free runtime JSONL inputs."""
     corpus = load_cases()
@@ -186,20 +211,26 @@ def write_manifest(
             destination.mkdir(parents=True, exist_ok=True)
             for name, records in (("baseline", dataset.baseline), ("arrivals", dataset.records)):
                 (destination / f"{name}.jsonl").write_text(
-                    "".join(r.model_dump_json() + "\n" for r in records), encoding="utf-8",
+                    "".join(r.model_dump_json() + "\n" for r in records),
+                    encoding="utf-8",
                 )
             (destination / "pack.json").write_text(dataset.pack.model_dump_json(indent=2))
     manifest = {
-        "version": VERSION, "recipe_sha256": content_hash(corpus), "scope": corpus["scope"],
-        "seed": corpus["seed"], "duration_seconds": corpus["duration_seconds"],
+        "version": VERSION,
+        "recipe_sha256": content_hash(corpus),
+        "scope": corpus["scope"],
+        "seed": corpus["seed"],
+        "duration_seconds": corpus["duration_seconds"],
         "truth_isolation": (
             "Manifest/recipes/source probe are evaluation-only. Runtime gets only pack, "
             "baseline, arrivals and epoch. Content-addressed frozen-pressure scenarios exclude "
             "scenario-specific history. No labels in prompts, tools or knowledge."
         ),
-        "passed": all(row["fixture_verified"] for row in rows), "cases": rows,
+        "passed": all(row["fixture_verified"] for row in rows),
+        "cases": rows,
     }
     (output / "manifest.json").write_text(
-        json.dumps(manifest, indent=2, allow_nan=False), encoding="utf-8",
+        json.dumps(manifest, indent=2, allow_nan=False),
+        encoding="utf-8",
     )
     return manifest

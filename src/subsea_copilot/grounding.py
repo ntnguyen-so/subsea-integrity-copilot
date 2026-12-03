@@ -4,11 +4,11 @@ An accepted structured result plus original read bodies produces cited review
 units and a separately prompted critic assessment. Legacy review checks literal
 source quotes; current semantic review binds the candidate, sources and task
 scope by hash. These identity/coverage checks constrain an LLM judgment, not a
-proof of causal truth. Revisions may replace rejected prose only, never facts.
+proof of causal truth. Revisions may replace rejected prose/findings, never the ledger.
 """
 
 import json
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field
 
@@ -23,6 +23,7 @@ from .contracts import (
     content_hash,
 )
 from .knowledge import KnowledgePacket
+from .mapping_contracts import StructuredMapFindings
 from .profiles import compact_evidence
 from .validation import ValidationError, parse_json, read_evidence_reference
 
@@ -33,35 +34,49 @@ class ParagraphRevision(Contract):
     references: list[str] = Field(default_factory=list, max_length=18)
 
 
+class MapFindingsRevision(Contract):
+    paragraph_id: Literal["map_findings"]
+    map_findings: StructuredMapFindings
+
+
 class InterpretationRevision(Contract):
-    revisions: list[ParagraphRevision] = Field(min_length=1, max_length=10)
+    revisions: list[ParagraphRevision | MapFindingsRevision] = Field(min_length=1, max_length=11)
 
 
 class GroundingCheckBatch(GroundingAssessment):
-    checks: list[GroundingCheck] = Field(min_length=1, max_length=10)
+    checks: list[GroundingCheck] = Field(min_length=1, max_length=11)
 
 
 def apply_revision(
     value: str, candidate: AgentResult, criticism: GroundingAssessment
 ) -> AgentResult:
-    """Apply exactly one prose replacement per rejected unit, preserving checked fields."""
+    """Replace each rejected prose/finding unit exactly once, preserving checked fields."""
+    # Harness guide section 16: the critic supplies feedback, not replacement
+    # report text. The author may patch only rejected units; unchanged factual
+    # fields prevent a prose repair from quietly changing the underlying outcome,
+    # source inventory or investigation to make an earlier criticism disappear.
     patch = InterpretationRevision.model_validate(parse_json(value))
     expected = {c.paragraph_id for c in criticism.checks if c.verdict != "supported"}
     identifiers = [revision.paragraph_id for revision in patch.revisions]
     if len(set(identifiers)) != len(identifiers) or set(identifiers) != expected:
         raise ValidationError(
-            "reflection_scope", "Revise each rejected unit exactly once and no supported units.",
+            "reflection_scope",
+            "Revise each rejected unit exactly once and no supported units.",
         )
     assert candidate.interpretation is not None
     updated = candidate.interpretation.model_dump(mode="json")
     for revision in patch.revisions:
+        if isinstance(revision, MapFindingsRevision):
+            updated["map_findings"] = revision.map_findings.model_dump(mode="json")
+            continue
         replacement = {"text": revision.text, "references": revision.references}
         identifier = revision.paragraph_id
         if identifier == "answer":
             updated["answer"] = replacement
         elif identifier.startswith("cause:"):
             cause = next(
-                cause for cause in updated["competing_causes"]
+                cause
+                for cause in updated["competing_causes"]
                 if cause["cause"] == identifier.removeprefix("cause:")
             )
             cause.update(replacement)
@@ -76,9 +91,11 @@ def apply_revision(
             updated["follow_up_questions"][index] = revision.text
         else:
             raise ValidationError("reflection_scope", "Unknown revision unit.")
-    revised = candidate.model_copy(update={
-        "interpretation": EngineerInterpretation.model_validate(updated),
-    })
+    revised = candidate.model_copy(
+        update={
+            "interpretation": EngineerInterpretation.model_validate(updated),
+        }
+    )
     validate_revision(candidate, revised)
     return revised
 
@@ -93,6 +110,10 @@ def reusable_checks(
     require_quotes: bool = True,
 ) -> list[GroundingCheck]:
     """Reuse only supported units with unchanged source bytes under the review protocol."""
+    # Legacy literal anchors can support unit-level reuse when both unit and
+    # sources match. Compact semantic reviews have no copied quote anchors, so
+    # require the whole candidate and source packet to match before carrying any
+    # decision forward. A real semantic revision therefore receives a full review.
     validate_assessment(assessment, previous, previous_sources, require_quotes=require_quotes)
     if not require_quotes and (
         candidate_hash(previous) != candidate_hash(current) or previous_sources != current_sources
@@ -106,12 +127,14 @@ def reusable_checks(
         if check.verdict != "supported" or before[identifier] != after.get(identifier):
             continue
         references = (
-            set(previous_sources) if identifier.startswith("question:")
+            set(previous_sources)
+            if identifier.startswith("question:")
             else set(before[identifier]["references"])
         )
         references.update(support.reference for support in check.support)
         if all(
-            ref in previous_sources and ref in current_sources
+            ref in previous_sources
+            and ref in current_sources
             and previous_sources[ref] == current_sources[ref]
             for ref in references
         ):
@@ -129,14 +152,47 @@ def candidate_hash(result: AgentResult) -> str:
 
 def review_material_hash(task: AgentTask, result: AgentResult, sources: dict[str, str]) -> str:
     """Bind semantic judgment to the exact candidate, original sources, question and scope."""
-    return content_hash({
-        "protocol": "semantic-grounding-v2",
-        "tenant_id": task.tenant_id, "site_id": task.site_id,
-        "generation_id": task.generation_id, "snapshot_id": task.snapshot_id,
-        "task_id": task.id, "question": task.question,
-        "candidate_hash": candidate_hash(result),
-        "sources": {key: value for key, value in sources.items()},
-    })
+    # Hashing prevents borrowing an acceptance from another candidate/case. It
+    # establishes material identity, not correctness of the LLM's semantic verdict
+    # or physical confirmation of a cause outside this synthetic demonstration.
+    if task.report_schema is not None:
+        return structured_review_material_hash(
+            task, result, content_hash({key: value for key, value in sources.items()})
+        )
+    return content_hash(
+        {
+            "protocol": "semantic-grounding-v2",
+            "tenant_id": task.tenant_id,
+            "site_id": task.site_id,
+            "generation_id": task.generation_id,
+            "snapshot_id": task.snapshot_id,
+            "task_id": task.id,
+            "question": task.question,
+            "candidate_hash": candidate_hash(result),
+            "sources": {key: value for key, value in sources.items()},
+            **({"strategy": task.strategy} if task.strategy != "specialists-v1" else {}),
+        }
+    )
+
+
+def structured_review_material_hash(task: AgentTask, result: AgentResult, source_hash: str) -> str:
+    """Bind new reviews to immutable scope and source bytes, also verifiable at map projection."""
+    return content_hash(
+        {
+            "protocol": "structured-report-grounding-v1",
+            "tenant_id": task.tenant_id,
+            "site_id": task.site_id,
+            "generation_id": task.generation_id,
+            "snapshot_id": task.snapshot_id,
+            "task_id": task.id,
+            "question": task.question,
+            "candidate_hash": candidate_hash(result),
+            "source_hash": source_hash,
+            "strategy": task.strategy,
+            "decision_policy": task.decision_policy,
+            "report_schema": task.report_schema,
+        }
+    )
 
 
 def validate_revision(candidate: AgentResult, revised: AgentResult) -> None:
@@ -149,10 +205,13 @@ def validate_revision(candidate: AgentResult, revised: AgentResult) -> None:
 
 def paragraphs(result: AgentResult) -> dict[str, dict[str, Any]]:
     """Name complete answer/cause/region/question units, not individual visual paragraphs."""
+    # Every assertion in each contract unit needs review, even if the answer
+    # contains multiple visual paragraphs. Follow-up questions also count: they
+    # can smuggle an unsupported premise despite ending with a question mark.
     value = result.interpretation
     if value is None:
         raise ValidationError("grounding_missing", "A review needs a candidate interpretation.")
-    return {
+    units = {
         "answer": value.answer.model_dump(mode="json"),
         **{
             f"cause:{cause.cause}": cause.model_dump(mode="json")
@@ -167,6 +226,15 @@ def paragraphs(result: AgentResult) -> dict[str, dict[str, Any]]:
             for index, question in enumerate(value.follow_up_questions)
         },
     }
+    if value.map_findings is not None:
+        units["map_findings"] = {
+            "text": json.dumps(value.map_findings.model_dump(mode="json"), sort_keys=True),
+            "answer_text": value.answer.text,
+            "references": sorted(
+                {ref for refs in value.map_findings.citation_groups() for ref in refs}
+            ),
+        }
+    return units
 
 
 def critic_context(
@@ -176,6 +244,9 @@ def critic_context(
     phase: str,
 ) -> dict[str, Any]:
     """Construct a tool-free critic packet; guidance remains distinct from case observations."""
+    # Reviewer independence is a separately instructed invocation using original
+    # sources, not necessarily a different model/provider. No additional tools are
+    # advertised in this phase; missing evidence is not permission to invent it.
     context: dict[str, Any] = {
         "phase": phase,
         "role": "evidence_grounding_critic",
@@ -199,6 +270,10 @@ def critic_context(
         "result_schema": GroundingCheckBatch.model_json_schema(),
     }
     if task.decision_policy == "llm-diagnosis-v1":
+        # semantic-grounding-v2 deliberately omits copied support quotes. Exact
+        # candidate/source/scope identity is bound by review_material_hash instead;
+        # the exhaustive semantic review requirement is not weakened by this
+        # shorter response encoding.
         context["review_protocol"] = "semantic-grounding-v2"
         context["review_material_hash"] = review_material_hash(task, result, sources)
         context["knowledge_review"] = (
@@ -209,9 +284,23 @@ def critic_context(
             "not copied quotes."
         )
         context["result_schema"]["$defs"]["GroundingCheck"]["properties"]["support"] = {
-            "type": "array", "maxItems": 0, "default": [],
+            "type": "array",
+            "maxItems": 0,
+            "default": [],
             "description": "Compact semantic verdict: do not recopy original-source quotes.",
         }
+    if result.interpretation is not None and result.interpretation.map_findings is not None:
+        context["structured_map_review"] = (
+            "Review map_findings against BOTH the original cited case sources and answer. "
+            "Every leak, sensor issue, kind, assertion, interval and instrumentation concern "
+            "must be entailed by its exact answer.text quote, with the same uncertainty. "
+            "The map_findings unit's answer_text preserves the main prose "
+            "even in a partial review. "
+            "Check completeness: do not omit a main-answer map finding. An empty inventory "
+            "does not establish healthy instruments or no leak. Detector labels are not "
+            "authority. If answer needs revision, also reject map_findings with a correction "
+            "to synchronize its quotes, inventory and uncertainty with the revised answer."
+        )
     return context
 
 
@@ -222,6 +311,9 @@ def source_texts(
     knowledge: KnowledgePacket | None = None,
 ) -> dict[str, str]:
     """Resolve sources from cited ledger entries, successful reads and reviewed handoff bodies."""
+    # Guide sections 10-12: build the review packet from actual source bodies,
+    # not specialist summary prose or mere receipt handles. KN cards are advisory
+    # and stay distinct from measurements/documents of the incident itself.
     sources = {
         ref: json.dumps(snapshot.claims[ref].model_dump(mode="json"), sort_keys=True)
         for ref in result.claim_refs
@@ -229,8 +321,8 @@ def source_texts(
     cited = (
         {
             reference
-            for paragraph in result.interpretation.cited_paragraphs()
-            for reference in paragraph.references
+            for references in result.interpretation.reference_groups()
+            for reference in references
         }
         if result.interpretation
         else set()
@@ -250,30 +342,34 @@ def source_texts(
     pressure = {
         reference: snapshot.evidence[reference].model_dump(mode="json")
         for reference in set(result.evidence_ids) & read_evidence
-        if reference in snapshot.evidence
-        and snapshot.evidence[reference].kind == "channel_summary"
+        if reference in snapshot.evidence and snapshot.evidence[reference].kind == "channel_summary"
     }
     bundle = read_evidence_reference(snapshot.id, receipts)
     if bundle and bundle in cited:
         if not read_evidence <= snapshot.evidence.keys():
             raise ValidationError(
-                "grounding_sources", "Read evidence must resolve in the snapshot.",
+                "grounding_sources",
+                "Read evidence must resolve in the snapshot.",
             )
         groups: dict[str, dict[str, Any]] = {}
         for ref in sorted(read_evidence):
             item = snapshot.evidence[ref]
             groups.setdefault(item.kind, {})[ref] = item.model_dump(mode="json")
-        sources[bundle] = json.dumps({
-            "evidence_groups": {
-                kind: compact_evidence({"evidence": items, "claims": {}})
-                for kind, items in groups.items()
+        sources[bundle] = json.dumps(
+            {
+                "evidence_groups": {
+                    kind: compact_evidence({"evidence": items, "claims": {}})
+                    for kind, items in groups.items()
+                },
             },
-        }, sort_keys=True)
+            sort_keys=True,
+        )
     elif pressure:
         # Additional audit context is not itself a citation token the model can invent.
         sources["audited_pressure_summaries"] = json.dumps(
             compact_evidence({"evidence": pressure, "claims": {}}),
-            sort_keys=True, separators=(",", ":"),
+            sort_keys=True,
+            separators=(",", ":"),
         )
     if knowledge and result.interpretation:
         sources.update(
@@ -303,9 +399,17 @@ def source_texts(
     if review is None:
         return sources
     for receipt in receipts:
-        if receipt["name"] != "task.result" or receipt.get("error"):
+        if receipt.get("error"):
             continue
-        context = (receipt.get("result") or {}).get("reviewed_context") or {}
+        body = receipt.get("result") or {}
+        if receipt["name"] == "history.read":
+            context = {"documents": body.get("documents", [])}
+        elif receipt["name"] == "history.compare":
+            context = {"comparisons": [{**body, "call_id": receipt["call_id"]}]}
+        elif receipt["name"] == "task.result":
+            context = body.get("reviewed_context") or {}
+        else:
+            continue
         for document in context.get("documents", []):
             if document["id"] in review.document_ids and document.get("admissible") is True:
                 sources[document["id"]] = json.dumps(document, sort_keys=True)
@@ -327,6 +431,9 @@ def validate_assessment(
     require_corrections: bool = False,
 ) -> GroundingAssessment:
     """Check exhaustive unique verdicts, real anchors/corrections and all-supported acceptance."""
+    # Reject omitted/duplicated units, fabricated excerpt anchors and correction
+    # sources outside this packet. Code can check these identities, but semantic
+    # entailment remains the review model's judgment rather than a substring test.
     assessment = (
         value
         if isinstance(value, GroundingAssessment)
@@ -338,6 +445,16 @@ def validate_assessment(
     identifiers = [check.paragraph_id for check in assessment.checks]
     if len(set(identifiers)) != len(identifiers) or set(identifiers) != expected.keys():
         raise ValidationError("grounding_coverage", "Review every answer, cause and question once.")
+    verdicts = {check.paragraph_id: check.verdict for check in assessment.checks}
+    if (
+        "map_findings" in expected
+        and verdicts["answer"] != "supported"
+        and verdicts["map_findings"] == "supported"
+    ):
+        raise ValidationError(
+            "grounding_map_consistency",
+            "A revised answer requires map-findings review and synchronized prose anchors.",
+        )
     for check in assessment.checks:
         allowed = set(expected[check.paragraph_id]["references"])
         if check.paragraph_id.startswith("question:"):
@@ -349,16 +466,19 @@ def validate_assessment(
             )
         if check.verdict == "supported" and check.corrections:
             raise ValidationError(
-                "grounding_corrections", "Supported units must not request changes.",
+                "grounding_corrections",
+                "Supported units must not request changes.",
             )
         for correction in check.corrections:
             if correction.excerpt not in expected[check.paragraph_id]["text"]:
                 raise ValidationError(
-                    "grounding_corrections", "Correction excerpt is not in the rejected unit.",
+                    "grounding_corrections",
+                    "Correction excerpt is not in the rejected unit.",
                 )
             if not set(correction.source_references) <= sources.keys():
                 raise ValidationError(
-                    "grounding_corrections", "Correction cites an unavailable original source.",
+                    "grounding_corrections",
+                    "Correction cites an unavailable original source.",
                 )
         if require_quotes and check.verdict == "supported" and not check.support:
             raise ValidationError(
@@ -374,8 +494,10 @@ def validate_assessment(
                 raise ValidationError(
                     "grounding_quotes", "Quote is not in the cited original source."
                 )
-        if require_quotes and check.verdict == "supported" and any(
-            ref.startswith("KN-") for ref in expected[check.paragraph_id]["references"]
+        if (
+            require_quotes
+            and check.verdict == "supported"
+            and any(ref.startswith("KN-") for ref in expected[check.paragraph_id]["references"])
         ):
             anchored = {support.reference for support in check.support}
             if not any(ref.startswith("KN-") for ref in anchored) or not any(
@@ -385,6 +507,8 @@ def validate_assessment(
                     "grounding_knowledge",
                     "Applied guidance requires exact anchors to both knowledge and case evidence.",
                 )
+    # "uncertain" is not a pass. A valid assessment requesting revision may have a
+    # successful guardrail span while the report itself remains unaccepted.
     all_supported = all(check.verdict == "supported" for check in assessment.checks)
     if (assessment.decision == "accept") != all_supported:
         raise ValidationError("grounding_decision", "Acceptance requires every paragraph to pass.")
@@ -398,6 +522,9 @@ def validate_review(
     receipts: list[dict[str, Any]],
 ) -> None:
     """Revalidate the final saved review against this exact result and current source packet."""
+    # Reconstruct sources before publication/read-side export. A detached accept
+    # flag or an old candidate hash cannot authorize changed prose, source bytes,
+    # question or scope, even when the task was previously marked successful.
     if task.decision_policy == "llm-diagnosis-v1":
         from .agent_evidence import measurement_snapshot
 

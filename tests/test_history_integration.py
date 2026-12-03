@@ -26,6 +26,7 @@ from subsea_copilot.grounding import (
     validate_revision,
 )
 from subsea_copilot.history import read_history
+from subsea_copilot.history_data import history_index_rows
 from subsea_copilot.history_evaluation import fixed_history_baseline, history_answer_supported
 from subsea_copilot.ingest import normalize_records
 from subsea_copilot.interpretation import validate_interpretation
@@ -298,7 +299,8 @@ def test_extended_network_uses_its_own_corpus_and_versioned_pressure_history(set
                 assert diagnosis.model_calls <= 4
                 receipts = store.tool_receipts(diagnosis.id)
                 baseline_reads = [
-                    receipt for receipt in receipts
+                    receipt
+                    for receipt in receipts
                     if receipt["name"] == "evidence.get"
                     and any(
                         snapshot.evidence[identifier].kind == "channel_summary"
@@ -306,11 +308,11 @@ def test_extended_network_uses_its_own_corpus_and_versioned_pressure_history(set
                     )
                 ]
                 assert {
-                    identifier for receipt in baseline_reads
+                    identifier
+                    for receipt in baseline_reads
                     for identifier in receipt["arguments"]["ids"]
                 } >= {
-                    item.id for item in snapshot.evidence.values()
-                    if item.kind == "channel_summary"
+                    item.id for item in snapshot.evidence.values() if item.kind == "channel_summary"
                 }
                 documents = [
                     document
@@ -340,7 +342,10 @@ def test_extended_network_uses_its_own_corpus_and_versioned_pressure_history(set
                 )
                 assert len(extended["sensors"]) == 8
                 full = read_history(
-                    store, diagnosis, snapshot, "history.compare",
+                    store,
+                    diagnosis,
+                    snapshot,
+                    "history.compare",
                     {
                         **comparison["arguments"],
                         "sensor_ids": [s.id for s in source.pack.sensors[:8]],
@@ -352,7 +357,9 @@ def test_extended_network_uses_its_own_corpus_and_versioned_pressure_history(set
                 for pair in extended["joint_pattern"]["station_pairs"]:
                     i, j = (order.index(identifier) for identifier in pair["sensor_ids"])
                     for key in (
-                        "pressure_correlation", "joint_usable_samples", "pipeline_distance_m",
+                        "pressure_correlation",
+                        "joint_usable_samples",
+                        "pipeline_distance_m",
                     ):
                         assert pair[key] == full["joint_pattern"][key][i][j]
                 assert "station_pairs" not in full["joint_pattern"]
@@ -380,7 +387,9 @@ def test_extended_network_uses_its_own_corpus_and_versioned_pressure_history(set
 
 
 def test_frozen_extended_source_retains_time_and_asset_scoped_operating_records(
-    settings, tmp_path, monkeypatch,
+    settings,
+    tmp_path,
+    monkeypatch,
 ):
     from subsea_copilot.golden_evaluation import install_golden_input
     from subsea_copilot.monitoring import Monitor
@@ -388,34 +397,55 @@ def test_frozen_extended_source_retains_time_and_asset_scoped_operating_records(
     monkeypatch.setenv("SUBSEA_RUNTIME_DIR", str(tmp_path))
     monkeypatch.setenv("SUBSEA_TELEMETRY_ENABLED", "0")
     with Store(
-        settings.database_dsn, tenant_id="frozen-history-" + uuid4().hex,
-        tools_dsn=settings.tools_dsn, qualification=True,
+        settings.database_dsn,
+        tenant_id="frozen-history-" + uuid4().hex,
+        tools_dsn=settings.tools_dsn,
+        qualification=True,
     ) as store:
         telemetry = Telemetry(runtime_dir=tmp_path)
         try:
             service = AgentService(
-                store, lambda role, mode: ScriptedChatModel(role=role), None, telemetry,
+                store,
+                lambda role, mode: ScriptedChatModel(role=role),
+                None,
+                telemetry,
             )
             monitor = Monitor(store, service, telemetry)
             dataset = generate_scenario("S7", duration_seconds=180)
             replay = install_golden_input(monitor, dataset, "scripted", duration_seconds=180)
-            snapshot = store.save_window(analyze_window(
-                dataset.pack, normalize_records(dataset.baseline, dataset.pack),
-                normalize_records(dataset.records, dataset.pack), replay.id, 150, 155,
-                dataset.epoch, tenant_id=store.tenant_id,
-            ))
+            snapshot = store.save_window(
+                analyze_window(
+                    dataset.pack,
+                    normalize_records(dataset.baseline, dataset.pack),
+                    normalize_records(dataset.records, dataset.pack),
+                    replay.id,
+                    150,
+                    155,
+                    dataset.epoch,
+                    tenant_id=store.tenant_id,
+                )
+            )
             root = service.submit_question(
-                replay, snapshot, "Rank the pressure concerns.", "frozen",
+                replay,
+                snapshot,
+                "Rank the pressure concerns.",
+                "frozen",
             )
             rows = store.history_documents(
-                replay.id, root.history_version, snapshot.window_end,
-                query="pressure calibration operating", assets=["P2", "P7"],
+                replay.id,
+                root.history_version,
+                snapshot.window_end,
+                query="pressure calibration operating",
+                assets=["P2", "P7"],
             )
             assert {"OP-P2-EXTENDED-001", "MAINT-P7-GW-002"} <= {row["id"] for row in rows}
             assert all(row["scenarios"] == [replay.scenario] for row in rows)
             before = store.history_documents(
-                replay.id, root.history_version, dataset.epoch + timedelta(seconds=95),
-                query="pressure calibration operating", assets=["P2", "P7"],
+                replay.id,
+                root.history_version,
+                dataset.epoch + timedelta(seconds=95),
+                query="pressure calibration operating",
+                assets=["P2", "P7"],
             )
             assert "OP-P2-EXTENDED-001" not in {row["id"] for row in before}
         finally:
@@ -438,10 +468,7 @@ def test_operations_audit_checks_actual_handoffs_review_and_provenance(investiga
         assert history
         intake = [step for step in history if step["origin"] == "application_required_intake"]
         assert {step["name"] for step in intake} == {"history.search", "history.read"}
-        assert all(
-            step["origin"] == "model_requested"
-            for step in history if step not in intake
-        )
+        assert all(step["origin"] == "model_requested" for step in history if step not in intake)
 
 
 def test_matched_fixed_report_does_not_read_agent_answer(investigated):
@@ -500,6 +527,65 @@ def test_future_documents_and_other_tenants_never_enter_retrieval(investigated, 
             conn.execute(
                 "DELETE FROM subsea.history_documents WHERE corpus_version=%s",
                 (diagnosis.history_version,),
+            )
+
+
+@pytest.mark.parametrize("count", [7, 9])
+def test_explicit_history_batches_are_not_truncated_by_discovery_limits(
+    investigated, settings, monkeypatch, count
+):
+    original, cases, _ = investigated
+    replay, snapshot, _, diagnosis = cases["S1"]
+    template = history_index_rows()[0]
+    documents = [
+        {
+            **template,
+            "id": f"BATCH-{index}",
+            "available_at": replay.epoch.isoformat(),
+            "authored_at": replay.epoch.isoformat(),
+            "effective_from": replay.epoch.isoformat(),
+            "effective_to": None,
+            "scenarios": [replay.scenario],
+        }
+        for index in range(count)
+    ]
+    documents.append(
+        {
+            **documents[0],
+            "id": "BATCH-FUTURE",
+            "available_at": (replay.epoch + timedelta(seconds=1000)).isoformat(),
+        }
+    )
+    with Store(
+        settings.database_dsn,
+        tenant_id=original.tenant_id,
+        tools_dsn=settings.tools_dsn,
+    ) as store:
+        version = store.install_history(documents)
+        task = diagnosis.model_copy(update={"history_version": version})
+        monkeypatch.setattr(
+            store,
+            "tool_receipts",
+            lambda _: [{"name": "history.search", "result": {"documents": documents}}],
+        )
+        as_of = replay.epoch + timedelta(seconds=snapshot.clock_seconds)
+        assert len(store.history_documents(replay.id, version, as_of)) == 6
+        ids = [row["id"] for row in documents[:-1]]
+        result = read_history(
+            store,
+            task,
+            snapshot,
+            "history.read",
+            {"document_ids": ids, "intent": "seek_counterevidence"},
+        )
+        assert {row["id"] for row in result["documents"]} == set(ids)
+        with pytest.raises(ValidationError, match="not visible"):
+            read_history(
+                store,
+                task,
+                snapshot,
+                "history.read",
+                {"document_ids": [ids[0], "BATCH-FUTURE"], "intent": "seek_counterevidence"},
             )
 
 
@@ -706,7 +792,8 @@ def test_telemetry_context_is_not_a_physical_leak_clearance(investigated):
 
 def test_engineer_interpretation_is_separate_cited_and_response_only(investigated):
     store, cases, _ = investigated
-    _, _, root, diagnosis = cases["S4"]
+    _, snapshot, root, diagnosis = cases["S4"]
+    receipts = store.tool_receipts(root.id)
     assert root.response_protocol == "engineer-v2"
     assert root.interpretation_review.rounds[-1].assessment.decision == "accept"
     assert root.result.interpretation is not None
@@ -716,25 +803,25 @@ def test_engineer_interpretation_is_separate_cited_and_response_only(investigate
     forged = root.result.model_copy(deep=True)
     forged.interpretation.answer.references = ["invented-document"]
     with pytest.raises(ValidationError, match="reviewed history"):
-        validate_interpretation(forged, root)
+        validate_interpretation(forged, root, receipts, snapshot)
     with pytest.raises(ValidationError, match="Only the response role"):
-        validate_interpretation(root.result, diagnosis)
+        validate_interpretation(root.result, diagnosis, receipts, snapshot)
     missing = root.result.model_copy(update={"interpretation": None})
     with pytest.raises(ValidationError, match="engineer"):
-        validate_interpretation(missing, root)
+        validate_interpretation(missing, root, receipts, snapshot)
     legacy = root.model_copy(update={"response_protocol": None})
-    validate_interpretation(missing, legacy)
+    validate_interpretation(missing, legacy, receipts, snapshot)
     with pytest.raises(Conflict):
         store.save_task(legacy, root.version)
 
 
 def test_engineer_followups_are_questions_not_unbounded_commands(investigated):
-    _, cases, _ = investigated
-    root = cases["S4"][2]
+    store, cases, _ = investigated
+    _, snapshot, root, _ = cases["S4"]
     invalid = root.result.model_copy(deep=True)
     invalid.interpretation.follow_up_questions = ["Close the valve now."]
     with pytest.raises(ValidationError, match="verification questions"):
-        validate_interpretation(invalid, root)
+        validate_interpretation(invalid, root, store.tool_receipts(root.id), snapshot)
     schema = EngineerInterpretation.model_json_schema()
     assert schema["properties"]["follow_up_questions"]["items"]["maxLength"] == 200
     fields = root.result.interpretation.model_dump()
@@ -766,14 +853,14 @@ def test_knowledge_is_pinned_inherited_and_applied_to_case_evidence(investigated
         knowledge_only = root.result.model_copy(deep=True)
         knowledge_only.interpretation.answer.references = [root.knowledge_packet.cards[0].id]
         with pytest.raises(ValidationError, match="case evidence"):
-            validate_interpretation(knowledge_only, root)
+            validate_interpretation(knowledge_only, root, store.tool_receipts(root.id), snapshot)
         unapplied = root.result.model_copy(deep=True)
         for paragraph in unapplied.interpretation.cited_paragraphs():
             paragraph.references = [
                 ref for ref in paragraph.references if not ref.startswith("KN-")
             ]
         with pytest.raises(ValidationError, match="at least one pinned"):
-            validate_interpretation(unapplied, root)
+            validate_interpretation(unapplied, root, store.tool_receipts(root.id), snapshot)
         knowledge_quote_only = root.interpretation_review.rounds[-1].assessment.model_copy(
             deep=True
         )
@@ -790,7 +877,7 @@ def test_knowledge_is_pinned_inherited_and_applied_to_case_evidence(investigated
         forged_group = root.result.model_copy(deep=True)
         forged_group.interpretation.regional_assessments[0].sensor_ids[0] = "UNOBSERVED-SENSOR"
         with pytest.raises(ValidationError, match="their cited executed comparisons"):
-            validate_interpretation(forged_group, root, store.tool_receipts(root.id))
+            validate_interpretation(forged_group, root, store.tool_receipts(root.id), snapshot)
 
 
 def test_database_itself_fences_packet_mutation_and_wrong_child_inheritance(investigated):
@@ -886,6 +973,10 @@ def test_uncertain_critic_withholds_report_after_three_distinct_revisions(invest
     assessment.decision = "revise"
     assessment.checks[0].verdict = "uncertain"
     assessment.checks[0].reason = "A valve command does not prove a physical movement."
+    map_check = next(check for check in assessment.checks if check.paragraph_id == "map_findings")
+    map_check.verdict = "uncertain"
+    map_check.reason = "Revised uncertain prose requires synchronized map findings."
+    map_check.support = []
     validate_assessment(
         assessment,
         root.result,
@@ -893,9 +984,7 @@ def test_uncertain_critic_withholds_report_after_three_distinct_revisions(invest
     )
     phases = []
 
-    def phase(
-        task, _snapshot, name, candidate=None, criticism=None, previous_candidate=None
-    ):
+    def phase(task, _snapshot, name, candidate=None, criticism=None, previous_candidate=None):
         phases.append(name)
         if name.startswith("reflection"):
             assert criticism.checks[0].reason == assessment.checks[0].reason
@@ -903,12 +992,17 @@ def test_uncertain_critic_withholds_report_after_three_distinct_revisions(invest
         return assessment.model_dump(), task
 
     service = AgentService(store, lambda role, mode: ScriptedChatModel(role=role), None, telemetry)
-    with patch.object(service, "_graph", side_effect=phase):
+    with patch.object(service, "_run_phase", side_effect=phase):
         with pytest.raises(ValidationError, match="report withheld"):
             service._review_interpretation(root, snapshot, root.result)
     assert phases == [
-        "critic-0", "reflection", "critic-1", "reflection-1",
-        "critic-2", "reflection-2", "critic-3",
+        "critic-0",
+        "reflection",
+        "critic-1",
+        "reflection-1",
+        "critic-2",
+        "reflection-2",
+        "critic-3",
     ]
     assert root.interpretation_review is None
 
@@ -921,7 +1015,7 @@ def test_grounding_checkpoint_reopens_without_new_model_calls(investigated):
         service = AgentService(
             store, lambda role, mode: pytest.fail("No fresh model needed"), saver, telemetry
         )
-        parsed, _ = service._graph(root, snapshot, "critic-0", candidate=root.result)
+        parsed, _ = service._run_phase(root, snapshot, "critic-0", candidate=root.result)
     assert parsed == root.interpretation_review.rounds[-1].assessment.model_dump()
 
 
@@ -992,10 +1086,12 @@ def test_casefile_retains_the_accepted_decision_sources_and_physical_abstention(
             )
             assert build_casefile(on_target, snapshot, dependencies, receipts).report_target_met
             assert not build_casefile(late, snapshot, dependencies, receipts).report_target_met
-            archived = late.model_copy(update={
-                "deadline": root.created_at + timedelta(seconds=300),
-                "updated_at": root.created_at + timedelta(seconds=300.001),
-            })
+            archived = late.model_copy(
+                update={
+                    "deadline": root.created_at + timedelta(seconds=300),
+                    "updated_at": root.created_at + timedelta(seconds=300.001),
+                }
+            )
             archived_case = build_casefile(archived, snapshot, dependencies, receipts)
             assert archived_case.report_target_seconds == 300
             assert not archived_case.report_target_met
@@ -1038,16 +1134,47 @@ def test_fabricated_assertion_is_revised_and_reviewed_with_persisted_budget(
 
     store, cases, telemetry = investigated
     replay, snapshot, _, _ = cases["S4"]
+    fabricated_claim = "An independent inspection photograph confirms a pipe-wall crack."
 
     class FabricatingAuthor(ScriptedChatModel):
         def _generate(self, messages, stop=None, run_manager=None, **kwargs):
             output = super()._generate(messages, stop, run_manager, **kwargs)
             context = json.loads(messages[0].content.split("\nBOUND_CONTEXT\n", 1)[1])
             if context.get("unchanged_previously_grounded_units"):
-                assert set(context["candidate_paragraphs"]) == {"answer"}
+                assert set(context["candidate_paragraphs"]) == {"answer", "map_findings"}
                 assert set(context["source_texts"]) == set(
-                    context["candidate_paragraphs"]["answer"]["references"]
+                    reference
+                    for paragraph in context["candidate_paragraphs"].values()
+                    for reference in paragraph["references"]
                 )
+            if (
+                context["phase"].startswith("critic-")
+                and fabricated_claim in context["candidate_paragraphs"]["answer"]["text"]
+            ):
+                message = output.generations[0].message
+                assessment = json.loads(message.content)
+                assessment["decision"] = "revise"
+                for check in assessment["checks"]:
+                    if check["paragraph_id"] in {"answer", "map_findings"}:
+                        check.update(
+                            verdict="unsupported",
+                            reason="The original sources do not establish an inspected crack.",
+                            support=[],
+                            corrections=[
+                                {
+                                    "excerpt": fabricated_claim
+                                    if check["paragraph_id"] == "answer"
+                                    else "structured-map-v1",
+                                    "instruction": (
+                                        "Remove the invented inspection and physical confirmation."
+                                        if check["paragraph_id"] == "answer"
+                                        else "Synchronize map findings with the corrected answer."
+                                    ),
+                                    "source_references": ["OP-VALVE-001"],
+                                }
+                            ],
+                        )
+                message.content = json.dumps(assessment)
             if context["phase"].startswith("reflection"):
                 assert context["source_texts"]
                 assert context["revision_targets"]["answer"]["text"]
@@ -1065,17 +1192,18 @@ def test_fabricated_assertion_is_revised_and_reviewed_with_persisted_budget(
             ):
                 message = output.generations[0].message
                 result = json.loads(message.content)
-                fabricated = {
-                    "text": "An independent inspection photograph confirms a pipe-wall crack.",
-                    "references": ["OP-VALVE-001"],
-                }
                 if context["phase"] == "reflection":
-                    next(
-                        revision for revision in result["revisions"]
+                    paragraph = next(
+                        revision
+                        for revision in result["revisions"]
                         if revision["paragraph_id"] == "answer"
-                    ).update(fabricated)
+                    )
                 else:
-                    result["interpretation"]["answer"] = fabricated
+                    paragraph = result["interpretation"]["answer"]
+                paragraph["text"] += " " + fabricated_claim
+                paragraph["references"] = list(
+                    dict.fromkeys([*paragraph["references"], "OP-VALVE-001"])
+                )
                 message.content = json.dumps(result)
             return output
 
@@ -1094,7 +1222,7 @@ def test_fabricated_assertion_is_revised_and_reviewed_with_persisted_budget(
             root = store.get_task(root.id)
             if root.state in {"SUCCEEDED", "ABSTAINED", "FAILED"}:
                 break
-    assert root.model_calls == (5 if repair_allowed else 9)
+    assert root.model_calls == (4 if repair_allowed else 8)
     if not repair_allowed:
         assert root.state == "FAILED"
         assert root.error_code == "grounding_rejected"

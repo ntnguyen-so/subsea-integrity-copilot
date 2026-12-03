@@ -23,7 +23,9 @@ class MonitoringWarning(Contract):
 
 
 def monitoring_warning(
-    snapshot: WindowSnapshot | None, *, sensor_alerts_only: bool = False,
+    snapshot: WindowSnapshot | None,
+    *,
+    sensor_alerts_only: bool = False,
     workflow: Workflow | None = None,
 ) -> MonitoringWarning:
     """Project numerical status promptly, without waiting for or claiming model confirmation.
@@ -77,14 +79,15 @@ def monitoring_warning(
         if workflow == "agent_assisted":
             title = (
                 f"{count} {'sensor' if count == 1 else 'sensors'} flagged by monitoring"
-                if count else "No sensors flagged in the latest monitoring window"
+                if count
+                else "No sensors flagged in the latest monitoring window"
             )
             message = (
                 "See the agent investigation below for cause assessment and inspection "
                 "recommendations. Follow existing response procedures; "
                 "do not wait for AI before taking required action."
-                if count else
-                "Continue monitoring. Agent reports apply to their own investigation windows."
+                if count
+                else "Continue monitoring. Agent reports apply to their own investigation windows."
             )
     elif snapshot.event.hypothesis == "suspected_leak":
         kind, severity = "possible_leak", "attention"

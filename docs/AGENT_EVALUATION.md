@@ -1,9 +1,11 @@
 # Agent operations evaluation
 
-**Historical matched benchmark.** Results below retain their original policy,
-300-second root budget and recorded attempts. They do not measure the current
-SDK transport or 900-second runtime. See the [engineering report](REPORT.md) for
-current behavior and [qualification ledger](RESULTS.md) for subsequent cohorts.
+I compared the original hosted specialist workflow with a quality-aware fixed
+workflow on matched synthetic evidence. This historical benchmark retains its
+300-second root budget, policy and recorded attempts. The
+[architecture guide](AGENT_ARCHITECTURE.md) describes the current runtime, and the
+[development ledger](AGENT_SHOWCASE_RESULTS.md) covers the later
+fixed/single-investigator/specialist comparison.
 
 ## Measured result: first attempts and explicit retries
 
@@ -11,7 +13,7 @@ The genuine hosted cohort completed all **18 planned attempts**. **15/18**
 produced rubric-correct, reviewed reports within 300s; the other three failed
 closed. The matched quality-aware fixed workflow produced **18/18** rubric-correct
 reports and was faster on all 15 pairs where both completed correctly.
-**The claim "same accuracy, agents are faster than rules" is not supported.**
+The fixed workflow achieved the stronger first-attempt result in this cohort.
 
 | Measure | Hosted agents, first attempts | Quality-aware fixed reports |
 |---|---:|---:|

@@ -28,7 +28,7 @@ from subsea_copilot.history import HistoryRangeCache, read_history
 from subsea_copilot.profiles import compact_comparison
 from subsea_copilot.public_activity import public_check, tool_selection
 from subsea_copilot.runtime.diagnostics import validation_diagnostic
-from subsea_copilot.runtime.registry import role_policy, tool_schemas
+from subsea_copilot.runtime.registry import role_policy, tool_schemas, tool_scope
 from subsea_copilot.store import BudgetExceeded
 from subsea_copilot.synthetic import generate_pack
 from subsea_copilot.validation import ValidationError, compatible
@@ -36,6 +36,9 @@ from subsea_copilot.validation import ValidationError, compatible
 
 def ranked_findings(snapshot: WindowSnapshot) -> list[QualityFinding]:
     """Order a bounded health page by concerns, prioritizing exclusions on larger layouts."""
+    # Guide section 9: this ranking chooses review candidates, not fault labels.
+    # Missingness/exclusions and deterministic tie-breaks make a bounded page
+    # reproducible; unreturned instruments must not be interpreted as cleared.
     support = set(snapshot.event.supporting_sensor_ids)
     return sorted(
         snapshot.quality.findings,
@@ -143,9 +146,18 @@ def pressure_regions(snapshot: WindowSnapshot) -> list[dict[str, Any]]:
 
 class ToolGateway:
     """Enforce reads against one leased task and its pinned immutable evidence view."""
+
+    # Harness guide sections 8-11: this is the execution boundary for both model
+    # requests and required intake. Application-read-only means no asset control;
+    # bookkeeping still writes receipts, counters and events to application storage.
     def __init__(
-        self, store: Any, task: AgentTask, snapshot: WindowSnapshot, telemetry: Any,
-        *, activity_span: Any = None,
+        self,
+        store: Any,
+        task: AgentTask,
+        snapshot: WindowSnapshot,
+        telemetry: Any,
+        *,
+        activity_span: Any = None,
     ):
         if task.decision_policy == "llm-diagnosis-v1":
             snapshot = measurement_snapshot(snapshot)
@@ -156,6 +168,9 @@ class ToolGateway:
 
     def dependencies(self) -> list[AgentTask]:
         """Return compatible accepted tasks constrained by sibling/child or authorized reuse."""
+        # Matching scope is necessary but not sufficient: diagnosis reads its
+        # linked quality sibling, while synthesis reads children or explicit reuse
+        # sources. This prevents laundering unrelated specialist prose as evidence.
         candidates = self.store.list_tasks(self.task.generation_id)
         if self.task.role == "event_diagnosis":
             return [
@@ -184,25 +199,33 @@ class ToolGateway:
         return []
 
     def _authorize(self, name: str, arguments: dict[str, Any]) -> None:
-        if name not in role_policy(self.task.role, self.task.decision_policy).tools:
+        if (
+            name
+            not in role_policy(
+                self.task.role,
+                self.task.decision_policy,
+                self.task.strategy,
+            ).tools
+        ):
             raise ValidationError("tool_authority", "Tool is not allowed for this role.")
         self._validate_scope(arguments)
 
     def _argument_schemas(self) -> dict[str, Any]:
         return {
             schema["function"]["name"]: schema["function"]["parameters"]
-            for schema in tool_schemas(self.task.role, self.task.decision_policy)
+            for schema in tool_schemas(
+                self.task.role,
+                self.task.decision_policy,
+                self.task.strategy,
+            )
         }
 
     def _validate_scope(self, arguments: dict[str, Any]) -> None:
         """Require exact site, window and all numerical version pins before any read."""
-        bound = {
-            "site_id": self.snapshot.site_id,
-            "snapshot_id": self.snapshot.id,
-            "pack_version": self.snapshot.pack_version,
-            "baseline_version": self.snapshot.baseline_version,
-            "parameter_version": self.snapshot.parameter_version,
-        }
+        # Schemas advertised to the model help form correct requests, but are not
+        # a security boundary. Recheck exact pins even for application intake and
+        # receipt replay; a known call ID cannot select another incident/version.
+        bound = tool_scope(self.snapshot)
         if (
             not isinstance(arguments, dict)
             or not set(bound) <= set(arguments)
@@ -213,9 +236,13 @@ class ToolGateway:
             )
 
     def _validate_knowledge_check(self, name: str, arguments: dict[str, Any]) -> None:
+        # Guidance explains the intended discriminating check; it is not proof of
+        # a physical event. Only cards pinned for this task/role can motivate reads.
         if name.startswith("history.") and self.task.knowledge_packet:
             applicable = {
-                card.id for card in self.task.knowledge_packet.cards if self.task.role in card.roles
+                card.id
+                for card in self.task.knowledge_packet.cards
+                if self.task.role in card.roles or self.task.strategy == "investigator-v1"
             }
             selected = arguments.get("knowledge_ids")
             question = arguments.get("check_question")
@@ -263,33 +290,50 @@ class ToolGateway:
             raise ValidationError(
                 "tool_arguments", "Receipt retrieval requires a receipt_id string and ids=[]."
             )
-        if "offset" in arguments and (
-            type(arguments["offset"]) is not int or arguments["offset"] < 0
-        ):
-            raise ValidationError("tool_arguments", "Page offset must be a nonnegative integer.")
+        for field in ("offset", "comparison_offset"):
+            if field in arguments and (type(arguments[field]) is not int or arguments[field] < 0):
+                raise ValidationError(
+                    "tool_arguments", "Page offset must be a nonnegative integer."
+                )
 
     def _read(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Resolve an authorized read; the surrounding dispatcher owns audit and budgets."""
         snapshot = self.snapshot
         if name.startswith("history."):
             return read_history(
-                self.store, self.task, snapshot, name, arguments, range_cache=self._history_ranges,
+                self.store,
+                self.task,
+                snapshot,
+                name,
+                arguments,
+                range_cache=self._history_ranges,
             )
         ledger = {
             k: c.model_dump(mode="json")
             for k, c in snapshot.claims.items()
-            if c.kind in role_policy(self.task.role, self.task.decision_policy).claim_kinds
+            if c.kind
+            in role_policy(
+                self.task.role,
+                self.task.decision_policy,
+                self.task.strategy,
+            ).claim_kinds
         }
         basic = {k: c for k, c in ledger.items() if c["kind"] in {"coverage", "limitation"}}
         event = {k: c for k, c in ledger.items() if c["kind"] in {"hypothesis", "limitation"}}
         if name == "evidence.get":
             if "receipt_id" in arguments:
                 # Retrieval reopens this task's original result; it never reruns that tool.
+                # The new evidence.get call still spends its own tool allowance,
+                # but the returned document/comparison retains the original result
+                # hash and origin. This is different from dispatch replaying an
+                # identical call ID, which spends no new execution reservation.
                 receipt = next(
                     (
-                        item for item in self.store.tool_receipts(self.task.id)
+                        item
+                        for item in self.store.tool_receipts(self.task.id)
                         if item["call_id"] == arguments["receipt_id"]
-                        and not item.get("error") and item.get("result") is not None
+                        and not item.get("error")
+                        and item.get("result") is not None
                     ),
                     None,
                 )
@@ -329,6 +373,9 @@ class ToolGateway:
                 "claims": basic,
             }
         if name == "quality.sensor_patterns":
+            # One page is a bounded claim review. The full computed findings stay
+            # in storage, and partial_health_review travels through handoffs.
+            # Current policy strips legacy drift/disagreement decisions here too.
             start = arguments.get("offset", 0)
             findings = ranked_findings(snapshot)
             page = findings[start : start + HEALTH_PAGE_SIZE]
@@ -341,11 +388,15 @@ class ToolGateway:
                 and (c["value"].get("sensor_id"), c["value"].get("channel")) in identities
             }
             return {
-                "findings": [f.model_dump(
-                    mode="json",
-                    exclude={"drift_suspected", "peer_disagreement"}
-                    if self.task.decision_policy == "llm-diagnosis-v1" else set(),
-                ) for f in page],
+                "findings": [
+                    f.model_dump(
+                        mode="json",
+                        exclude={"drift_suspected", "peer_disagreement"}
+                        if self.task.decision_policy == "llm-diagnosis-v1"
+                        else set(),
+                    )
+                    for f in page
+                ],
                 "pagination": {
                     "total": len(findings),
                     "offset": start,
@@ -389,6 +440,8 @@ class ToolGateway:
                 "failure_domain_count": snapshot.quality.failure_domains_available,
             }
         if name == "pressure.measurements":
+            # Catalog only: actual source values come from evidence.get receipts.
+            # Supplying these IDs must not introduce a hidden cause/localizer.
             return {
                 "evidence_ids": [
                     identifier
@@ -396,7 +449,8 @@ class ToolGateway:
                     if item.kind == "channel_summary"
                 ],
                 "claims": {
-                    key: claim for key, claim in basic.items()
+                    key: claim
+                    for key, claim in basic.items()
                     if claim["kind"] in {"coverage", "limitation"}
                 },
                 "policy": (
@@ -433,6 +487,9 @@ class ToolGateway:
                 "policy": "Read-only; usable anomalies preserved; no confirmed or safe status.",
             }
         if name == "task.result":
+            # Revalidate scope, lineage, original receipts and specialist contract
+            # before building the handoff. reviewed_context carries actual record/
+            # comparison bodies, not just a summary that downstream roles must trust.
             child = self.store.get_task(arguments["task_id"])
             if child is None or not compatible(self.task, child, snapshot):
                 raise ValidationError(
@@ -490,9 +547,10 @@ class ToolGateway:
                     offset = arguments.get("comparison_offset", 0)
                     if offset and offset >= len(comparisons):
                         raise ValidationError("handoff_page", "Comparison page is out of range.")
-                    reviewed_context["comparisons"] = comparisons[offset:offset + 1]
+                    reviewed_context["comparisons"] = comparisons[offset : offset + 1]
                     reviewed_context["pagination"] = {
-                        "offset": offset, "total": len(comparisons),
+                        "offset": offset,
+                        "total": len(comparisons),
                         "next_offset": offset + 1 if offset + 1 < len(comparisons) else None,
                     }
             return {
@@ -506,9 +564,7 @@ class ToolGateway:
 
     def _trace_attributes(self, call: dict[str, Any]) -> dict[str, Any]:
         selection = tool_selection(self.task.role, call)
-        name = (
-            call["name"] if call["name"] in self._argument_schemas() else "unauthorized"
-        )
+        name = call["name"] if call["name"] in self._argument_schemas() else "unauthorized"
         return {
             "task_id": self.task.id,
             "role": self.task.role,
@@ -517,39 +573,42 @@ class ToolGateway:
             "dispatch_origin": selection["origin"],
             "selection.provenance": selection["decision_provenance"],
             "tool.goal": selection["purpose"],
-            "selection.summary": selection["decision_summary"] or (
-                "The model requested this tool; no public selection explanation was recorded."
-            ),
-            "selection.parameter.summary": selection["parameter_summary"] or (
-                "No public explanation of the parameter choice was recorded."
-            ),
+            "selection.summary": selection["decision_summary"]
+            or ("The model requested this tool; no public selection explanation was recorded."),
+            "selection.parameter.summary": selection["parameter_summary"]
+            or ("No public explanation of the parameter choice was recorded."),
             "selection.parameter.provenance": selection["parameter_provenance"],
             "selection.rule.name": selection["selection_rule"],
             "model_call_id": selection["model_call_id"] or "",
             "model_span_id": selection["model_span_id"] or "",
             "model.turn.index": selection["model_turn_index"] or 0,
             "tool.selection.input": json.dumps(selection, allow_nan=False),
-            "langfuse.observation.input": json.dumps({
-                "why_this_call": selection["decision_summary"],
-                "why_these_parameters": selection["parameter_summary"],
-                "tool": name,
-                "arguments": call["args"],
-                "selection": selection,
-                "scope": {
-                    "snapshot_id": self.snapshot.id,
-                    "input_hash": self.snapshot.input_hash,
-                    "window_start_seconds": self.snapshot.end_seconds - (
-                        self.snapshot.window_end - self.snapshot.window_start
-                    ).total_seconds(),
-                    "window_end_seconds": self.snapshot.end_seconds,
-                    "source_clock_seconds": self.snapshot.clock_seconds,
-                    "decision_policy": self.task.decision_policy,
+            "langfuse.observation.input": json.dumps(
+                {
+                    "why_this_call": selection["decision_summary"],
+                    "why_these_parameters": selection["parameter_summary"],
+                    "tool": name,
+                    "arguments": call["args"],
+                    "selection": selection,
+                    "scope": {
+                        "snapshot_id": self.snapshot.id,
+                        "input_hash": self.snapshot.input_hash,
+                        "window_start_seconds": self.snapshot.end_seconds
+                        - (self.snapshot.window_end - self.snapshot.window_start).total_seconds(),
+                        "window_end_seconds": self.snapshot.end_seconds,
+                        "source_clock_seconds": self.snapshot.clock_seconds,
+                        "decision_policy": self.task.decision_policy,
+                    },
                 },
-            }, allow_nan=False),
+                allow_nan=False,
+            ),
         }
 
     def _trace_parent_call(
-        self, call: dict[str, Any], update: dict[str, Any], execution: dict[str, Any],
+        self,
+        call: dict[str, Any],
+        update: dict[str, Any],
+        execution: dict[str, Any],
     ) -> None:
         if self.activity_span is None:
             return
@@ -561,13 +620,13 @@ class ToolGateway:
             "origin": selection["origin"],
             "provenance": selection["decision_provenance"],
             "purpose": selection["purpose"],
-            "why_this_call": selection["decision_summary"] or (
-                "The model requested this tool; no public selection explanation was recorded."
-            ),
-            "why_these_parameters": selection["parameter_summary"] or (
-                "No public explanation of the parameter choice was recorded."
-            ),
-            "trigger": application["trigger"] if application else (
+            "why_this_call": selection["decision_summary"]
+            or ("The model requested this tool; no public selection explanation was recorded."),
+            "why_these_parameters": selection["parameter_summary"]
+            or ("No public explanation of the parameter choice was recorded."),
+            "trigger": application["trigger"]
+            if application
+            else (
                 "Actual model tool request; see its public explanation and declared "
                 "references. These are not independently validated motivations."
             ),
@@ -598,31 +657,53 @@ class ToolGateway:
                 "result.summary": entry["result_summary"],
             }.items():
                 self.activity_span.set_attribute(f"{prefix}.{suffix}", value)
-        self.activity_span.set_attribute("agent.tool_calls.input", json.dumps({
-            "scope": "Actual gateway dispatches in this agent attempt, not prior attempts.",
-            "authority_notice": (
-                "Application intake is policy-owned. Only model_request entries are "
-                "model-selected; public explanations are not private model reasoning."
+        self.activity_span.set_attribute(
+            "agent.tool_calls.input",
+            json.dumps(
+                {
+                    "scope": "Actual gateway dispatches in this agent attempt, not prior attempts.",
+                    "authority_notice": (
+                        "Application intake is policy-owned. Only model_request entries are "
+                        "model-selected; public explanations are not private model reasoning."
+                    ),
+                    "actual_call_count": index,
+                    "indexed_call_limit": 64,
+                    "index_limit_note": (
+                        "All dispatches remain in calls; indexed previews stop at 64."
+                    ),
+                    "calls": self.trace_calls,
+                },
+                allow_nan=False,
             ),
-            "actual_call_count": index,
-            "indexed_call_limit": 64,
-            "index_limit_note": "All dispatches remain in calls; indexed previews stop at 64.",
-            "calls": self.trace_calls,
-        }, allow_nan=False))
-        self.activity_span.set_attribute("agent.selection.summary", "\n".join(
-            f"{number}. {item['tool']} [{item['origin']}]: {item['why_this_call']} "
-            f"Parameters: {item['why_these_parameters']} Result: {item['result_summary']}"
-            for number, item in enumerate(self.trace_calls, 1)
-        ))
+        )
+        self.activity_span.set_attribute(
+            "agent.selection.summary",
+            "\n".join(
+                f"{number}. {item['tool']} [{item['origin']}]: {item['why_this_call']} "
+                f"Parameters: {item['why_these_parameters']} Result: {item['result_summary']}"
+                for number, item in enumerate(self.trace_calls, 1)
+            ),
+        )
 
     def _trace_outcome(
-        self, span: Any, call: dict[str, Any], result: dict[str, Any] | None,
-        error: str | None, diagnostic: dict[str, Any] | None, *,
-        executed: bool, replayed: bool = False,
+        self,
+        span: Any,
+        call: dict[str, Any],
+        result: dict[str, Any] | None,
+        error: str | None,
+        diagnostic: dict[str, Any] | None,
+        *,
+        executed: bool,
+        replayed: bool = False,
     ) -> None:
         update = public_check(
-            self.task.role, call["id"], call["name"], call["args"],
-            result, error, completed=True,
+            self.task.role,
+            call["id"],
+            call["name"],
+            call["args"],
+            result,
+            error,
+            completed=True,
         )
         execution = {
             "executed": executed,
@@ -634,30 +715,50 @@ class ToolGateway:
         for key, value in execution.items():
             span.set_attribute(f"tool.{key}", value)
         span.set_attribute(
-            "outcome", "failed" if error else "replayed" if replayed else "completed",
+            "outcome",
+            "failed" if error else "replayed" if replayed else "completed",
         )
         span.set_attribute("evidence.claim_count", len(update.get("claim_refs", [])))
         span.set_attribute(
-            "tool.result.summary", update.get("observation", "No result body was recorded."),
+            "tool.result.summary",
+            update.get("observation", "No result body was recorded."),
         )
         span.set_attribute(
             "langfuse.observation.output",
-            json.dumps({
-                "public_update": update, "execution": execution,
-                "result": result, "error": error, "rejection": diagnostic,
-            }, allow_nan=False),
+            json.dumps(
+                {
+                    "public_update": update,
+                    "execution": execution,
+                    "result": result,
+                    "error": error,
+                    "rejection": diagnostic,
+                },
+                allow_nan=False,
+            ),
         )
-        span.add_event("tool.activity", {
-            "call_id": call["id"], "tool": call["name"], "role": self.task.role,
-            "tool.accepted": error is None, "tool.executed": executed,
-            "tool.replayed": replayed,
-            "tool.selection.input": json.dumps(tool_selection(self.task.role, call)),
-            "tool.result.output": json.dumps(update),
-        })
+        span.add_event(
+            "tool.activity",
+            {
+                "call_id": call["id"],
+                "tool": call["name"],
+                "role": self.task.role,
+                "tool.accepted": error is None,
+                "tool.executed": executed,
+                "tool.replayed": replayed,
+                "tool.selection.input": json.dumps(tool_selection(self.task.role, call)),
+                "tool.result.output": json.dumps(update),
+            },
+        )
         self._trace_parent_call(call, update, execution)
 
     def dispatch(self, call: dict[str, Any]) -> dict[str, Any]:
         """Authorize, replay-or-reserve, execute and persist a bounded read outcome."""
+        # Guide sections 8, 10 and 15: the order is deliberate:
+        #   authorize scope -> replay exact receipt OR reserve -> validate args
+        #   -> read -> enforce size -> persist outcome -> expose public activity.
+        # Authority/scope denial executes nothing and consumes no tool reservation.
+        # Later argument/content failures consume the reserved attempt but provide
+        # no accepted evidence. Replayed receipts are not newly executed progress.
         call_id, name, arguments = call["id"], call["name"], call["args"]
         diagnostic: dict[str, Any] | None = None
         try:
@@ -670,35 +771,53 @@ class ToolGateway:
                             "receipt_conflict", "Replayed call changed its payload."
                         )
                     with self.telemetry.span(
-                        f"tool.{name}", self._trace_attributes(call),
+                        f"tool.{name}",
+                        self._trace_attributes(call),
                     ) as span:
                         self._trace_outcome(
-                            span, call, receipt.get("result"), receipt.get("error"),
-                            receipt.get("diagnostic"), executed=False, replayed=True,
+                            span,
+                            call,
+                            receipt.get("result"),
+                            receipt.get("error"),
+                            receipt.get("diagnostic"),
+                            executed=False,
+                            replayed=True,
                         )
                     return {
-                        "result": receipt.get("result"), "error": receipt.get("error"),
+                        "result": receipt.get("result"),
+                        "error": receipt.get("error"),
                         **(
                             {"rejection": receipt["diagnostic"]}
-                            if receipt.get("diagnostic") else {}
+                            if receipt.get("diagnostic")
+                            else {}
                         ),
                     }
             self.task = self.store.reserve_tool_call(
-                self.task.id, self.task.lease_token,
-                role_policy(self.task.role, self.task.decision_policy).tool_limit
+                self.task.id,
+                self.task.lease_token,
+                role_policy(
+                    self.task.role,
+                    self.task.decision_policy,
+                    self.task.strategy,
+                ).tool_limit,
             )
         except (ValidationError, BudgetExceeded) as exc:
             assert self.task.lease_token is not None
             diagnostic = {
                 **validation_diagnostic(
                     ValidationError(exc.code, "Persisted tool-call budget exhausted.")
-                    if isinstance(exc, BudgetExceeded) else exc
+                    if isinstance(exc, BudgetExceeded)
+                    else exc
                 ),
-                "call_id": call_id, "role": self.task.role,
-                "tool": name if name in role_policy(
-                    self.task.role, self.task.decision_policy
-                ).tools else "unauthorized",
-                "executed": False, "result_accepted": False, "repair_requested": False,
+                "call_id": call_id,
+                "role": self.task.role,
+                "tool": name
+                if name
+                in role_policy(self.task.role, self.task.decision_policy, self.task.strategy).tools
+                else "unauthorized",
+                "executed": False,
+                "result_accepted": False,
+                "repair_requested": False,
             }
             self.store.record_task_event(
                 self.task.id, self.task.lease_token, "tool.rejected", diagnostic
@@ -716,11 +835,20 @@ class ToolGateway:
                 self._trace_parent_call(
                     call,
                     public_check(
-                        self.task.role, call_id, name, arguments, error=exc.code,
+                        self.task.role,
+                        call_id,
+                        name,
+                        arguments,
+                        error=exc.code,
                         completed=True,
                     ),
-                    {"executed": False, "accepted": False, "replayed": False,
-                     "progress": False, "execution_order": None},
+                    {
+                        "executed": False,
+                        "accepted": False,
+                        "replayed": False,
+                        "progress": False,
+                        "execution_order": None,
+                    },
                 )
             raise
         update = public_check(self.task.role, call_id, name, arguments)
@@ -742,7 +870,9 @@ class ToolGateway:
             try:
                 # Argument failures consume the reserved attempt but yield no accepted evidence.
                 self._validate_arguments(
-                    name, arguments, self._argument_schemas(),
+                    name,
+                    arguments,
+                    self._argument_schemas(),
                 )
                 self._validate_knowledge_check(name, arguments)
                 executed = True
@@ -751,6 +881,9 @@ class ToolGateway:
                     result["investigation_step"] = self.task.tool_calls
                     result["intent"] = arguments["intent"]
                 if len(json.dumps(result, allow_nan=False).encode()) > TOOL_RESULT_MAX_BYTES:
+                    # Do not publish a partial body as success. The original size
+                    # failure must remain explicit rather than becoming an empty
+                    # "no issues found" result in the next model turn.
                     result = None
                     raise ValidationError(
                         "payload_too_large", "Required evidence exceeds the tool payload allowance."
@@ -761,25 +894,37 @@ class ToolGateway:
                 span.record_exception(exc)
                 assert self.task.lease_token is not None
                 diagnostic = {
-                    **validation_diagnostic(exc), "call_id": call_id, "tool": name,
-                    "role": self.task.role, "executed": executed, "result_accepted": False,
+                    **validation_diagnostic(exc),
+                    "call_id": call_id,
+                    "tool": name,
+                    "role": self.task.role,
+                    "executed": executed,
+                    "result_accepted": False,
                     "repair_requested": False,
                 }
                 self.store.record_task_event(
-                    self.task.id, self.task.lease_token, "tool.rejected", diagnostic,
+                    self.task.id,
+                    self.task.lease_token,
+                    "tool.rejected",
+                    diagnostic,
                 )
             except Exception as exc:
                 error = getattr(exc, "code", "tool_failed")
                 span.set_attribute("error.code", error)
                 self._trace_outcome(
-                    span, call, None, error, {
+                    span,
+                    call,
+                    None,
+                    error,
+                    {
                         "code": error,
                         "exception_type": type(exc).__name__,
                         "sqlstate": getattr(exc, "sqlstate", None),
                         "executed": executed,
                         "result_accepted": False,
                         "repair_requested": False,
-                    }, executed=executed,
+                    },
+                    executed=executed,
                 )
                 raise
             self.store.record_tool_call(
@@ -815,6 +960,7 @@ class ToolGateway:
                 },
             )
         return {
-            "result": result, "error": error,
+            "result": result,
+            "error": error,
             **({"rejection": diagnostic} if diagnostic is not None else {}),
         }

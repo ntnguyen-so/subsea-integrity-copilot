@@ -21,8 +21,9 @@ from subsea_copilot.operations_evaluation import (
 
 
 def test_review_audit_counts_indexed_reflections_and_still_requires_each_critic():
-    phases = Counter({"critic-0": 1, "critic-1": 1, "critic-2": 1,
-                      "reflection": 1, "reflection-1": 1})
+    phases = Counter(
+        {"critic-0": 1, "critic-1": 1, "critic-2": 1, "reflection": 1, "reflection-1": 1}
+    )
     assert review_sequence_complete(["revise", "revise", "accept"], phases)
     phases["critic-1"] = 0
     assert not review_sequence_complete(["revise", "revise", "accept"], phases)

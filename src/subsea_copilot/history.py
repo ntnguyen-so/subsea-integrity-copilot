@@ -36,6 +36,9 @@ HistoryRangeCache = dict[tuple[str, ...], tuple[list[CanonicalObservation], str]
 
 def admissible(document: dict[str, Any], as_of: datetime) -> bool:
     """Check current authority after store-level availability/effective-time filtering."""
+    # Harness guide sections 5 and 10: a visible draft, expired or superseded
+    # record may be useful counterevidence, but cannot become current operational
+    # authority merely because search ranked it highly or the model cited it.
     expiry = document.get("effective_to")
     return document["status"] == "approved" and (
         expiry is None or datetime.fromisoformat(expiry) >= as_of
@@ -84,6 +87,9 @@ def read_history(
         return clean
 
     if name == "history.search":
+        # Discovery returns excerpts, not a read receipt for the original body.
+        # An empty result means no matching visible record under this query/scope,
+        # not proof that no maintenance or operating event ever happened.
         query, selected = arguments.get("query"), arguments.get("asset_ids")
         if (
             not isinstance(query, str)
@@ -129,6 +135,9 @@ def read_history(
     if not any(row["name"] == "history.search" for row in receipts):
         raise ValidationError("history_sequence", "Observe search evidence before follow-up.")
     if name == "history.read":
+        # Follow discovered IDs/record references rather than enumerate arbitrary
+        # documents. Available-at/effective-time and scenario scoping stay in
+        # Store; admissibility stays explicit in each returned original.
         ids = arguments.get("document_ids")
         found = {
             doc["id"]
@@ -199,23 +208,38 @@ def read_history(
             "history_range",
             "Compare a bounded sensor group in a bounded past range with two >=10s periods.",
         )
+    # Guide sections 4 and 9: numeric comparison uses normalized measurements
+    # received by the pinned arrival clock. Its start/split/end refer to measured
+    # history, never today's wall clock. Null/gaps are not zero-pressure samples.
+    # The cache avoids renormalizing an identical immutable range/sensor group while
+    # preserving task-local gateway execution and receipts for each comparison.
     range_key = (
-        task.tenant_id, task.site_id, task.generation_id, snapshot.id,
-        snapshot.pack_version, snapshot.input_hash, task.history_version,
-        as_of.isoformat(), str(start), str(end),
+        task.tenant_id,
+        task.site_id,
+        task.generation_id,
+        snapshot.id,
+        snapshot.pack_version,
+        snapshot.input_hash,
+        task.history_version,
+        as_of.isoformat(),
+        str(start),
+        str(end),
+        *sorted(ids),
     )
     cached = range_cache.get(range_key) if range_cache is not None else None
     if cached is None:
-        originals = [
-            row.original
-            for row in store.observations(
-                task.generation_id,
-                replay.epoch + timedelta(seconds=start),
-                replay.epoch + timedelta(seconds=end),
-            )
-            if row.received_at <= as_of
+        start_at = replay.epoch + timedelta(seconds=start)
+        end_at = replay.epoch + timedelta(seconds=end)
+        # Resolve every visible variant of the selected identities before applying
+        # event-time bounds: a conflicting payload can move outside the interval.
+        originals = store.sensor_records(task.generation_id, ids, start_at, end_at, as_of)
+        rows = [
+            row
+            for row in normalize_records(originals, pack)
+            if row.channel == "pressure"
+            and row.sensor_id in ids
+            and start_at <= row.observed_at < end_at
         ]
-        rows = [row for row in normalize_records(originals, pack) if row.channel == "pressure"]
         input_hash = content_hash([row.model_dump(mode="json") for row in rows])
         if range_cache is not None:
             range_cache[range_key] = rows, input_hash
@@ -237,7 +261,8 @@ def read_history(
                 }
                 for i, first in enumerate(ids)
                 for j, second in enumerate(ids)
-                if i < j and sensors[first].segment_id == sensors[second].segment_id
+                if i < j
+                and sensors[first].segment_id == sensors[second].segment_id
                 and sensors[first].station_id == sensors[second].station_id
             ],
         }

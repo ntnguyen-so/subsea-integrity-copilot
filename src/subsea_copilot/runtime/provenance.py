@@ -20,7 +20,6 @@ from subsea_copilot.contracts import (
 from subsea_copilot.grounding import GroundingCheckBatch, InterpretationRevision
 from subsea_copilot.llm.copilot_cli import PROMPT_INSTRUCTIONS
 from subsea_copilot.prompts import PromptTemplate, prompt_manifest, prompt_manifest_sha256
-from subsea_copilot.runtime.agent import WorkPlan
 from subsea_copilot.runtime.context import (
     COMPACTION_STAGES,
     CONTEXT_HEADROOM_CHARS,
@@ -33,25 +32,47 @@ from subsea_copilot.runtime.registry import role_policy, tool_schemas
 BOUND_ENVELOPE = "\nBOUND_CONTEXT\n"
 RUNTIME_ENVELOPE = "RUNTIME_REPLY_CONSTRAINTS\n"
 _PACKAGE = Path(__file__).resolve().parents[1]
+# Harness guide section 17: these are literal source-byte hashes, deliberately
+# including comments. Documentation-only source edits preserve Python behavior
+# but still change harness identity on a fresh process. Old checkpoints may then
+# require a new investigation; never bypass identity checks to conceal that drift.
 _IMPLEMENTATION = {
     "\\".join(parts): hashlib.sha256(_PACKAGE.joinpath(*parts).read_bytes()).hexdigest()
     for parts in (
-        ("runtime", "agent.py"), ("runtime", "context.py"),
-        ("runtime", "diagnostics.py"), ("runtime", "gateway.py"),
-        ("runtime", "workflow.py"), ("runtime", "provenance.py"),
-        ("llm", "copilot_cli.py"), ("validation.py",),
-        ("grounding.py",), ("redaction.py",), ("history.py",), ("interpretation.py",),
-        ("agent_evidence.py",), ("runtime", "registry.py"),
+        ("runtime", "agent.py"),
+        ("runtime", "checkpointer.py"),
+        ("runtime", "context.py"),
+        ("runtime", "diagnostics.py"),
+        ("runtime", "gateway.py"),
+        ("runtime", "workflow.py"),
+        ("runtime", "provenance.py"),
+        ("llm", "copilot_cli.py"),
+        ("validation.py",),
+        ("grounding.py",),
+        ("redaction.py",),
+        ("history.py",),
+        ("interpretation.py",),
+        ("mapping_contracts.py",),
+        ("agent_evidence.py",),
+        ("runtime", "registry.py"),
         ("prompts", "__init__.py"),
     )
 }
 
 
 def harness_provenance(
-    task: AgentTask, phase: str, prompt: str, context: dict[str, Any], *, prompt_limit: int,
+    task: AgentTask,
+    phase: str,
+    prompt: str,
+    context: dict[str, Any],
+    *,
+    prompt_limit: int,
     prompt_asset: PromptTemplate | None = None,
 ) -> dict[str, Any]:
     """Fingerprint phase instructions and effective authority for checkpoint compatibility."""
+    # The template identity excludes incident values. AgentService separately
+    # hashes the actual serialized prompt, while snapshots and review material
+    # have their own hashes. Matching harness IDs does not mean matching case data.
     phase_kind = (
         "critic"
         if phase.startswith("critic-")
@@ -60,9 +81,7 @@ def harness_provenance(
         else phase
     )
     schema = (
-        WorkPlan
-        if phase_kind == "plan"
-        else GroundingCheckBatch
+        GroundingCheckBatch
         if phase_kind == "critic"
         else InterpretationRevision
         if phase_kind == "reflection"
@@ -88,9 +107,15 @@ def harness_provenance(
         "role": task.role,
         "role_policy": {
             key: sorted(value) if isinstance(value, frozenset) else value
-            for key, value in asdict(role_policy(task.role, task.decision_policy)).items()
+            for key, value in asdict(
+                role_policy(
+                    task.role,
+                    task.decision_policy,
+                    task.strategy,
+                )
+            ).items()
         },
-        "tools": tool_schemas(task.role, task.decision_policy),
+        "tools": tool_schemas(task.role, task.decision_policy, task.strategy),
         "decision_policy": task.decision_policy,
         "execution_bounds": {
             key: value
@@ -102,6 +127,9 @@ def harness_provenance(
         "context_headroom": CONTEXT_HEADROOM_CHARS,
         "context_stages": list(COMPACTION_STAGES),
     }
+    # Budget/context changes are part of reproducibility even if the role prompt
+    # text is unchanged. Hashes establish identity, not semantic equivalence,
+    # source correctness, model reasoning quality or physical diagnostic truth.
     policy_hash = content_hash(policy)
     # Reuse/resume must identify the harness, not merely the requested model or prompt name.
     identity: dict[str, Any] = {

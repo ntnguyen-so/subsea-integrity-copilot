@@ -120,12 +120,8 @@ test("both workflows expose identical monitoring interfaces and sensor evidence"
     await page.locator("#compare-sensors").click();
     await expect(page.locator("#comparison-charts svg")).toHaveCount(4, { timeout: 45_000 });
     const compared = await page.locator("#comparison-charts article > h3").allTextContents();
-    await page.locator("#inspect-raw").click();
-    await page.locator("#source-audit > summary").click();
-    await expect(page.locator("#raw-table table")).toBeVisible();
-    const evidence = (await page.locator("#evidence-chips button").allTextContents())
-      .map(label => label.split(" / ").slice(0, label.startsWith("CLAIM") ? 1 : 3).join(" / "));
-    return { compared, evidence };
+    await expect(page.locator("#source-audit, #raw-table, #evidence-chips")).toHaveCount(0);
+    return { compared };
   };
   const baseline = await prepare(page, "S7", 23, "scripted", "sensor_alerts");
   await expect(page.locator('#map-legend [data-legend="quality"]')).toHaveCount(0);
@@ -532,10 +528,19 @@ test("extended network supports readable branch focus without hiding manual cros
   await expect(page.locator("#sensor-title")).toContainText("P7-ST3-A");
   await expect(page.locator("#channel-charts svg")).toHaveCount(1);
   await page.locator("#map-focus").selectOption("");
-  for (const sensor of ["P5-ST4-A", "P5-ST5-A", "P7-ST1-A", "P7-ST2-A"]) {
+  const comparisonSensors = ["P5-ST4-A", "P5-ST5-A", "P7-ST1-A", "P7-ST2-A"];
+  for (const sensor of comparisonSensors) {
     await page.getByRole("checkbox", { name: `Compare ${sensor}`, exact: true }).check();
   }
+  const histories = Promise.all(comparisonSensors.map(async sensor => {
+    const response = await page.waitForResponse(response => response.request().method() === "GET"
+      && new URL(response.url()).pathname === `/api/windows/${projection.latest_window!.id}/sensors/${sensor}`,
+    { timeout: 15_000 });
+    expect(response.ok(), `${sensor} scoped pressure history`).toBeTruthy();
+    expect((await response.json()).sensor.id).toBe(sensor);
+  }));
   await page.locator("#compare-sensors").click();
+  await histories;
   await expect(page.locator("#comparison-charts svg")).toHaveCount(4);
   await expect(page.locator("#comparison-charts article > h3")).toHaveText([
     "P5-ST4-A / gateway-P5-1", "P5-ST5-A / gateway-P5-0",
@@ -584,10 +589,11 @@ test("server-confirmed clock and selected trends stay live; only explicit review
   ]);
   expect(values[0]).toBe(values[1]);
   await expect(page.locator("#source-clock")).toHaveAttribute("title", /Server-confirmed/);
-  await page.locator("#inspect-raw").click();
+  const selectedWindow = await page.locator("#window-history option").nth(1).getAttribute("value");
+  await page.locator("#window-history").selectOption(selectedWindow!);
   const pinned = await page.locator("#selected-basis").textContent();
   const latest = await page.locator("#source-clock").getAttribute("data-confirmed-seconds");
-  await expect(page.locator("#raw-table tbody tr")).not.toHaveCount(0);
+  await expect(page.locator("#channel-charts circle")).not.toHaveCount(0);
   await expect(page.locator("#source-clock")).not.toHaveAttribute("data-confirmed-seconds", latest!);
   await expect(page.locator("#selected-basis")).toHaveText(pinned!);
   await page.unrouteAll({ behavior: "wait" });
@@ -707,7 +713,10 @@ test("default view prioritizes map, trend and assessment while optional tools st
   await expect(page.locator("#selected-basis")).toBeHidden();
   await expect(page.locator("#comparison-panel")).toBeHidden();
   await expect(page.locator("#answer-preview")).toBeHidden();
-  for (const selector of [".run-settings", "#system-details", ".agent-diagnostics"]) {
+  await expect(page.locator("#system-details")).toHaveCount(0);
+  for (const selector of [
+    ".run-settings", ".map-notes", "#investigation-technical", "#execution-summary > details", ".data-provenance",
+  ]) {
     await expect(page.locator(selector)).not.toHaveAttribute("open");
   }
   const positions = await page.locator(".live-grid, .agent-status-panel").evaluateAll(elements =>
@@ -803,9 +812,8 @@ test(`${workflow} shows only pressure and missing-value sensor flags while retai
   }
   const sensor = quality[0].sensor_id;
   await page.getByRole("button", { name: `Trend ${sensor}`, exact: true }).click();
-  await page.locator("#inspect-raw").click();
-  await page.locator("#source-audit > summary").click();
-  await expect(page.locator("#raw-table table")).toBeVisible();
+  await expect(page.locator("#source-audit, #raw-table")).toHaveCount(0);
+  await expect(page.locator("#channel-charts svg")).not.toHaveCount(0);
 });
 }
 
@@ -869,11 +877,10 @@ test("two customer modes keep one interface and add only reviewed investigation 
   expect(before.tasks).toEqual([]);
   expect(before.episodes).toEqual([]);
   await page.screenshot({ path: "runtime/dashboard-sensor-alerts.png", fullPage: true });
-  await page.locator("#inspect-raw").click();
-  await page.locator("#source-audit > summary").click();
-  await expect(page.locator("#evidence-chips")).toContainText("CLAIM");
-  await expect(page.locator("#raw-table table")).toBeVisible();
+  await expect(page.locator("#source-audit, #evidence-chips, #raw-table")).toHaveCount(0);
   await page.locator("#tab-live").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator("#tab-maintenance")).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("ArrowDown");
   await expect(page.locator("#tab-evaluation")).toHaveAttribute("aria-selected", "true");
   const assisted = await prepare(page, "S1", 23);

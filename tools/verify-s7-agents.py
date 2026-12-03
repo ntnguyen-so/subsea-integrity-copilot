@@ -32,7 +32,12 @@ from subsea_copilot.telemetry import Telemetry
 # Build one bounded checkpoint through production automatic admission, then audit
 # actual tool/model work. An accepted contract is not a field diagnosis certificate.
 def run_checkpoint(
-    endpoint: int, output: Path, scenario: str = "S7", *, record: bool = False,
+    endpoint: int,
+    output: Path,
+    scenario: str = "S7",
+    *,
+    record: bool = False,
+    verify_stored_trace: bool = True,
 ) -> dict[str, object]:
     settings = Settings.from_env()
     tenant = scenario.lower() + "-reliability-" + uuid4().hex[:12]
@@ -42,7 +47,10 @@ def run_checkpoint(
     try:
         with (
             Store(
-                settings.database_dsn, tenant, settings.site_id, settings.tools_dsn,
+                settings.database_dsn,
+                tenant,
+                settings.site_id,
+                settings.tools_dsn,
                 qualification=True,
             ) as store,
             postgres_checkpointer(settings.checkpoint_dsn) as saver,
@@ -53,25 +61,34 @@ def run_checkpoint(
             replay = monitor.create(scenario, 2026, "live", "seeded-reliability")
             replay = monitor.control(replay.id, "speed", 5, "recording-base-speed")
             source = monitor._source(replay)
-            dataset_hash = content_hash({
-                "baseline": [row.model_dump(mode="json") for row in source.dataset.baseline],
-                "records": [row.model_dump(mode="json") for row in source.dataset.records],
-            })
+            dataset_hash = content_hash(
+                {
+                    "baseline": [row.model_dump(mode="json") for row in source.dataset.baseline],
+                    "records": [row.model_dump(mode="json") for row in source.dataset.records],
+                }
+            )
             for end in range(
-                source.dataset.pack.hop_seconds, endpoint + 1, source.dataset.pack.hop_seconds,
+                source.dataset.pack.hop_seconds,
+                endpoint + 1,
+                source.dataset.pack.hop_seconds,
             ):
                 replay = store.save_replay(
-                    replay.model_copy(update={
-                        "clock_seconds": end + source.dataset.pack.lateness_seconds,
-                    }),
+                    replay.model_copy(
+                        update={
+                            "clock_seconds": end + source.dataset.pack.lateness_seconds,
+                        }
+                    ),
                     expected_version=replay.version,
                 )
                 monitor._release(replay, source)
                 snapshot = store.save_window(monitor._snapshot(replay, source, end))
                 replay = store.save_replay(
-                    replay.model_copy(update={
-                        "latest_window_id": snapshot.id, "last_endpoint": end,
-                    }),
+                    replay.model_copy(
+                        update={
+                            "latest_window_id": snapshot.id,
+                            "last_endpoint": end,
+                        }
+                    ),
                     expected_version=replay.version,
                 )
             assert replay.latest_window_id is not None
@@ -83,12 +100,16 @@ def run_checkpoint(
             started = time.monotonic()
             if record:
                 service.submit_question(
-                    replay, snapshot, AUTO_QUESTION, "explicit-recorded-checkpoint",
+                    replay,
+                    snapshot,
+                    AUTO_QUESTION,
+                    "explicit-recorded-checkpoint",
                 )
             else:
                 monitor._episode(replay, snapshot)
             roots = [
-                task for task in store.list_tasks(replay.id)
+                task
+                for task in store.list_tasks(replay.id)
                 if task.parent_id is None and task.snapshot_id == snapshot.id
             ]
             if len(roots) != 1 or roots[0].question != AUTO_QUESTION:
@@ -106,7 +127,8 @@ def run_checkpoint(
             audit = audit_operations(store, root, snapshot)
             agent_states = {task["role"]: task["state"] for task in audit["tasks"]}
             completed = (
-                audit["report"]["completed"] and all(audit["checks"].values())
+                audit["report"]["completed"]
+                and all(audit["checks"].values())
                 and root.state in ({"SUCCEEDED", "ABSTAINED"} if record else {"SUCCEEDED"})
                 and all(
                     state in ({"SUCCEEDED", "ABSTAINED"} if record else {"SUCCEEDED"})
@@ -118,8 +140,13 @@ def run_checkpoint(
             if record and completed:
                 if root.state == "SUCCEEDED":
                     mapping = prepare_report_mapping(
-                        settings.runtime_dir, root, source.dataset.pack,
-                        model_factory("operator_response", "live"), telemetry,
+                        settings.runtime_dir,
+                        root,
+                        source.dataset.pack,
+                        None
+                        if root.report_schema == "structured-map-v1"
+                        else model_factory("operator_response", "live"),
+                        telemetry,
                     )
                     mapping_status = mapping["status"]
                 else:
@@ -128,16 +155,21 @@ def run_checkpoint(
                 trace_metadata = store.latest_task_trace(root.id) or {}
                 trace_id = trace_metadata.get("trace_id")
                 trace_verified = False
-                if isinstance(trace_id, str):
+                if verify_stored_trace and isinstance(trace_id, str):
                     for attempt in range(5):
                         trace_verified = telemetry.verify_trace(
-                            trace_id, required_types=["agent", "generation", "tool", "guardrail"],
+                            trace_id,
+                            required_types=["agent", "generation", "tool", "guardrail"],
                         )
                         if trace_verified:
                             break
                         if attempt < 4:
                             time.sleep(1)
-                completed = mapping_status in {"completed", "not_run_abstained"} and trace_verified
+                completed = mapping_status in {"completed", "not_run_abstained"} and (
+                    trace_verified or not verify_stored_trace
+                )
+                if not verify_stored_trace:
+                    trace_verified = None
             manifest: dict[str, object] = {
                 "scope": "Fresh-agent seeded development recording, not field qualification",
                 "scenario": replay.scenario,
@@ -157,8 +189,13 @@ def run_checkpoint(
                 "report_completed": audit["report"]["completed"],
                 "agent_states": agent_states,
                 "elapsed_seconds": round(time.monotonic() - started, 3),
-                "elapsed_scope": "reviewed report, mapping and trace verification"
-                if record else "reviewed report",
+                "elapsed_scope": (
+                    "reviewed report, mapping and trace verification"
+                    if verify_stored_trace
+                    else "reviewed report and mapping"
+                )
+                if record
+                else "reviewed report",
                 "fresh_model_calls": audit["fresh_model_calls"],
                 "fresh_tool_calls": audit["fresh_tool_calls"],
                 "reused_task_ids": audit["reused_task_ids"],
@@ -167,6 +204,7 @@ def run_checkpoint(
                 "admission": "explicit-fixed-checkpoint" if record else "automatic",
                 "mapping_status": mapping_status,
                 "stored_trace_verified": trace_verified,
+                "stored_trace_verification_requested": record and verify_stored_trace,
                 "answer": audit["report"]["answer"],
                 "traces": [
                     {"task_id": task["id"], "trace": store.latest_task_trace(task["id"])}
@@ -175,14 +213,25 @@ def run_checkpoint(
             }
             (destination / "audit.json").write_text(json.dumps(audit, indent=2), encoding="utf-8")
             (destination / "manifest.json").write_text(
-                json.dumps(manifest, indent=2), encoding="utf-8",
+                json.dumps(manifest, indent=2),
+                encoding="utf-8",
             )
-            print(json.dumps({
-                key: manifest[key]
-                for key in (
-                    "scenario", "source_seconds", "root_id", "state", "error_code", "completed",
-                )
-            }), flush=True)
+            print(
+                json.dumps(
+                    {
+                        key: manifest[key]
+                        for key in (
+                            "scenario",
+                            "source_seconds",
+                            "root_id",
+                            "state",
+                            "error_code",
+                            "completed",
+                        )
+                    }
+                ),
+                flush=True,
+            )
             return manifest
     finally:
         telemetry.close()
@@ -193,14 +242,24 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=["S7"])
     parser.add_argument(
-        "--record", action="store_true",
+        "--record",
+        action="store_true",
         help="Investigate explicit checkpoints, including quiet sources; prepare maps and traces.",
     )
     parser.add_argument(
-        "--checkpoints", nargs="+", type=int, default=[100, 110, 120, 150, 180, 360],
+        "--no-trace-verification",
+        action="store_true",
+        help="Skip the external trace-server gate; retain report, mapping and operational checks.",
     )
     parser.add_argument(
-        "--workers", type=int,
+        "--checkpoints",
+        nargs="+",
+        type=int,
+        default=[100, 110, 120, 150, 180, 360],
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
         help="Parallel independent roots; defaults to all requested checkpoints.",
     )
     args = parser.parse_args()
@@ -217,10 +276,18 @@ def main() -> None:
     # Parallelism is across isolated roots, not faster simulated model time.
     checkpoints = [(scenario, point) for point in args.checkpoints for scenario in args.scenarios]
     with ThreadPoolExecutor(max_workers=args.workers or len(checkpoints)) as executor:
-        cases = list(executor.map(
-            lambda item: run_checkpoint(item[1], args.output, item[0], record=args.record),
-            checkpoints,
-        ))
+        cases = list(
+            executor.map(
+                lambda item: run_checkpoint(
+                    item[1],
+                    args.output,
+                    item[0],
+                    record=args.record,
+                    verify_stored_trace=not args.no_trace_verification,
+                ),
+                checkpoints,
+            )
+        )
     report = {
         "seed": 2026,
         "scenarios": args.scenarios,
@@ -231,7 +298,8 @@ def main() -> None:
         "failed_checkpoints": [row["source_seconds"] for row in cases if not row["completed"]],
         "failed_cases": [
             {"scenario": row["scenario"], "source_seconds": row["source_seconds"]}
-            for row in cases if not row["completed"]
+            for row in cases
+            if not row["completed"]
         ],
     }
     (args.output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")

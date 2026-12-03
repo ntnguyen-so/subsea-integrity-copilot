@@ -1,29 +1,33 @@
-# Subsea Lens - Customer Brief
+# Subsea Lens: project brief
 
-Subsea pipelines carry oil and gas from offshore fields. Operators monitor pressure along these pipelines to spot possible problems and decide when to intervene. A missed leak can harm the marine environment, stop production and put operating permissions at risk. But sending a vessel or underwater inspection team to investigate faulty measurements can also be costly. The integrity engineer must therefore distinguish a real pipeline problem from a measurement problem before directing a response.
+I built Subsea Lens to help an integrity engineer investigate subsea pressure
+alerts. The dashboard connects measurements, operating records and source-linked
+reports so the engineer can distinguish a possible leak from sensor faults and
+operating changes, then review a proposed inspection priority.
 
-Making that distinction is difficult because different causes can produce similar alerts. A pressure drop may indicate a leak, an operating change or a faulty sensor; missing readings can obscure the picture. A leak and sensor faults may also occur together. Before directing a response, the engineer must establish what is happening, where attention is needed and whether the evidence is reliable enough to act on. This turns each investigation into three practical questions:
+I designed the runtime around immutable measurement windows, read-only tools,
+source review and durable task recovery. The demo uses synthetic data; the
+engineer chooses the physical next steps.
 
-1. Is this a leak, a change in operating or measurement conditions, or an instrument problem?
+![Pressure alerts and missing readings on the synthetic S7 network](assets/brief-sensor-alerts.png)
 
-2. If a leak is suspected, which branch and section should be inspected?
+Figure 1. S7 has seven connected sections, 112 instruments and 11.2 km of
+pipeline. The displayed 50–110-second window has 69 flagged instruments while
+a P5 leak occurs alongside sensor and data-connection problems.
 
-3. What evidence supports that conclusion, and what still needs checking before a team is sent?
+The default investigation runs Sensor Quality, Event Diagnosis and Operator
+Response in sequence. A separate grounding reviewer checks the report against
+its original sources.
 
-The illustration below shows this challenge on a simulated 11.2 km network with seven connected sections (P1-P7) and 112 pressure instruments. A leak on P5 occurs alongside sensor faults, missing data and a shared data-connection problem on P7. Both maps summarize the same 60-second slice of simulated readings of scenario S7 (see the live tab of the dashboard), from 50 to 110 seconds into the replay, with 69 instruments flagged.
+![Saved report highlighting P5 and separate sensor or data concerns](assets/brief-agent-assisted.png)
 
-![Dashboard crop: individual pressure alerts and missing readings across seven pipeline segments](assets/brief-sensor-alerts.png)
+Figure 2. This saved report prioritizes P5 at 700–900 m from its start. The
+engineer can open the quoted evidence and compare alternative explanations.
 
-Figure 1. Sensor alerts only. Orange dots show unusual pressure; dashed dots show missing or invalid readings. Question 1 requires comparing histories and records to separate the P5 leak from P7's connection problem and sensor faults. Question 2 requires tracing related pressure changes across branches to narrow the inspection area. Question 3 requires checking sensor reliability and documenting the supporting evidence. The map alone answers none of these: repeated cross-checks take time and require knowledge of pipeline behavior.
+I test simulated leaks, sensor faults, missing readings and operating changes.
+The [evaluation method](EVALUATION_DEEP_DIVE.md) explains report matching and
+scoring. Field validation would be separate work before operational use.
 
-Subsea Lens organizes these cross-checks with **three AI agents working in sequence**. Sensor Quality checks reading reliability. Event Diagnosis uses that assessment, pressure patterns and records to assess causes and inspection priorities. Operator Response assembles the findings, evidence, uncertainties and next checks into one report. A separate review checks the report against its sources.
-
-![Figure 2: suspected P5 leak and separate sensor or data concerns](assets/brief-agent-assisted.png)
-
-Figure 2. The agents add an explanation to the alerts in Figure 1. Red highlights P5 because the report finds evidence of a possible leak there. Green narrows the inspection priority to 700-900 m from P5's start. Purple rings identify separate sensor or data concerns. These markings summarize the report. The report explains which readings and records support each finding, considers other possible causes and lists the next checks. The engineer can follow those references, challenge the reasoning and decide what to inspect, instead of assembling the investigation from individual alerts.
-
-Subsea Lens can generate reviewed reports in about **2.5-2.8 minutes**, as observed in two controlled tests, helping engineers respond promptly to pipeline issues.
-
-To test the system's answers, we compared its findings with known leaks and instrument problems that were hidden from the agents. Across all evaluated snapshots in the held-out synthetic detection test, leak detection achieved **100% precision and recall, with no false leak alarms**. Identifying affected instruments and classifying their problems also achieved **100% precision and recall**.
-
-[Dashboard (local)](http://127.0.0.1:8086/?tab=live). [Evaluation (local)](http://127.0.0.1:8086/?tab=evaluation). [Run the demo](https://github.com/ntnguyen-so/subsea-integrity-copilot). [Evidence and results](https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/RESULTS.md).
+[Run the demo](../README.md#run-the-demo) ·
+[Architecture](AGENT_ARCHITECTURE.md) ·
+[Setup and playback](DEMO_DETAILS.md)

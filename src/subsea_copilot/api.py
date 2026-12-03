@@ -16,7 +16,7 @@ import time
 from bisect import bisect_right
 from collections import defaultdict, deque
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
-from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
+from contextlib import AbstractContextManager, ExitStack, asynccontextmanager, contextmanager
 from datetime import timedelta
 from pathlib import Path
 from typing import Literal
@@ -97,6 +97,7 @@ class QuestionForm(Contract):
     snapshot_id: str = Field(min_length=1, max_length=200)
     mode: Mode
     idempotency_key: str = Field(min_length=1, max_length=200)
+    strategy: Literal["specialists-v1", "investigator-v1"] = "specialists-v1"
 
 
 class PlaybackInvestigation(Contract):
@@ -112,8 +113,11 @@ class AgentWorker:
     """
 
     def __init__(
-        self, service: AgentService, map_report: Callable[[AgentTask], None] | None = None,
-        *, service_factory: Callable[[str], AbstractContextManager[AgentService]],
+        self,
+        service: AgentService,
+        map_report: Callable[[AgentTask], str | None] | None = None,
+        *,
+        service_factory: Callable[[str], AbstractContextManager[AgentService]],
     ) -> None:
         self.service = service
         self.service_factory = service_factory
@@ -124,8 +128,18 @@ class AgentWorker:
         self._workers: dict[str, threading.Thread] = {}
         self._failed_roots: set[str] = set()
         self._mapping_roots: set[str] = set()
-        self.error: str | None = None
-        self.mapping_error: str | None = None
+        self._mapping_errors: dict[str, str] = {}
+        self._dispatcher_failed = False
+
+    @property
+    def error(self) -> str | None:
+        with self._lock:
+            return "agent_worker_failed" if self._dispatcher_failed or self._failed_roots else None
+
+    @property
+    def mapping_error(self) -> str | None:
+        with self._lock:
+            return next(iter(self._mapping_errors.values()), None)
 
     @property
     def active_workers(self) -> int:
@@ -136,29 +150,40 @@ class AgentWorker:
 
     def start(self) -> None:
         self.thread = threading.Thread(
-            target=self.run, name="subsea-investigation-dispatcher", daemon=True,
+            target=self.run,
+            name="subsea-investigation-dispatcher",
+            daemon=True,
         )
         self.thread.start()
 
     def _map_one(self, task: AgentTask) -> None:
+        if task.report_schema == "structured-map-v1":
+            return
+        # A failed map extraction must not invalidate the accepted report or
+        # block other investigation roots.
         if self.map_report is None:
             return
         with self._lock:
             self._mapping_roots.add(task.root_id)
+        error_code = None
         try:
-            self.map_report(task)
+            error_code = self.map_report(task)
         except Exception:
             logger.exception("Background report mapping failed; investigations remain available")
-            self.mapping_error = "mapping_worker_failed"
+            error_code = "mapping_worker_failed"
             self.service.store.publish_event(
-                task.generation_id, "mapping.completed",
+                task.generation_id,
+                "mapping.completed",
                 {"status": "failed", "error_code": "mapping_worker_failed"},
-                task_id=task.id, snapshot_id=task.snapshot_id,
+                task_id=task.id,
+                snapshot_id=task.snapshot_id,
             )
-        else:
-            self.mapping_error = None
         finally:
             with self._lock:
+                if error_code:
+                    self._mapping_errors[task.root_id] = error_code
+                else:
+                    self._mapping_errors.pop(task.root_id, None)
                 self._mapping_roots.discard(task.root_id)
 
     def _investigate(self, root_id: str) -> None:
@@ -166,57 +191,74 @@ class AgentWorker:
             with self.service_factory(root_id) as service:
                 while not self._stop.is_set():
                     if self.service.store.get_task(root_id).state in TERMINAL:
-                        return
+                        break
                     progressed = service.run_once()
                     root = self.service.store.get_task(root_id)
                     if root.state in TERMINAL:
                         self._map_one(root)
-                        return
+                        break
                     if not progressed:
                         self._stop.wait(0.25)
         except Exception:
             logger.exception("Investigation worker failed root_id=%s", root_id)
-            self.error = "agent_worker_failed"
             with self._lock:
                 self._failed_roots.add(root_id)
-            root = self.service.store.get_task(root_id)
-            self.service.store.publish_event(
-                root.generation_id, "agent.worker_failed",
-                {"error_code": "agent_worker_failed"},
-                task_id=root.id, snapshot_id=root.snapshot_id,
-            )
+            try:
+                root = self.service.store.get_task(root_id)
+                self.service.store.publish_event(
+                    root.generation_id,
+                    "agent.worker_failed",
+                    {"error_code": "agent_worker_failed"},
+                    task_id=root.id,
+                    snapshot_id=root.snapshot_id,
+                )
+            except Exception:
+                logger.exception("Could not persist worker failure root_id=%s", root_id)
+            self._stop.wait(1)
+        else:
+            with self._lock:
+                self._failed_roots.discard(root_id)
 
     def run(self) -> None:
-        try:
-            while not self._stop.is_set():
+        while not self._stop.is_set():
+            try:
                 roots = self.service.store.pending_root_ids()
                 with self._lock:
+                    self._dispatcher_failed = False
+                    self._failed_roots.intersection_update(roots)
                     self._workers = {
-                        root_id: thread for root_id, thread in self._workers.items()
+                        root_id: thread
+                        for root_id, thread in self._workers.items()
                         if thread.is_alive()
                     }
                     for root_id in roots:
-                        if root_id in self._workers or root_id in self._failed_roots:
+                        if root_id in self._workers:
                             continue
                         thread = threading.Thread(
-                            target=self._investigate, args=(root_id,),
-                            name=f"subsea-investigation-{root_id}", daemon=True,
+                            target=self._investigate,
+                            args=(root_id,),
+                            name=f"subsea-investigation-{root_id}",
+                            daemon=True,
                         )
                         self._workers[root_id] = thread
                         thread.start()
+            except Exception:
+                logger.exception("Investigation dispatch failed; pending work will be retried")
+                with self._lock:
+                    self._dispatcher_failed = True
+                self._stop.wait(1)
+            else:
                 self._stop.wait(0.25)
-        except Exception:
-            logger.exception("Investigation dispatcher stopped after an unhandled failure")
-            self.error = "agent_worker_failed"
 
     def close(self) -> None:
         self._stop.set()
+        deadline = time.monotonic() + ROOT_WATCHDOG_SECONDS
         if self.thread:
             self.thread.join(timeout=10)
         with self._lock:
             threads = list(self._workers.values())
         for thread in threads:
-            thread.join(timeout=ROOT_WATCHDOG_SECONDS)
+            thread.join(timeout=max(0.0, deadline - time.monotonic()))
             if thread.is_alive():
                 logger.error("Agent worker exceeded its root deadline during shutdown")
 
@@ -238,7 +280,13 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        with checkpointer_context as checkpointer:
+        from .llm.copilot_sdk import close_hosts
+
+        with ExitStack() as cleanup:
+            cleanup.callback(store.close)
+            cleanup.callback(telemetry.close)
+            cleanup.callback(close_hosts)
+            checkpointer = cleanup.enter_context(checkpointer_context)
 
             def model_factory(
                 role: AgentRole, mode: Mode
@@ -250,48 +298,54 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
             service = AgentService(store, model_factory, checkpointer, telemetry)
             monitor = Monitor(store, service, telemetry)
 
-            def map_report(task: AgentTask) -> None:
+            def map_report(task: AgentTask) -> str | None:
                 if (
-                    task.mode != "live" or task.state != "SUCCEEDED"
+                    task.mode != "live"
+                    or task.state != "SUCCEEDED"
                     or task.role != "operator_response"
-                    or task.parent_id is not None or task.result is None
+                    or task.parent_id is not None
+                    or task.result is None
                     or task.result.interpretation is None
                 ):
-                    return
+                    return None
                 extraction = prepare_report_mapping(
-                    settings.runtime_dir, task, monitor.pack_for(task.generation_id),
-                    model_factory("operator_response", "live"), telemetry,
+                    settings.runtime_dir,
+                    task,
+                    monitor.pack_for(task.generation_id),
+                    model_factory("operator_response", "live"),
+                    telemetry,
                 )
                 store.publish_event(
-                    task.generation_id, "mapping.completed",
+                    task.generation_id,
+                    "mapping.completed",
                     {"status": extraction["status"]},
-                    task_id=task.id, snapshot_id=task.snapshot_id,
+                    task_id=task.id,
+                    snapshot_id=task.snapshot_id,
                 )
+                if extraction["status"] == "failed":
+                    error = extraction.get("error_code")
+                    return error if isinstance(error, str) and error else "mapping_failed"
+                return None
 
             @contextmanager
             def investigation_service(root_id: str) -> Iterator[AgentService]:
                 with postgres_checkpointer(settings.checkpoint_dsn) as own_checkpointer:
                     yield AgentService(
-                        store, model_factory, own_checkpointer, telemetry, root_id=root_id,
+                        store,
+                        model_factory,
+                        own_checkpointer,
+                        telemetry,
+                        root_id=root_id,
                     )
 
             worker = AgentWorker(service, map_report, service_factory=investigation_service)
+            cleanup.callback(worker.close)
+            cleanup.callback(monitor.close)
             resources.update({"service": service, "monitor": monitor, "worker": worker})
             if start_workers:
                 monitor.start()
                 worker.start()
-            try:
-                yield
-            finally:
-                monitor.close()
-                worker.close()
-                from .llm.copilot_sdk import close_hosts
-
-                try:
-                    close_hosts()
-                finally:
-                    telemetry.close()
-                    store.close()
+            yield
 
     app = FastAPI(title="Subsea Lens", lifespan=lifespan)
     app.state.store = store
@@ -351,7 +405,9 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
         except (OSError, ValueError):
             logger.exception("Map extraction evidence unavailable task_id=%s", task.id)
             return {
-                "status": "failed", "mapping": None, "error_code": "mapping_evidence_invalid",
+                "status": "failed",
+                "mapping": None,
+                "error_code": "mapping_evidence_invalid",
             }
 
     def health() -> dict[str, object]:
@@ -374,11 +430,13 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
             ),
             "agent": agent_status,
             "investigation_workers": worker.active_workers
-            if isinstance(worker, AgentWorker) else 0,
+            if isinstance(worker, AgentWorker)
+            else 0,
             "investigation_worker_limit": None,
             "map_worker": (
                 worker.mapping_error or ("ready" if start_workers else "disabled")
-                if isinstance(worker, AgentWorker) else "starting"
+                if isinstance(worker, AgentWorker)
+                else "starting"
             ),
             "observability": telemetry.health(),
             "provider": provider,
@@ -471,7 +529,10 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
         principal(request, write=True)
         try:
             return monitor_service().control(
-                generation_id, form.action, form.speed, form.idempotency_key,
+                generation_id,
+                form.action,
+                form.speed,
+                form.idempotency_key,
                 step_seconds=form.step_seconds,
             )
         except ValueError as exc:
@@ -503,21 +564,27 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
 
     @app.get("/api/replays/{generation_id}/maintenance")
     def maintenance(
-        generation_id: str, request: Request, source_seconds: int | None = None,
+        generation_id: str,
+        request: Request,
+        source_seconds: int | None = None,
     ) -> dict[str, object]:
         principal(request)
         replay = store.get_replay(generation_id)
         if replay.source_version != SOURCE_VERSION:
             raise HTTPException(
-                status_code=404, detail="No maintenance reference corpus for this source version",
+                status_code=404,
+                detail="No maintenance reference corpus for this source version",
             )
         seconds = int(replay.clock_seconds) if source_seconds is None else source_seconds
         if not 0 <= seconds <= replay.duration_seconds:
             raise HTTPException(
-                status_code=422, detail="Source time must be within the selected replay",
+                status_code=422,
+                detail="Source time must be within the selected replay",
             )
         return maintenance_catalog(
-            replay, monitor_service().pack_for(generation_id).version, seconds,
+            replay,
+            monitor_service().pack_for(generation_id).version,
+            seconds,
         )
 
     playback_hashes: dict[str, str] = {}
@@ -525,7 +592,9 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
     timeline_lock = threading.RLock()
 
     def timeline_observations(
-        replay: ReplaySession, end_seconds: int, clock_seconds: float,
+        replay: ReplaySession,
+        end_seconds: int,
+        clock_seconds: float,
         sensor_id: str | None = None,
     ) -> list[CanonicalObservation]:
         """Reconstruct only measurements available at the requested source clock."""
@@ -533,11 +602,15 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
         end = replay.epoch + timedelta(seconds=end_seconds)
         start = end - timedelta(seconds=source.dataset.pack.window_seconds)
         released = bisect_right(source.received_seconds, clock_seconds)
-        return normalize_records([
-            row for row in source.dataset.records[:released]
-            if (sensor_id is None or row.sensor_id == sensor_id)
-            and start <= parse_timestamp(row.observed_at) < end
-        ], source.dataset.pack)
+        return normalize_records(
+            [
+                row
+                for row in source.dataset.records[:released]
+                if (sensor_id is None or row.sensor_id == sensor_id)
+                and start <= parse_timestamp(row.observed_at) < end
+            ],
+            source.dataset.pack,
+        )
 
     def timeline_frame(replay: ReplaySession, source_seconds: int) -> WindowSnapshot | None:
         source = monitor_service()._source(replay)
@@ -547,17 +620,25 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
         if source_seconds == 0:
             return None
         with timeline_lock:
-            cached = next((
-                frame for frame in timeline_frames.values()
-                if frame.generation_id == replay.id and frame.end_seconds == source_seconds
-            ), None)
+            cached = next(
+                (
+                    frame
+                    for frame in timeline_frames.values()
+                    if frame.generation_id == replay.id and frame.end_seconds == source_seconds
+                ),
+                None,
+            )
         if cached is None:
             clock = source_seconds + pack.lateness_seconds
             cached = analyze_window(
-                pack, source.baseline,
+                pack,
+                source.baseline,
                 timeline_observations(replay, source_seconds, clock),
-                generation_id=replay.id, end_seconds=source_seconds,
-                clock_seconds=clock, epoch=replay.epoch, tenant_id=replay.tenant_id,
+                generation_id=replay.id,
+                end_seconds=source_seconds,
+                clock_seconds=clock,
+                epoch=replay.epoch,
+                tenant_id=replay.tenant_id,
                 screening_only=True,
             )
             with timeline_lock:
@@ -567,17 +648,21 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
         return cached
 
     def display_window(
-        snapshot_id: str, generation_id: str | None = None, source_seconds: int | None = None,
+        snapshot_id: str,
+        generation_id: str | None = None,
+        source_seconds: int | None = None,
     ) -> tuple[WindowSnapshot, bool]:
         if generation_id is not None or source_seconds is not None:
             if generation_id is None or source_seconds is None:
                 raise HTTPException(
-                    status_code=422, detail="Provide replay and source endpoint together",
+                    status_code=422,
+                    detail="Provide replay and source endpoint together",
                 )
             reconstructed = timeline_frame(store.get_replay(generation_id), source_seconds)
             if reconstructed is None or reconstructed.id != snapshot_id:
                 raise HTTPException(
-                    status_code=409, detail="Timeline source does not match this snapshot",
+                    status_code=409,
+                    detail="Timeline source does not match this snapshot",
                 )
             return reconstructed, True
         with timeline_lock:
@@ -589,7 +674,9 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
 
     @app.get("/api/replays/{generation_id}/timeline-window")
     def timeline_window(
-        generation_id: str, source_seconds: int, request: Request,
+        generation_id: str,
+        source_seconds: int,
+        request: Request,
     ) -> dict[str, object]:
         """Build a bounded measurement-only display frame without creating agent work."""
         principal(request)
@@ -622,12 +709,16 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
         except (OSError, ValueError) as exc:
             logger.error("Recording library unavailable: %s", type(exc).__name__)
             raise HTTPException(
-                status_code=503, detail="Recording library unavailable; no results substituted.",
+                status_code=503,
+                detail="Recording library unavailable; no results substituted.",
             ) from exc
         return [
-            row for row in library.recordings
-            if row.scenario == replay.scenario and row.seed == replay.seed
-            and row.dataset_sha256 == digest and row.pack.version == pack.version
+            row
+            for row in library.recordings
+            if row.scenario == replay.scenario
+            and row.seed == replay.seed
+            and row.dataset_sha256 == digest
+            and row.pack.version == pack.version
         ]
 
     @app.get("/api/replays/{generation_id}/recordings")
@@ -637,15 +728,21 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
         if replay.workflow != "agent_assisted":
             return {"base_playback_speed": 5, "recordings": []}
         rows = [
-            {"origin": "library", **row.summary()}
-            for row in compatible_recordings(generation_id)
+            {"origin": "library", **row.summary()} for row in compatible_recordings(generation_id)
         ]
         pack = monitor_service().pack_for(generation_id)
         rows.extend(store.recorded_investigations(replay, pack.version))
         unique = {str(row["task_id"]): row for row in rows}
-        return {"base_playback_speed": 5, "recordings": sorted(unique.values(), key=lambda row: (
-            int(str(row["source_seconds"])), str(row["created_at"]),
-        ))}
+        return {
+            "base_playback_speed": 5,
+            "recordings": sorted(
+                unique.values(),
+                key=lambda row: (
+                    int(str(row["source_seconds"])),
+                    str(row["created_at"]),
+                ),
+            ),
+        }
 
     @app.get("/api/replays/{generation_id}/recordings/{task_id}")
     def recording_detail(generation_id: str, task_id: str, request: Request) -> dict[str, object]:
@@ -659,12 +756,14 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
                 return payload
         task, snapshot, pack = stored_recording(generation_id, task_id)
         return {
-            "pack": pack, "snapshot": snapshot,
+            "pack": pack,
+            "snapshot": snapshot,
             "detail": task_detail(task.id, accepted_casefile_only=True),
         }
 
     def stored_recording(
-        generation_id: str, task_id: str,
+        generation_id: str,
+        task_id: str,
     ) -> tuple[AgentTask, WindowSnapshot, SitePack]:
         replay = store.get_replay(generation_id)
         task = store.get_task(task_id)
@@ -675,7 +774,8 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
             replay.workflow != "agent_assisted"
             or task.parent_id is not None
             or task.state not in {"SUCCEEDED", "ABSTAINED", "FAILED"}
-            or original.scenario != replay.scenario or original.seed != replay.seed
+            or original.scenario != replay.scenario
+            or original.seed != replay.seed
             or original.source_version != replay.source_version
             or snapshot.pack_version != pack.version
             or recording_dataset_hash(original.id) != recording_dataset_hash(generation_id)
@@ -697,7 +797,9 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
 
     @app.post("/api/replays/{generation_id}/investigate-here")
     def investigate_here(
-        generation_id: str, form: PlaybackInvestigation, request: Request,
+        generation_id: str,
+        form: PlaybackInvestigation,
+        request: Request,
     ) -> dict[str, object]:
         """Create a separate live generation at a selected endpoint; never mutate the recording."""
         principal(request, write=True)
@@ -705,7 +807,8 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
             return prepare_live_investigation(generation_id, form)
 
     def prepare_live_investigation(
-        generation_id: str, form: PlaybackInvestigation,
+        generation_id: str,
+        form: PlaybackInvestigation,
     ) -> dict[str, object]:
         from .contracts import content_hash
         from .monitoring import AUTO_QUESTION
@@ -713,28 +816,41 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
         original = store.get_replay(generation_id)
         if original.workflow != "agent_assisted":
             raise HTTPException(
-                status_code=409, detail="Switch to Agent-assisted investigation to run agents.",
+                status_code=409,
+                detail="Switch to Agent-assisted investigation to run agents.",
             )
         monitor = monitor_service()
         pack = monitor.pack_for(generation_id)
         if form.source_seconds % pack.hop_seconds:
             raise HTTPException(status_code=422, detail="Choose a monitoring-window endpoint")
         creation_key = "playback:" + form.idempotency_key
-        prepared_id = "replay-" + content_hash({
-            "tenant": store.tenant_id, "key": creation_key,
-        })[:24]
+        prepared_id = (
+            "replay-"
+            + content_hash(
+                {
+                    "tenant": store.tenant_id,
+                    "key": creation_key,
+                }
+            )[:24]
+        )
         try:
             replay = store.get_replay(prepared_id)
         except StoreError as exc:
             if exc.code != "not_found":
                 raise
             replay = monitor.create(
-                original.scenario, original.seed, "live", creation_key,
-                workflow="agent_assisted", pause_on_anomaly=True,
+                original.scenario,
+                original.seed,
+                "live",
+                creation_key,
+                workflow="agent_assisted",
+                pause_on_anomaly=True,
             )
         if (
-            replay.scenario != original.scenario or replay.seed != original.seed
-            or replay.mode != "live" or replay.workflow != "agent_assisted"
+            replay.scenario != original.scenario
+            or replay.seed != original.seed
+            or replay.mode != "live"
+            or replay.workflow != "agent_assisted"
             or not replay.pause_on_anomaly
         ):
             raise HTTPException(status_code=409, detail="Retry key belongs to another source")
@@ -756,23 +872,43 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
         )
         for endpoint in range(
             replay.last_endpoint + pack.hop_seconds,
-            form.source_seconds + 1, pack.hop_seconds,
+            form.source_seconds + 1,
+            pack.hop_seconds,
         ):
-            replay = store.save_replay(replay.model_copy(update={
-                "clock_seconds": endpoint + pack.lateness_seconds,
-            }), expected_version=replay.version)
+            replay = store.save_replay(
+                replay.model_copy(
+                    update={
+                        "clock_seconds": endpoint + pack.lateness_seconds,
+                    }
+                ),
+                expected_version=replay.version,
+            )
             monitor._release(replay, source)
             prepared_snapshot = store.save_window(monitor._snapshot(replay, source, endpoint))
-            replay = store.save_replay(replay.model_copy(update={
-                "latest_window_id": prepared_snapshot.id, "last_endpoint": endpoint,
-            }), expected_version=replay.version)
+            replay = store.save_replay(
+                replay.model_copy(
+                    update={
+                        "latest_window_id": prepared_snapshot.id,
+                        "last_endpoint": endpoint,
+                    }
+                ),
+                expected_version=replay.version,
+            )
         if prepared_snapshot is None:
             raise HTTPException(status_code=409, detail="Live source window was not prepared")
-        replay = store.save_replay(replay.model_copy(update={
-            "investigation_window_id": prepared_snapshot.id,
-        }), expected_version=replay.version)
+        replay = store.save_replay(
+            replay.model_copy(
+                update={
+                    "investigation_window_id": prepared_snapshot.id,
+                }
+            ),
+            expected_version=replay.version,
+        )
         task = agent_service().submit_question(
-            replay, prepared_snapshot, AUTO_QUESTION, "playback-live:" + form.idempotency_key,
+            replay,
+            prepared_snapshot,
+            AUTO_QUESTION,
+            "playback-live:" + form.idempotency_key,
         )
         return {"replay": replay, "task": task}
 
@@ -791,7 +927,8 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
                     report = load_archive(archive_id)
                 except LookupError as exc:
                     raise HTTPException(
-                        status_code=404, detail="Archived evaluation not found",
+                        status_code=404,
+                        detail="Archived evaluation not found",
                     ) from exc
             else:
                 report = read_evaluation()
@@ -810,16 +947,21 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
 
     @app.get("/api/windows/{snapshot_id}")
     def window(
-        snapshot_id: str, request: Request,
-        generation_id: str | None = None, source_seconds: int | None = None,
+        snapshot_id: str,
+        request: Request,
+        generation_id: str | None = None,
+        source_seconds: int | None = None,
     ) -> object:
         principal(request)
         return display_window(snapshot_id, generation_id, source_seconds)[0]
 
     @app.get("/api/windows/{snapshot_id}/sensors/{sensor_id}")
     def sensor_details(
-        snapshot_id: str, sensor_id: str, request: Request,
-        generation_id: str | None = None, source_seconds: int | None = None,
+        snapshot_id: str,
+        sensor_id: str,
+        request: Request,
+        generation_id: str | None = None,
+        source_seconds: int | None = None,
     ) -> dict[str, object]:
         principal(request)
         snapshot, reconstructed = display_window(snapshot_id, generation_id, source_seconds)
@@ -829,14 +971,22 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
             raise HTTPException(status_code=404, detail="Sensor not found in this site")
         replay = store.get_replay(snapshot.generation_id)
         if reconstructed:
-            return {"sensor": sensor, "observations": timeline_observations(
-                replay, snapshot.end_seconds, snapshot.clock_seconds, sensor_id,
-            )}
-        originals = [
-            row.original
-            for row in store.observations(snapshot.generation_id)
-            if (row.received_at - replay.epoch).total_seconds() <= snapshot.clock_seconds
-        ]
+            return {
+                "sensor": sensor,
+                "observations": timeline_observations(
+                    replay,
+                    snapshot.end_seconds,
+                    snapshot.clock_seconds,
+                    sensor_id,
+                ),
+            }
+        originals = store.sensor_records(
+            snapshot.generation_id,
+            sensor_id,
+            snapshot.window_start,
+            snapshot.window_end,
+            replay.epoch + timedelta(seconds=snapshot.clock_seconds),
+        )
         rows = [
             row
             for row in normalize_records(originals, pack)
@@ -846,6 +996,9 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
         return {"sensor": sensor, "observations": rows}
 
     def submit(generation_id: str, form: QuestionForm, episode_id: str | None = None) -> object:
+        # Route authentication precedes submission; this check then binds the
+        # requested snapshot/mode to its actual replay before creating any work.
+        # A question cannot silently switch live to replay or borrow another root.
         replay = store.get_replay(generation_id)
         snapshot = store.get_window(form.snapshot_id)
         if snapshot.generation_id != generation_id:
@@ -853,7 +1006,12 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
         if form.mode != replay.mode:
             raise HTTPException(status_code=409, detail="Question mode must match the replay mode")
         return agent_service().submit_question(
-            replay, snapshot, form.question, form.idempotency_key, episode_id=episode_id
+            replay,
+            snapshot,
+            form.question,
+            form.idempotency_key,
+            episode_id=episode_id,
+            strategy=form.strategy,
         )
 
     @app.post("/api/replays/{generation_id}/questions")
@@ -870,15 +1028,19 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
         return submit(snapshot.generation_id, form, episode_id)
 
     def task_detail(
-        task_id: str, *, accepted_casefile_only: bool = False,
+        task_id: str,
+        *,
+        accepted_casefile_only: bool = False,
     ) -> dict[str, object]:
         """Revalidate accepted results against executed receipts before constructing a handoff."""
+        # Reconstruct the handoff from original receipts, not just saved success
+        # status or unverified specialist prose.
         from .execution_usage import summarize_usage
 
         task = store.get_task(task_id)
         children = [row for row in store.list_tasks(task.generation_id) if row.parent_id == task.id]
         sources = [row for row in children if row.role == "event_diagnosis"]
-        if task.role == "event_diagnosis":
+        if task.role == "event_diagnosis" or task.strategy == "investigator-v1":
             sources = [task]
         for identifier in store.reuse_task_ids(task.id):
             source = store.get_task(identifier)
@@ -897,7 +1059,8 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
             and task.response_protocol in {"engineer-v1", "engineer-v2"}
             and task.state in {"SUCCEEDED", "ABSTAINED"}
             and (
-                not accepted_casefile_only or task.state == "SUCCEEDED"
+                not accepted_casefile_only
+                or task.state == "SUCCEEDED"
                 or task.interpretation_review is not None
                 and task.interpretation_review.rounds[-1].assessment.decision == "accept"
             )
@@ -927,7 +1090,8 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
             casefile = build_casefile(task, snapshot, dependencies, history_receipts)
             if task.state == "SUCCEEDED" and casefile.interpretation is not None:
                 output_mapping = report_labels(
-                    task, generate_pack(snapshot.site_id, version=snapshot.pack_version),
+                    task,
+                    generate_pack(snapshot.site_id, version=snapshot.pack_version),
                 )
         return {
             "task": task,
@@ -940,8 +1104,11 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
             "activity": store.public_agent_activity(task.id),
             "execution_usage": summarize_usage(
                 [task, *children],
-                [receipt for member in [task, *children]
-                 for receipt in store.list_model_calls(member.id)],
+                [
+                    receipt
+                    for member in [task, *children]
+                    for receipt in store.list_model_calls(member.id)
+                ],
             ),
         }
 
@@ -952,6 +1119,9 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
 
     @app.get("/api/tasks/{task_id}/casefile")
     def casefile_download(task_id: str, request: Request, response: Response) -> InvestigationCase:
+        # Export uses the same authenticated/revalidated path as task detail.
+        # Downloadability means an engineer-review packet exists, not that an
+        # engineer approved its diagnosis, interval, dispatch or safety status.
         principal(request)
         casefile = task_detail(task_id)["casefile"]
         if not isinstance(casefile, InvestigationCase):
@@ -1035,7 +1205,9 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
     @app.get("/assets/styles.css", include_in_schema=False)
     def stylesheet() -> FileResponse:
         return FileResponse(
-            web / "styles.css", media_type="text/css", headers={"Cache-Control": "no-store"},
+            web / "styles.css",
+            media_type="text/css",
+            headers={"Cache-Control": "no-store"},
         )
 
     @app.get("/assets/console.js", include_in_schema=False)
@@ -1044,7 +1216,9 @@ def create_app(settings: Settings, *, start_workers: bool = True) -> FastAPI:
         if not asset.exists():
             raise HTTPException(status_code=503, detail="Console not built; run npm run build")
         return FileResponse(
-            asset, media_type="application/javascript", headers={"Cache-Control": "no-store"},
+            asset,
+            media_type="application/javascript",
+            headers={"Cache-Control": "no-store"},
         )
 
     return app

@@ -1,10 +1,8 @@
-// Generate presentation SVGs from the same Python-exported pack/snapshots as the
-// console. Running this overwrites the pack, brief fixture and two docs assets.
-// Requires uv/project Python; no database or hosted inference. Synthetic provenance
-// and version checks bind figures to their source rather than hand-drawn numbers.
+// Render presentation SVGs from the exported pack/snapshots used by the console.
+// Refresh inputs explicitly with export-brief-evidence.py when needed; document
+// export preserves their original timestamps. No database or inference is used.
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
 
 const escape = value => String(value).replace(/[&<>"]/g, character =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[character]);
@@ -56,8 +54,6 @@ function trace(values, x, y, label, start, end) {
 
 async function renderTopology() {
   const root = path.join(__dirname, "..");
-  execFileSync("uv", ["run", "python", path.join(__dirname, "export-brief-evidence.py")],
-    { cwd: root, windowsHide: true });
   const pack = JSON.parse(await fs.readFile(path.join(root, "packs", "northsea.json"), "utf8"));
   const evidence = JSON.parse(await fs.readFile(path.join(root, "fixtures", "synthetic", "brief-evidence.json"), "utf8"));
   if (evidence.pack_version !== pack.version ||

@@ -64,9 +64,11 @@ MODEL_METADATA_KEYS = (
 
 
 def qualification_model_factory(
-    settings: Settings, model_id: str = "gpt-6.1-sol",
+    settings: Settings,
+    model_id: str = "gpt-6.1-sol",
 ) -> Callable[[AgentRole, Mode], BaseChatModel]:
     """Shared transport/role factory for qualification; no alternative agent stack."""
+
     def factory(role: AgentRole, selected_mode: Mode) -> BaseChatModel:
         if selected_mode == "scripted":
             return ScriptedChatModel(role=role)

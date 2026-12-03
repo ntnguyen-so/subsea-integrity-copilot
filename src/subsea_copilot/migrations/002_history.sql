@@ -34,21 +34,25 @@ CREATE TRIGGER immutable BEFORE UPDATE OR DELETE ON subsea.history_documents
     FOR EACH ROW EXECUTE FUNCTION subsea.immutable_row();
 
 -- A specialist inherits the parent's corpus; neither may switch history or
--- response protocol midway through the investigation.
+-- response/report protocol midway through the investigation.
 CREATE OR REPLACE FUNCTION subsea.guard_history_pin() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, subsea AS $$
-DECLARE parent_version text;
+DECLARE parent_version text; parent_report_schema text;
 BEGIN
     IF TG_OP='UPDATE' AND NEW.payload->>'history_version'
         IS DISTINCT FROM OLD.payload->>'history_version'
         OR TG_OP='UPDATE' AND NEW.payload->>'response_protocol'
         IS DISTINCT FROM OLD.payload->>'response_protocol'
+        OR TG_OP='UPDATE' AND NEW.payload->>'report_schema'
+        IS DISTINCT FROM OLD.payload->>'report_schema'
     THEN RAISE EXCEPTION 'task_identity_conflict'; END IF;
     IF TG_OP='INSERT' AND NEW.parent_id IS NOT NULL THEN
-        SELECT payload->>'history_version' INTO parent_version
+        SELECT payload->>'history_version', payload->>'report_schema'
+        INTO parent_version, parent_report_schema
         FROM subsea.tasks WHERE tenant_id=NEW.tenant_id AND site_id=NEW.site_id
             AND id=NEW.parent_id;
         IF NEW.payload->>'history_version' IS DISTINCT FROM parent_version
+            OR NEW.payload->>'report_schema' IS DISTINCT FROM parent_report_schema
         THEN RAISE EXCEPTION 'task_identity_conflict'; END IF;
     END IF;
     RETURN NEW;

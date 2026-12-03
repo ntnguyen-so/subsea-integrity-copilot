@@ -65,12 +65,25 @@ def test_rejected_response_records_only_content_free_validation_stage(content, s
 
 
 def test_tool_envelope_preserves_public_parameter_reason_and_triggering_references():
-    result = cli._decode(json.dumps({"kind": "tool_calls", "value": [{
-        "name": "history.compare", "arguments": {"start_seconds": 100, "end_seconds": 120},
-        "decision_summary": "Resolve an unexplained late paired decline.",
-        "parameter_summary": "Use the final 20s to separate it from the earlier operating step.",
-        "source_references": ["original-profile"],
-    }]}), {"history.compare"})
+    result = cli._decode(
+        json.dumps(
+            {
+                "kind": "tool_calls",
+                "value": [
+                    {
+                        "name": "history.compare",
+                        "arguments": {"start_seconds": 100, "end_seconds": 120},
+                        "decision_summary": "Resolve an unexplained late paired decline.",
+                        "parameter_summary": (
+                            "Use the final 20s to separate it from the earlier operating step."
+                        ),
+                        "source_references": ["original-profile"],
+                    }
+                ],
+            }
+        ),
+        {"history.compare"},
+    )
     identifier = result.tool_calls[0]["id"]
     assert result.additional_kwargs["parameter_summaries"][identifier].startswith(
         "Use the final 20s"
@@ -81,17 +94,35 @@ def test_tool_envelope_preserves_public_parameter_reason_and_triggering_referenc
     assert "parameter_summary" not in result.tool_calls[0]["args"]
 
 
-@pytest.mark.parametrize("extra", [
-    {"parameter_summary": 4}, {"parameter_summary": "x" * 1001},
-    {"source_references": "not-a-list"}, {"source_references": [None]},
-    {"source_references": [""]}, {"source_references": ["x" * 201]},
-    {"source_references": ["ref"] * 33},
-])
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"parameter_summary": 4},
+        {"parameter_summary": "x" * 1001},
+        {"source_references": "not-a-list"},
+        {"source_references": [None]},
+        {"source_references": [""]},
+        {"source_references": ["x" * 201]},
+        {"source_references": ["ref"] * 33},
+    ],
+)
 def test_tool_envelope_rejects_malformed_public_selection_details(extra):
     with pytest.raises(cli.ProviderError) as rejected:
-        cli._decode(json.dumps({"kind": "tool_calls", "value": [{
-            "name": "evidence.get", "arguments": {}, **extra,
-        }]}), {"evidence.get"})
+        cli._decode(
+            json.dumps(
+                {
+                    "kind": "tool_calls",
+                    "value": [
+                        {
+                            "name": "evidence.get",
+                            "arguments": {},
+                            **extra,
+                        }
+                    ],
+                }
+            ),
+            {"evidence.get"},
+        )
     assert rejected.value.code == "invalid_tool_call"
 
 
@@ -218,6 +249,57 @@ def test_top_level_final_not_thinking_or_subagent_and_usage(monkeypatch, runtime
     assert response.response_metadata["model_identity_source"] == "cli_event"
     assert response.response_metadata["usage"]["input_tokens"] == 7
     assert response.response_metadata["usage"]["reasoning_tokens"] is None
+
+
+@pytest.mark.parametrize("agent", [{}, {"agentId": "child"}])
+def test_native_tool_execution_withholds_even_a_valid_final_reply(monkeypatch, runtime, agent):
+    calls = stub(
+        monkeypatch,
+        [
+            {"type": "tool.execution_start", "data": {"toolName": "read_file"}, **agent},
+            event(final()),
+        ],
+    )
+    with pytest.raises(cli.ProviderError) as rejected:
+        cli.CopilotCLIChatModel(runtime_dir=runtime).invoke("synthetic")
+    assert rejected.value.code == "invalid_tool_call"
+    assert len(calls) == 1
+    assert not list((runtime / "captures").iterdir())
+
+
+def test_nested_subagent_usage_cannot_be_attributed_to_the_main_model(monkeypatch, runtime):
+    stub(
+        monkeypatch,
+        [
+            {
+                "type": "session.usage_record",
+                "data": {
+                    "agentId": "child",
+                    "usage": {"model": "child-model", "inputTokens": 999, "outputTokens": 999},
+                },
+            },
+            event(final()),
+        ],
+    )
+    response = cli.CopilotCLIChatModel(runtime_dir=runtime, model_id="requested").invoke(
+        "synthetic"
+    )
+    assert response.response_metadata["observed_model"] is None
+    assert response.response_metadata["usage"]["input_tokens"] is None
+
+
+@pytest.mark.parametrize("transport", ["cli", "sdk"])
+def test_oversized_prompt_has_the_same_diagnostic_without_starting_a_transport(
+    runtime, monkeypatch, transport
+):
+    calls = stub(monkeypatch, [event(final())])
+    model = cli.CopilotCLIChatModel(runtime_dir=runtime, transport=transport, max_prompt_chars=1)
+    with pytest.raises(cli.ProviderError) as rejected:
+        model.invoke("synthetic")
+    assert rejected.value.code == "input_too_large"
+    assert rejected.value.metadata["prompt_chars"] > 1
+    assert rejected.value.metadata["message_chars"] == [len("synthetic")]
+    assert calls == []
 
 
 def test_binding_tools_ids_and_conversation_round_trip(monkeypatch, runtime):

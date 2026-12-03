@@ -4,7 +4,7 @@ This is the retained qualification ledger, not the operating guide. The newest
 cohort is first; older sections describe the code, policies and limits used for
 those runs, not necessarily today's defaults. Raw receipts and failed attempts
 are intentionally preserved in `evidence/`; some are application inputs.
-Use the [engineering report](REPORT.md) for current architecture and
+Use the [architecture guide](AGENT_ARCHITECTURE.md) for current architecture and
 [demo reference](DEMO_DETAILS.md) for current commands.
 
 ## Agent lifecycle: intake, candidate submission and answer checks
@@ -190,13 +190,12 @@ and the root succeeds. The report-to-map extraction completes separately.
 Here, structurally valid reviews exist on both sides of a semantic rejection;
 the trace no longer labels that sequence merely as generic passed checks.
 
-Implementation entry points are
-[public selection provenance](../src/subsea_copilot/public_activity.py#L72),
-[gateway input/outcome capture](../src/subsea_copilot/runtime/gateway.py#L502),
-[checkpointed tool context](../src/subsea_copilot/runtime/agent.py#L114),
-[model context and selection](../src/subsea_copilot/runtime/workflow.py#L1698),
-[semantic review output](../src/subsea_copilot/runtime/workflow.py#L1298)
-and [bounded/redacted capture](../src/subsea_copilot/telemetry.py#L76).
+Current implementation entry points are
+[public selection provenance](../src/subsea_copilot/public_activity.py),
+[gateway input/outcome capture](../src/subsea_copilot/runtime/gateway.py),
+[conversation validation and tool context](../src/subsea_copilot/runtime/agent.py),
+[model context, selection and semantic review](../src/subsea_copilot/runtime/workflow.py)
+and [bounded/redacted capture](../src/subsea_copilot/telemetry.py).
 The [operator debugging instructions](DEMO_DETAILS.md#live-runtime-and-observability)
 explain capture opt-out and field locations.
 
@@ -407,10 +406,47 @@ qualification. The earlier cohorts have not been rerun or retrospectively upgrad
 Buyer decision remains **pilot-design discussion**, conditional on a signed scope,
 readiness owners, total-spend cap and negotiated gates. The proposed event-level,
 blinded manual/strong-fixed/agent scorecard and actual-entitlement-versus-hypothetical-
-token cost distinction are in [the commercial contract](REPORT.md#commercial-and-meeting-contract).
+token cost distinction are in the [retained pilot proposal](#retained-pilot-proposal).
 Those proposals are not customer agreements, a vendor quote, measured ROI or field
 certification. Insufficient independent labeled cases means extend by agreement or
 stop, never automatic acceptance.
+
+### Retained pilot proposal
+
+The former engineering report proposed four weeks of read-only shadow evaluation
+on one pipeline, starting only after readiness acceptance. Integration/discovery
+precedes that clock. These are historical negotiation proposals, not agreed
+customer gates or current qualification results:
+
+| Proposed gate | Measurement |
+|---|---|
+| Cases | At least 20 distinct, independently adjudicated event-level cases spanning observable leaks, instrument errors, benign operating changes and inadequate coverage. Checkpoints of one event remain related; this floor cannot certify sensitivity. |
+| Comparator | Blinded/counterbalanced manual, strong-fixed and agent workflows on matched evidence. Record preparation, blocking wait, active review, corrections, retries and handoff separately. |
+| Incremental value | At least 20% lower median active human handling than the stronger comparator, without increased adjudicated missed/false findings, unsafe recommendations or incorrect clearance. Report uncertainty; prefer the fixed workflow if equivalent. |
+| Evidence and safety | Zero observed unsupported safety-critical claims, leak clearances or unauthorized actions in released reports; snapshot-bound support for locations. Keep failed/withheld work and unobservable leaks counted. An observed safety-critical breach stops the pilot for review. |
+| Completion | At least 90% of all admitted first attempts reviewable within 900s, with retries/failures and median/p95 disclosed. Warning delivery has a separate customer-defined budget; five minutes remains an aspiration. |
+| Cost and exit | Signed total-spend cap; no automatic paid extension or production-safety rollout. Insufficient labels/cases or inconclusive results mean extend by agreement or stop. |
+
+Proposed owners cover integrity/safety approval, instrumentation/historian data,
+operating records, knowledge curation, security/retention, delivery/support and
+the sponsor's cap/exit decision. Required inputs include approved read-only
+feeds, geometry, sensor/gateway metadata, synchronized histories, independent
+labels, operating/maintenance records and hosted-data authorization. Production
+connectors, identity integration, expert-approved procedures and field
+calibration remain separate work.
+
+```text
+Pilot TCO = attributable actual Copilot entitlement + incremental usage/overages
+          + hosting/storage/network/observability + integration/deployment labor
+          + customer expert/reviewer labor + support + agreed contingency
+```
+
+Rates, customer effort and commercial entitlement require discovery. Workload
+counters and hypothetical API-equivalent estimates are distinct from an actual
+Copilot bill. Manual handling time, ROI and avoided inspections remain unmeasured.
+The proposed meeting used 5m for the problem, 10m for recorded S7, 10m for
+readiness/TCO/scorecard and 5m for conditional next steps and owners. Fresh
+report completion was not promised; humans retain inspection/safety authority.
 
 ## Why some live investigations exceed six minutes
 

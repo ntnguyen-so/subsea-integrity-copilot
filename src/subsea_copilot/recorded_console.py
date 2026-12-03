@@ -22,10 +22,12 @@ def create_recorded_console(settings: Settings, tenant_id: str) -> FastAPI:
 
     @app.middleware("http")
     async def recorded_only(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]],
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
         if request.method not in {"GET", "HEAD", "OPTIONS"} and request.url.path not in {
-            "/api/login", "/api/logout",
+            "/api/login",
+            "/api/logout",
         }:
             return JSONResponse(
                 status_code=405,
@@ -36,8 +38,12 @@ def create_recorded_console(settings: Settings, tenant_id: str) -> FastAPI:
     @app.get("/api/recorded-mode")
     def mode() -> dict[str, object]:
         return {
-            "recorded_only": True, "tenant_id": tenant_id, "site_id": settings.site_id,
-            "monitor_workers": False, "agent_workers": False, "new_inference": False,
+            "recorded_only": True,
+            "tenant_id": tenant_id,
+            "site_id": settings.site_id,
+            "monitor_workers": False,
+            "agent_workers": False,
+            "new_inference": False,
         }
 
     return app

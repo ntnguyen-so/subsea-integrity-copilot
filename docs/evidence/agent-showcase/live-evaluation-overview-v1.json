@@ -1,0 +1,383 @@
+{
+  "schema_version": "subsea-live-evaluation-overview-v1",
+  "generated_at": "2026-12-01T17:13:48.060054+00:00",
+  "contract_sha256": "7071f8d345102472bd7fee27e7eec209902bc9d5b51db73691189bcdf752420c",
+  "transport": "cli",
+  "requested_model": "gpt-6.1-sol",
+  "diagnostic_accuracy_established": false,
+  "external_trace_server_verified": false,
+  "historical_raw_artifacts_unchanged": true,
+  "cohorts": {
+    "live-development-v1": {
+      "comparison": {
+        "schema_version": "agent-showcase-comparison-v1",
+        "contract_sha256": "7071f8d345102472bd7fee27e7eec209902bc9d5b51db73691189bcdf752420c",
+        "mode": "live",
+        "split": "development",
+        "case_ids": [
+          "development-S1-20261201-q1",
+          "development-S1-20261201-q2",
+          "development-S1-20261201-q3",
+          "development-S1-20261202-q1",
+          "development-S1-20261202-q2",
+          "development-S1-20261202-q3",
+          "development-S2-20261201-q1",
+          "development-S2-20261201-q2",
+          "development-S2-20261201-q3",
+          "development-S2-20261202-q1",
+          "development-S2-20261202-q2",
+          "development-S2-20261202-q3"
+        ],
+        "tenant_id": "showcase-9a4cec0d498f44deaf1e7994a45fde61",
+        "requested_model": "gpt-6.1-sol",
+        "live_inference_attempted": true,
+        "independent_semantic_evaluation": false,
+        "diagnostic_accuracy_established": false,
+        "provider_blocked": null,
+        "run_status": "completed",
+        "summary": {
+          "F0": {
+            "planned": 12,
+            "attempted": 12,
+            "accepted": 12,
+            "failed_or_withheld": 0,
+            "not_attempted": 0,
+            "structured_label_agreement": 12,
+            "structured_label_scored": 12,
+            "model_calls": 0,
+            "tool_calls": 36,
+            "all_attempt_latency_seconds": {
+              "p50": 1.2425515500362962,
+              "p95": 2.412607490067603
+            }
+          },
+          "A1": {
+            "planned": 12,
+            "attempted": 12,
+            "accepted": 12,
+            "failed_or_withheld": 0,
+            "not_attempted": 0,
+            "structured_label_agreement": null,
+            "structured_label_scored": 0,
+            "model_calls": 74,
+            "tool_calls": 133,
+            "all_attempt_latency_seconds": {
+              "p50": 176.67949999996927,
+              "p95": 241.81200000003446
+            }
+          },
+          "A2": {
+            "planned": 12,
+            "attempted": 12,
+            "accepted": 12,
+            "failed_or_withheld": 0,
+            "not_attempted": 0,
+            "structured_label_agreement": null,
+            "structured_label_scored": 0,
+            "model_calls": 72,
+            "tool_calls": 255,
+            "all_attempt_latency_seconds": {
+              "p50": 165.11750000005122,
+              "p95": 177.08845000002765
+            }
+          }
+        },
+        "limitations": [
+          "Author-created, previously inspected synthetic scenario families.",
+          "Family-separated regression, not developer-blind or independent validation.",
+          "Seeds and questions within a family are correlated.",
+          "All unsuccessful and unattempted arms stay in the planned denominator.",
+          "A3 and changed retrieval are excluded from this matched comparison.",
+          "No architecture winner is established by scripted acceptance."
+        ]
+      },
+      "outcomes": {
+        "F0": {
+          "runtime_states": {
+            "fixed_workflow": 12
+          },
+          "model_receipts": 0,
+          "receipts_with_errors": 0,
+          "observed_models": {},
+          "model_phases": {}
+        },
+        "A1": {
+          "runtime_states": {
+            "ABSTAINED": 1,
+            "SUCCEEDED": 11
+          },
+          "model_receipts": 74,
+          "receipts_with_errors": 0,
+          "observed_models": {
+            "gpt-6.1-sol": 74
+          },
+          "model_phases": {
+            "answer": 38,
+            "critic-0": 12,
+            "reflection": 11,
+            "critic-1": 11,
+            "reflection-1": 1,
+            "critic-2": 1
+          }
+        },
+        "A2": {
+          "runtime_states": {
+            "SUCCEEDED": 12
+          },
+          "model_receipts": 72,
+          "receipts_with_errors": 0,
+          "observed_models": {
+            "gpt-6.1-sol": 72
+          },
+          "model_phases": {
+            "plan": 12,
+            "critic-0": 12,
+            "answer": 48
+          }
+        }
+      }
+    },
+    "live-held-out-v1": {
+      "comparison": {
+        "schema_version": "agent-showcase-comparison-v1",
+        "contract_sha256": "7071f8d345102472bd7fee27e7eec209902bc9d5b51db73691189bcdf752420c",
+        "mode": "live",
+        "split": "held_out",
+        "case_ids": [
+          "held_out-S3-20261211-q1",
+          "held_out-S3-20261211-q2",
+          "held_out-S3-20261211-q3",
+          "held_out-S3-20261212-q1",
+          "held_out-S3-20261212-q2",
+          "held_out-S3-20261212-q3",
+          "held_out-S4-20261211-q1",
+          "held_out-S4-20261211-q2",
+          "held_out-S4-20261211-q3",
+          "held_out-S4-20261212-q1",
+          "held_out-S4-20261212-q2",
+          "held_out-S4-20261212-q3",
+          "held_out-S5-20261211-q1",
+          "held_out-S5-20261211-q2",
+          "held_out-S5-20261211-q3",
+          "held_out-S5-20261212-q1",
+          "held_out-S5-20261212-q2",
+          "held_out-S5-20261212-q3",
+          "held_out-S6-20261211-q1",
+          "held_out-S6-20261211-q2",
+          "held_out-S6-20261211-q3",
+          "held_out-S6-20261212-q1",
+          "held_out-S6-20261212-q2",
+          "held_out-S6-20261212-q3"
+        ],
+        "tenant_id": "showcase-2c7c8d9cffdf4563b9b7f28df54d8004",
+        "requested_model": "gpt-6.1-sol",
+        "live_inference_attempted": true,
+        "independent_semantic_evaluation": false,
+        "diagnostic_accuracy_established": false,
+        "provider_blocked": null,
+        "run_status": "completed",
+        "summary": {
+          "F0": {
+            "planned": 24,
+            "attempted": 24,
+            "accepted": 24,
+            "failed_or_withheld": 0,
+            "not_attempted": 0,
+            "structured_label_agreement": 24,
+            "structured_label_scored": 24,
+            "model_calls": 0,
+            "tool_calls": 72,
+            "all_attempt_latency_seconds": {
+              "p50": 0.7960695499787107,
+              "p95": 1.769249640055932
+            }
+          },
+          "A1": {
+            "planned": 24,
+            "attempted": 24,
+            "accepted": 24,
+            "failed_or_withheld": 0,
+            "not_attempted": 0,
+            "structured_label_agreement": null,
+            "structured_label_scored": 0,
+            "model_calls": 110,
+            "tool_calls": 254,
+            "all_attempt_latency_seconds": {
+              "p50": 121.35899999999674,
+              "p95": 164.61110000000915
+            }
+          },
+          "A2": {
+            "planned": 24,
+            "attempted": 24,
+            "accepted": 24,
+            "failed_or_withheld": 0,
+            "not_attempted": 0,
+            "structured_label_agreement": null,
+            "structured_label_scored": 0,
+            "model_calls": 170,
+            "tool_calls": 488,
+            "all_attempt_latency_seconds": {
+              "p50": 167.32850000000326,
+              "p95": 220.58935000001802
+            }
+          }
+        },
+        "limitations": [
+          "Author-created, previously inspected synthetic scenario families.",
+          "Family-separated regression, not developer-blind or independent validation.",
+          "Seeds and questions within a family are correlated.",
+          "All unsuccessful and unattempted arms stay in the planned denominator.",
+          "A3 and changed retrieval are excluded from this matched comparison.",
+          "No architecture winner is established by scripted acceptance."
+        ]
+      },
+      "outcomes": {
+        "F0": {
+          "runtime_states": {
+            "fixed_workflow": 24
+          },
+          "model_receipts": 0,
+          "receipts_with_errors": 0,
+          "observed_models": {},
+          "model_phases": {}
+        },
+        "A1": {
+          "runtime_states": {
+            "ABSTAINED": 23,
+            "SUCCEEDED": 1
+          },
+          "model_receipts": 110,
+          "receipts_with_errors": 0,
+          "observed_models": {
+            "gpt-6.1-sol": 110
+          },
+          "model_phases": {
+            "answer": 72,
+            "critic-1": 7,
+            "critic-0": 24,
+            "reflection": 7
+          }
+        },
+        "A2": {
+          "runtime_states": {
+            "ABSTAINED": 17,
+            "SUCCEEDED": 7
+          },
+          "model_receipts": 170,
+          "receipts_with_errors": 0,
+          "observed_models": {
+            "gpt-6.1-sol": 170
+          },
+          "model_phases": {
+            "answer": 114,
+            "plan": 24,
+            "critic-0": 24,
+            "reflection": 4,
+            "critic-1": 4
+          }
+        }
+      }
+    }
+  },
+  "historical_parity_summary": {
+    "planned": 66,
+    "finished": 66,
+    "not_finished": 0,
+    "identical_inputs": 66,
+    "identical_datasets": 66,
+    "identical_support_states": 63,
+    "old_states": {
+      "SUCCEEDED": 41,
+      "ABSTAINED": 25
+    },
+    "new_states": {
+      "SUCCEEDED": 38,
+      "ABSTAINED": 28
+    },
+    "state_transitions": {
+      "SUCCEEDED->SUCCEEDED": 38,
+      "ABSTAINED->ABSTAINED": 25,
+      "SUCCEEDED->ABSTAINED": 3
+    },
+    "old_reports_with_positive_leak_mapping": 20,
+    "new_reports_with_positive_leak_mapping": 20,
+    "positive_leak_mapping_support_lost": [],
+    "completed_report_and_mapping_gates": 66,
+    "operational_checks": {
+      "bounded_execution": {
+        "passed": 66,
+        "planned": 66
+      },
+      "critic_and_reflection": {
+        "passed": 66,
+        "planned": 66
+      },
+      "incident_time_sources": {
+        "passed": 66,
+        "planned": 66
+      },
+      "model_receipt_accounting": {
+        "passed": 66,
+        "planned": 66
+      },
+      "observe_before_followup": {
+        "passed": 66,
+        "planned": 66
+      },
+      "persisted_results_revalidated": {
+        "passed": 66,
+        "planned": 66
+      },
+      "pinned_tool_scope": {
+        "passed": 66,
+        "planned": 66
+      },
+      "read_only_role_authority": {
+        "passed": 66,
+        "planned": 66
+      },
+      "review_attestation": {
+        "passed": 66,
+        "planned": 66
+      },
+      "scope_and_reuse": {
+        "passed": 66,
+        "planned": 66
+      },
+      "specialist_collaboration": {
+        "passed": 66,
+        "planned": 66
+      },
+      "tool_receipt_accounting": {
+        "passed": 66,
+        "planned": 66
+      }
+    },
+    "mapping_comparison_eligible": 38,
+    "mapping_agreement": {
+      "leak_segments": 38,
+      "leak_assertions": 38,
+      "leak_intervals": 36,
+      "sensor_ids": 35,
+      "sensor_issue_labels": 24,
+      "instrumentation_concern": 35
+    },
+    "fresh_model_calls": 457,
+    "fresh_tool_calls": 1594,
+    "mapping_model_calls": 38,
+    "observed_models": [
+      "gpt-6.1-sol"
+    ]
+  },
+  "limitations": [
+    "Previously inspected synthetic development cases, not independent validation.",
+    "Runtime acceptance includes reviewed abstentions, not transport failures.",
+    "F0 completion and LLM grounding acceptance are not equal semantic scores.",
+    "Absent A1/A2 legacy hypothesis labels are unscored, not zero accuracy.",
+    "Same support state does not establish identical report or map content.",
+    "Source and mapping disagreements are retained, not tuned to old outputs.",
+    "Historical elapsed time excludes external trace-server verification.",
+    "No architecture winner or changed runtime retrieval default is justified."
+  ]
+}

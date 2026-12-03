@@ -234,20 +234,28 @@ def test_decision_events_are_redacted_opt_in_and_absent_from_local_audit(monkeyp
         with telemetry.span("tool.read", root=True) as span:
             span.set_attribute(
                 "selection.summary",
-                "Check the shared gateway. " + "bounded explanation " * 20
+                "Check the shared gateway. "
+                + "bounded explanation " * 20
                 + "password=fixture-private",
             )
             span.set_attribute("agent.goal", "Check the shared gateway.")
             span.set_attribute("agent.procedure", "Check the shared gateway.")
             span.set_attribute("guardrail.next_step", "Check the shared gateway.")
-            span.add_event("tool.activity", {
-                "dispatch_origin": "model_request",
-                "selection.provenance": "model_public",
-                "tool.selection.input": json.dumps({
-                    "decision_summary": "Check the shared gateway. password=fixture-private",
-                    "reasoning": "Never export provider-private thoughts.",
-                }),
-            })
+            span.add_event(
+                "tool.activity",
+                {
+                    "dispatch_origin": "model_request",
+                    "selection.provenance": "model_public",
+                    "tool.selection.input": json.dumps(
+                        {
+                            "decision_summary": (
+                                "Check the shared gateway. password=fixture-private"
+                            ),
+                            "reasoning": "Never export provider-private thoughts.",
+                        }
+                    ),
+                },
+            )
         event = exporter.spans[-1].events[-1]
         assert event.attributes["dispatch_origin"] == "model_request"
         assert event.attributes["selection.provenance"] == "model_public"
@@ -294,14 +302,23 @@ def test_tool_decision_attributes_do_not_evict_model_input_or_lineage(monkeypatc
     monkeypatch.setenv("SUBSEA_SYNTHETIC_ONLY", "1")
     monkeypatch.setenv("SUBSEA_TRACE_CONTENT", "1")
     telemetry = module.Telemetry(runtime)
-    with telemetry.span("generation", {
-        "task_id": "task", "role": "event_diagnosis",
-        "langfuse.observation.input": '[{"role":"user","content":"Check this window."}]',
-    }, root=True) as span:
+    with telemetry.span(
+        "generation",
+        {
+            "task_id": "task",
+            "role": "event_diagnosis",
+            "langfuse.observation.input": '[{"role":"user","content":"Check this window."}]',
+        },
+        root=True,
+    ) as span:
         for index in range(24):
             for suffix in (
-                "tool", "call_id", "provenance", "summary",
-                "parameter.summary", "parameter.provenance",
+                "tool",
+                "call_id",
+                "provenance",
+                "summary",
+                "parameter.summary",
+                "parameter.provenance",
             ):
                 span.set_attribute(f"model.tool_decision.{index}.{suffix}", "synthetic")
     attributes = exporter.spans[-1].attributes

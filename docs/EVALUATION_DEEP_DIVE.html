@@ -1,0 +1,254 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How detection results are scored</title><style>
+  @page { size: A4; margin: 18mm 16mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: #172b4d; background: white; overflow-wrap: anywhere;
+    font: 10.4pt/1.5 "Segoe UI", Arial, sans-serif; }
+  main { max-width: 178mm; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 26pt; line-height: 1.2; color: #123952; margin: 0 0 16pt; }
+  h2 { font-size: 17pt; line-height: 1.25; color: #075e55;
+    border-bottom: 1px solid #b9d1cf; padding-bottom: 5pt; margin-top: 23pt; }
+  h3 { font-size: 13pt; color: #123952; margin-top: 17pt; }
+  h1, h2, h3, h4 { break-after: avoid; }
+  p { margin: 7pt 0; orphans: 3; widows: 3; }
+  a { color: #155e9b; text-decoration: none; overflow-wrap: anywhere; }
+  blockquote { margin: 12pt 0; padding: 5pt 12pt; border-left: 4px solid #08765f; }
+  ul, ol { padding-left: 20pt; }
+  li { margin: 3pt 0; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f0f4f8;
+    border: 1px solid #d5dfe8; border-radius: 5pt; padding: 10pt;
+    font: 8.6pt/1.5 Consolas, "Courier New", monospace; }
+  code { font: 0.88em Consolas, "Courier New", monospace; }
+  table { width: 100%; border-collapse: collapse; font-size: 9pt; margin: 11pt 0; }
+  th, td { padding: 6pt; border-bottom: 1px solid #ccd9e2; text-align: left;
+    vertical-align: top; overflow-wrap: anywhere; }
+  th { background: #e8f1f5; }
+  tr { break-inside: avoid; }
+  thead { display: table-header-group; }
+  figure { margin: 14pt 0; text-align: center; break-inside: avoid; }
+  figure svg, img { display: block; width: 100%; height: auto; max-height: 155mm; }
+  figcaption, .edition-nav { color: #4b6172; font-size: 9pt; }
+  .edition-nav { border-bottom: 1px solid #ccd9e2; padding-bottom: 8pt; margin-bottom: 18pt; }
+  @media screen and (max-width: 600px) {
+    body { font-size: 10pt; }
+    h1 { font-size: 22pt; }
+    table { display: block; overflow-x: auto; }
+    figure { overflow-x: auto; }
+    .diagram svg { min-width: 600px; }
+  }
+  @media print {
+    main { padding: 0; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
+</style></head><body><main>
+<nav class="edition-nav">Subsea Lens · <a href="EVALUATION_DEEP_DIVE.pdf">PDF</a>
+ · <a href="https://github.com/ntnguyen-so/subsea-integrity-copilot">Project</a></nav>
+<h1 id="how-detection-results-are-scored">How detection results are scored</h1>
+<p>I built the evaluation runner to keep the simulated answer separate from the
+evidence agents read. It saves the report, extracts its actual claims and uses
+ordinary code to compare those claims with hidden truth.</p>
+<p><a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/DEMO_DETAILS.md#reproduce-evaluation">Setup and commands</a> ·
+<a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/RESULTS.md">Qualification history</a> ·
+<a href="EVALUATION_DEEP_DIVE.html">HTML</a> · <a href="EVALUATION_DEEP_DIVE.pdf">PDF</a></p>
+<h2 id="follow-one-case">Follow one case</h2>
+<p>The retained example is <code>N1@150</code>: recording N1 checked at second 150, window
+<code>[90,150)</code>. Its simulated P5 source is at 800 m and eight P7 instruments have
+offsets. Later faults starting at second 180 are still inactive.</p>
+<p>The <a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/evidence/spatial-held-out-20261110-v1.json">portable report</a>, run
+<code>83ced3da77e14e05a212b1c8157e3f65</code>, preserves the original truth, answer,
+extraction and scores. The original database, trace service and full raw-input
+archive are separate local artifacts.</p>
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>What happens</th>
+<th>Saved evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Generate</td>
+<td>Authored recipe plus seeded noise creates measurements and a separate answer sheet</td>
+<td><code>networks[].source_labels</code>, <code>cases[].truth</code>; frozen raw input</td>
+</tr>
+<tr>
+<td>Advance</td>
+<td>Runner advances source time and admits fixed checkpoints or measured signals</td>
+<td>Case snapshot/input/root IDs; quiet cases may need no investigation</td>
+</tr>
+<tr>
+<td>Investigate</td>
+<td>Agents read the pinned measurements and permitted records</td>
+<td><code>cases[].interpretation.answer.text</code>, tasks, receipts and exported audit</td>
+</tr>
+<tr>
+<td>Extract</td>
+<td>A model reads the main answer, instrument catalog and quotations, without truth</td>
+<td><code>cases[].extraction</code></td>
+</tr>
+<tr>
+<td>Score</td>
+<td>Code compares truth and mapped claims for the same <code>case_id</code></td>
+<td><code>metrics.groups</code>, <code>metrics.rates</code></td>
+</tr>
+<tr>
+<td>Judge</td>
+<td>A separate model assesses explanation quality after investigation; it may see truth</td>
+<td><code>cases[].judge</code></td>
+</tr>
+<tr>
+<td>Display</td>
+<td>Dashboard reads current or selected saved results</td>
+<td><code>GET /api/evaluation</code></td>
+</tr>
+</tbody>
+</table>
+<p>Generation uses 112 instruments, a separate 60-second baseline and a 360-second
+recording. The signal recipes are illustrative, rather than a field-calibrated
+hydraulic model. Opening the dashboard or exporting this guide reads saved data.</p>
+<h2 id="keep-truth-prose-and-extraction-separate">Keep truth, prose and extraction separate</h2>
+<p>Each case stores three different things:</p>
+<ul>
+<li><code>truth</code>: authored expectations derived from the recipe and case time.</li>
+<li><code>interpretation.answer.text</code>: the report written from available evidence.</li>
+<li><code>extraction.mapping</code>: structured claims found in that exact report.</li>
+</ul>
+<p>The extractor receives the main answer and catalog, without hidden truth or a
+supplied diagnosis. Exact quotations and valid identifiers are checked against
+the original text. It can select a paragraph ID, which code replaces with the
+original paragraph. Eligible validation failures allow at most one repair.
+Provider failure retains an error instead of inventing an empty success.</p>
+<p>The N1 report recommends a suspected P5 event and 600–1000 m inspection interval.
+The extraction records that recommendation and its quotation, along with eight
+P7 <code>offset</code> findings. <code>ground_truth_supplied:false</code> describes the intended
+truth-blind contract; extraction completion still needs its own semantic checks.</p>
+<h2 id="count-matches-extras-and-misses">Count matches, extras and misses</h2>
+<p>The case ID is part of every scored identity. A later correct finding does not
+repair an earlier miss.</p>
+<table>
+<thead>
+<tr>
+<th>Comparison</th>
+<th>Identity</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Leak recognition</td>
+<td>Whether any leak was reported for the case</td>
+</tr>
+<tr>
+<td>Pipeline identification</td>
+<td>Case and section, such as <code>(N1@150,P5)</code></td>
+</tr>
+<tr>
+<td>Instrument concern</td>
+<td>Case and instrument, excluding <code>missing</code> entries</td>
+</tr>
+<tr>
+<td>Issue type</td>
+<td>Case, instrument and type; includes <code>missing</code></td>
+</tr>
+<tr>
+<td>Instrumentation recognition</td>
+<td>Case-level instrumentation concern flag</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-text">TP = true and predicted
+FP = predicted but absent from truth
+FN = true but absent from prediction
+precision = TP / (TP + FP)
+recall = TP / (TP + FN)
+F1 = 2*TP / (2*TP + FP + FN)
+</code></pre>
+<p>An empty denominator has no measurable value. For N1@150, the eight P7 offsets
+give TP=8, FP=0, FN=0 for sensor and typed comparisons. A wrong type could
+retain a sensor match while adding a false type and missing the true type.</p>
+<p>Containment credit requires the correct section, an interval containing the
+true source and <code>0 &lt; width &lt;= 400 m</code>. N1 passes because
+<code>600 &lt;= 800 &lt;= 1000</code> and width is 400 m. This checks an inspection interval;
+it supplies no claim of locating a physical hole.</p>
+<p>All truth-leak cases remain in that denominator, including failed cases and
+withheld intervals. Finished failures without extraction have no positive
+claims, so required findings can be missed. Queued/running cases are unfinished;
+the overall target also requires the planned population to finish.
+Spatial simulation omits detector precision/recall groups because it has no
+authored binary threshold for “every influenced sensor must alarm.”</p>
+<p>The external judge scores six dimensions under the
+<a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/fixtures/golden/judge-rubric-v1.json">saved rubric</a>, separately from TP/FP/FN.
+Five critical dimensions need 2/2; beginner comprehensibility needs at least 1.
+N1's saved verdict has six 2s. This is model assessment; expert or field
+validation would need separate evidence.</p>
+<h2 id="run-a-new-evaluation-deliberately">Run a new evaluation deliberately</h2>
+<p>The following command makes hosted calls, writes database/test artifacts and
+consumes allowance. Use a new output directory and retain first attempts.
+Prerequisites are in <a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/DEMO_DETAILS.md#enable-new-ai-investigations">setup</a>.</p>
+<pre><code class="language-powershell">. .\tools\load-environment.ps1
+$env:SUBSEA_TRACE_CONTENT = '1'
+$env:SUBSEA_SYNTHETIC_ONLY = '1'
+uv run --no-sync subsea lab spatial-evaluation --suite current `
+  --split held_out --seed 20261110 `
+  --agent-model gpt-6.1-sol --evaluator-model gpt-6.1-terra `
+  --no-publish --output eval\results\detection-walkthrough-01
+</code></pre>
+<p>The split is a development/held-out label rather than a previously unseen
+scenario family. <code>--no-publish</code> protects the dashboard projection while still
+allowing database writes, inference and output files.</p>
+<pre><code class="language-text">eval\results\detection-walkthrough-01\
+  report.json
+  N1-150-audit.json
+  ... other case audits
+runtime\golden-inputs\
+  &lt;hash&gt;.json
+</code></pre>
+<p><code>report.json</code> is updated as cases finish. The frozen input lives outside the
+chosen output directory; keep both. It contains <code>pack</code>, <code>baseline</code>, <code>records</code>
+and <code>epoch</code>, separately from the answer sheet in the report.</p>
+<p><code>--suite all</code> launches <code>current</code>, <code>recovery</code> and <code>non_leak</code> into separate
+subdirectories, each with a report and case audits, plus top-level <code>summary.json</code>.
+Independent networks run concurrently; checkpoints within one network remain
+ordered. <code>--seed</code> controls measurement noise.</p>
+<p>When publication is enabled, <code>runtime\evaluation-report.json</code> becomes the
+current dashboard projection. <code>runtime\evaluation-history.json</code> indexes archived
+reports where registered; it does not contain every raw input.</p>
+<p>Read <code>metrics.target_met</code> alongside <code>status</code>. A completed report/extraction can
+still miss truth or fail its judge. The overall target requires the specified
+rates above 95%, grader controls, completion, unchanged implementation and no
+extracted confirmed-cause claims. CLI exit code 1 can accompany retained output.
+Overlapping windows and variants are correlated checks, rather than independent
+physical incidents.</p>
+<h2 id="inspect-the-saved-example-without-inference">Inspect the saved example without inference</h2>
+<p>Run in PowerShell from the repository root:</p>
+<pre><code class="language-powershell">$r = Get-Content -Raw -LiteralPath `
+  .\docs\evidence\spatial-held-out-20261110-v1.json | ConvertFrom-Json
+$c = $r.cases | Where-Object { $_.case_id -eq 'N1@150' }
+$n = $r.networks | Where-Object { $_.id -eq 'N1' }
+$r.run_id
+$n.source_labels | ConvertTo-Json -Depth 10
+$c.truth | ConvertTo-Json -Depth 10
+$c.interpretation.answer.text
+$c.extraction | ConvertTo-Json -Depth 15
+$c.judge | ConvertTo-Json -Depth 15
+$r.metrics | ConvertTo-Json -Depth 15
+</code></pre>
+<p><code>$r.metrics</code> summarizes the whole run. Use the case's own truth/extraction for a
+per-case comparison. If the original local input is available, resolve it from
+the saved identity:</p>
+<pre><code class="language-powershell">$hash = $n.frozen_source -replace '^frozen-pressure-', ''
+$inputPath = Join-Path .\runtime\golden-inputs ($hash + '.json')
+Get-Item -LiteralPath $inputPath
+</code></pre>
+<p>For this run, the input hash is
+<code>4f4ae687552b4f6cf4e7dad350cca4f5eaf2be0159cd175409c6f753fecaace6</code>.
+A missing local file indicates an absent archive on this installation.</p>
+<p>Read <a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/src/subsea_copilot/spatial_data.py">recipe/truth generation</a>,
+<a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/src/subsea_copilot/spatial_evaluation.py">runner</a>,
+<a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/src/subsea_copilot/evaluation_mapping.py">report extraction</a> and
+<a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/src/subsea_copilot/evaluation_metrics.py">scoring</a> in that order.
+The <a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/AGENT_SHOWCASE_RESULTS.md">experiment ledger</a> uses a separate matched
+architecture contract, and the <a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/AGENT_EVALUATION.md">historical operations benchmark</a>
+retains its own 300-second policy and original failures.</p>
+</main></body></html>

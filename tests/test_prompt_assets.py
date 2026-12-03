@@ -15,8 +15,19 @@ from subsea_copilot import prompts
 def test_catalog_contains_versioned_roles_and_shared_instructions_without_headers_in_messages():
     catalog = prompts.prompt_manifest()
     assert {
-        "quality", "diagnosis", "response", "critic", "baseline",
-        "transport", "schema-repair", "context-view", "reflection", "batch", "pressure-summary",
+        "quality",
+        "diagnosis",
+        "response",
+        "critic",
+        "baseline",
+        "transport",
+        "schema-repair",
+        "context-view",
+        "reflection",
+        "batch",
+        "pressure-summary",
+        "report-mapping",
+        "report-mapping-repair",
     } <= catalog.keys()
     assert len({asset["prompt_id"] for asset in catalog.values()}) == len(catalog)
     for name, identity in catalog.items():
@@ -48,12 +59,15 @@ def test_catalog_freezes_all_assets_and_version_only_changes_affect_identity(tmp
         prompts._catalog.cache_clear()
 
 
-@pytest.mark.parametrize("header", [
-    "---\nprompt_id: test.bad\nversion: latest\n---\nBody",
-    "---\nprompt_id: test.bad\nversion: 01.0.0\n---\nBody",
-    "---\nprompt_id: test.bad\nversion: 1.0.0\n---\n",
-    "Unversioned instructions",
-])
+@pytest.mark.parametrize(
+    "header",
+    [
+        "---\nprompt_id: test.bad\nversion: latest\n---\nBody",
+        "---\nprompt_id: test.bad\nversion: 01.0.0\n---\nBody",
+        "---\nprompt_id: test.bad\nversion: 1.0.0\n---\n",
+        "Unversioned instructions",
+    ],
+)
 def test_invalid_or_empty_assets_fail_closed(header):
     with pytest.raises(ValueError):
         prompts._parse("bad", header)
@@ -64,7 +78,7 @@ def test_asset_lookup_rejects_unknown_names_and_render_does_not_reinterpret_valu
         prompts.load_prompt("..\\quality")
     with pytest.raises(ValueError):
         prompts.load_prompt("unknown-asset")
-    template = replace(prompts.load_prompt("quality"), content='JSON: {} {{schema}}')
+    template = replace(prompts.load_prompt("quality"), content="JSON: {} {{schema}}")
     with pytest.raises(ValueError, match="missing"):
         template.render()
     with pytest.raises(ValueError, match="unknown"):

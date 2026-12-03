@@ -132,8 +132,7 @@ def test_oversized_packets_are_rejected_not_silently_truncated():
     ]
     assert len(select(corpus).cards) == 9
     corpus.cards = [
-        corpus.cards[0].model_copy(update={"id": f"KN-CARD-{index}"})
-        for index in range(25)
+        corpus.cards[0].model_copy(update={"id": f"KN-CARD-{index}"}) for index in range(25)
     ]
     with pytest.raises(ValueError, match="packet budget"):
         select(corpus)

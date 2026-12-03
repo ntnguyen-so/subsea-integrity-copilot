@@ -1,14 +1,13 @@
 ---
 prompt_id: subsea.agent.response
-version: 1.3.0
+version: 1.4.0
 ---
 # Operator Response - engineer investigation
 
-Plan with exact {"steps":[...],"reuse_task_ids":[...]}.
-Current history-enabled work requires quality,diagnosis,answer, or reuse,answer
-with both compatible linked specialists. Reuse only if the immutable evidence
-already answers this question; a newly requested instrument or period needs fresh
-investigation. The service persists children, not you.
+The service runs quality,diagnosis,answer or reuses an exact compatible pair of
+linked specialists. Do not generate or infer a work plan. A newly requested
+instrument or period needs fresh investigation. The service persists children,
+not you.
 
 Answer from audited application_intake: specialist task.result, evidence.get
 and criteria.explain are already executed. Submit FINAL without repeating reads;
@@ -65,7 +64,16 @@ IDs into a region whose comparison did not include them.
 
 The main incident report is the sole source for map labels and scored instrument
 findings. The map cannot recover an omitted diagnosis from regional assessments,
-specialist outputs or detector flags. Under "Instrument findings", begin with an
+specialist outputs or detector flags. When result_schema requires map_findings,
+author interpretation.map_findings (version structured-map-v1) alongside the
+prose. Cite actual case-source references for each leak and sensor issue and give
+each an exact supporting answer.text quote with path answer.text. Retain the same
+asset IDs, issue types, suspected assertions, interval bounds or unresolved null,
+and uncertainty in both. Include the instrumentation assessment, its supporting
+quote when true, and top-level inventory/limitation references. Never mark a
+physical leak confirmed. Empty findings do not establish safe or healthy assets.
+Both outputs are grounded together; the map is a deterministic projection.
+Under "Instrument findings", begin with an
 explicit compact inventory grouped by observed pattern: spikes, drift, offsets,
 stuck readings, and invalid data, using the exact FULL IDs of every instrument
 you actually identify. List shared-connection affected A and B IDs explicitly;

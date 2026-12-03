@@ -71,8 +71,10 @@ def test_large_pressure_intake_is_lossless_without_repeating_value_column_names(
     result = {
         "evidence": {
             f"pressure-{index}": {
-                "id": f"pressure-{index}", "kind": "channel_summary",
-                "sensor_id": f"P5-ST{index}-A", "channel": "pressure",
+                "id": f"pressure-{index}",
+                "kind": "channel_summary",
+                "sensor_id": f"P5-ST{index}-A",
+                "channel": "pressure",
                 "value": {**values, "baseline_median": 80 + index / 100},
             }
             for index in range(112)
@@ -153,3 +155,51 @@ def test_joint_profiles_respect_requested_period_and_preserve_paired_dependency_
     assert profiles[IDS[1]]["pressure_min_bar"] == 99.6
     assert joint["pipeline_distance_m"][0][1] == 0
     assert joint["joint_usable_samples"][0][1] == 20
+
+
+@pytest.mark.parametrize(("second_phase", "expected_pairs"), [(0.9, 0), (0.1, 20)])
+def test_joint_profiles_pair_only_exact_event_timestamps(second_phase, expected_pairs):
+    pack, rows = observations(list(range(20)), list(range(20)))
+    shifted = [
+        row.model_copy(
+            update={
+                "observed_at": row.observed_at
+                + timedelta(seconds=0.1 if row.sensor_id == IDS[0] else second_phase),
+                "received_at": row.received_at
+                + timedelta(seconds=0.1 if row.sensor_id == IDS[0] else second_phase),
+            }
+        )
+        for row in rows
+    ]
+    _, joint = joint_profiles(pack, shifted, IDS, EPOCH, 0, 10, 20)
+    assert joint["joint_usable_samples"][0][1] == expected_pairs
+    assert joint["pressure_correlation"][0][1] == (1 if expected_pairs else None)
+
+
+def test_joint_profiles_retain_distinct_subsecond_samples_in_the_same_second():
+    pack = generate_pack()
+    rows = normalize_records(
+        [
+            RawRecord(
+                sensor_id=identifier,
+                channel="pressure",
+                observed_at=(EPOCH + timedelta(seconds=second + phase)).isoformat(),
+                received_at=(EPOCH + timedelta(seconds=second + phase)).isoformat(),
+                value=80 + second + (10 if phase == 0.9 else 0),
+                unit="bar",
+                source_record_id=f"{identifier}-{second}-{phase}",
+            )
+            for identifier in IDS
+            for second in range(20)
+            for phase in (0.1, 0.9)
+        ],
+        pack,
+    )
+    profiles, joint = joint_profiles(pack, rows, IDS, EPOCH, 0, 10, 20)
+    assert joint["joint_usable_samples"][0][1] == 40
+    assert joint["pressure_correlation"][0][1] == 1
+    for identifier in IDS:
+        assert sum(profiles[identifier]["profile_usable"]) == 40
+        assert profiles[identifier]["pressure_min_bar"] == 80
+        assert profiles[identifier]["pressure_max_bar"] == 109
+        assert profiles[identifier]["largest_adjacent_step_bar"] == 1

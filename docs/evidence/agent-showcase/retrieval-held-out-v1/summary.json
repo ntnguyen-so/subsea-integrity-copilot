@@ -1,0 +1,33 @@
+{
+  "contract_sha256": "b5fb02ff92b7bf5064f92a1ff01e67b8c98d195a9beb0e50b252ceb158813c21",
+  "summary": {
+    "R0": {
+      "positive_queries": 9,
+      "recall_at_5": 1.0,
+      "ndcg_at_5": 0.8578041991504102,
+      "no_answer_queries_with_candidates": 2
+    },
+    "R1": {
+      "positive_queries": 9,
+      "recall_at_5": 1.0,
+      "ndcg_at_5": 0.9221194075342355,
+      "no_answer_queries_with_candidates": 3
+    },
+    "R2": {
+      "positive_queries": 9,
+      "recall_at_5": 1.0,
+      "ndcg_at_5": 0.8968520854638028,
+      "no_answer_queries_with_candidates": 3
+    }
+  },
+  "split": "held_out",
+  "runtime_retrieval_changed": false,
+  "hosted_inference_calls": 0,
+  "limitations": [
+    "Small author-labeled synthetic corpus; no field or independent accuracy claim.",
+    "No-answer queries may return related records; retrieval is not answer authorization.",
+    "Source authority remains labeled independently of relevance rank.",
+    "No downstream diagnostic improvement measured by this retrieval-only laboratory.",
+    "Index construction is measured separately; no vector database or hosted inference."
+  ]
+}

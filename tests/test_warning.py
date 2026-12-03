@@ -69,14 +69,21 @@ def test_agent_banner_counts_unique_sensors_and_handles_no_alerts(count):
         data.pack,
         normalize_records(data.baseline, data.pack),
         normalize_records(data.records, data.pack),
-        "warning-count-test", 180, 185, data.epoch,
+        "warning-count-test",
+        180,
+        185,
+        data.epoch,
     )
     finding = snapshot.quality.findings[0].model_copy(update={"anomaly_count": 1})
-    snapshot = snapshot.model_copy(update={
-        "quality": snapshot.quality.model_copy(update={
-            "findings": [finding, finding] if count else [],
-        }),
-    })
+    snapshot = snapshot.model_copy(
+        update={
+            "quality": snapshot.quality.model_copy(
+                update={
+                    "findings": [finding, finding] if count else [],
+                }
+            ),
+        }
+    )
     warning = monitoring_warning(snapshot, workflow="agent_assisted")
     if count:
         assert warning.title == "1 sensor flagged by monitoring"

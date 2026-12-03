@@ -58,17 +58,30 @@ def clients(monkeypatch, tmp_path):
                         await asyncio.sleep(10)
                     if "provider-error" in prompt:
                         raise RuntimeError("401 private-token private-prompt")
-                    if "native-tool" in prompt:
-                        options["on_event"](Event("tool.execution_start", {
-                            "toolName": "read_file",
-                        }))
+                    if "native-tool" in prompt or "native-child-tool" in prompt:
+                        execution = Event(
+                            "tool.execution_start",
+                            {"toolName": "read_file"},
+                        )
+                        if "native-child-tool" in prompt:
+                            execution.agent_id = "child"
+                        options["on_event"](execution)
                     content = json.dumps({"kind": "final", "value": {"outcome": "supported"}})
                     if "malformed" in prompt:
                         content = "private malformed content"
-                    options["on_event"](Event("assistant.usage", {
-                        "model": "gpt-6.1-sol", "inputTokens": 21, "outputTokens": 7,
-                        "cacheReadTokens": 5, "cacheWriteTokens": 0, "reasoningTokens": 2,
-                    }))
+                    options["on_event"](
+                        Event(
+                            "assistant.usage",
+                            {
+                                "model": "gpt-6.1-sol",
+                                "inputTokens": 21,
+                                "outputTokens": 7,
+                                "cacheReadTokens": 5,
+                                "cacheWriteTokens": 0,
+                                "reasoningTokens": 2,
+                            },
+                        )
+                    )
                     options["on_event"](Event("assistant.message", {"content": content}))
                     return Event("assistant.message", {"content": content})
 
@@ -152,6 +165,7 @@ def test_timed_out_session_is_aborted_deleted_and_not_reused(clients, tmp_path):
         ("malformed", {}, "invalid_structured_output"),
         ("provider-error", {}, "proxy_auth"),
         ("native-tool", {}, "invalid_tool_call"),
+        ("native-child-tool", {}, "invalid_tool_call"),
         ("normal", {"max_final_chars": 1}, "output_too_large"),
         ("normal", {"max_capture_bytes": 1}, "output_too_large"),
     ],
@@ -189,7 +203,9 @@ def test_failed_start_stops_owned_process_without_retrying_call(clients, tmp_pat
 
 
 def test_creation_timeout_deletes_known_session_even_without_returned_handle(
-    clients, tmp_path, monkeypatch,
+    clients,
+    tmp_path,
+    monkeypatch,
 ):
     original = sdk.CopilotClient.create_session
 
@@ -206,7 +222,9 @@ def test_creation_timeout_deletes_known_session_even_without_returned_handle(
 
 
 def test_stalled_session_cleanup_is_bounded_and_retires_only_its_host(
-    clients, tmp_path, monkeypatch,
+    clients,
+    tmp_path,
+    monkeypatch,
 ):
     model = CopilotCLIChatModel(runtime_dir=tmp_path)
     model.invoke("first snapshot")
@@ -222,6 +240,41 @@ def test_stalled_session_cleanup_is_bounded_and_retires_only_its_host(
     assert clients[0].stopped
     assert model.invoke("fresh snapshot").content == '{"outcome":"supported"}'
     assert len(clients) == 2 and not clients[1].stopped
+
+
+def test_cancelled_session_cleanup_retires_host_before_another_call(clients, tmp_path, monkeypatch):
+    model = CopilotCLIChatModel(runtime_dir=tmp_path)
+    model.invoke("first snapshot")
+
+    async def cancelled_delete(session_id):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(clients[0], "delete_session", cancelled_delete)
+    with pytest.raises(ProviderError) as failure:
+        model.invoke("second snapshot")
+    assert failure.value.code == "capture_cleanup_failed"
+    assert clients[0].stopped
+    assert model.invoke("replacement snapshot").content == '{"outcome":"supported"}'
+    assert len(clients) == 2 and not clients[1].stopped
+
+
+def test_decoding_cannot_accept_a_reply_after_its_deadline(clients, tmp_path, monkeypatch):
+    clock = sdk.time.monotonic
+    elapsed = 0
+    original_decode = sdk._decode
+    monkeypatch.setattr(sdk, "time", SimpleNamespace(monotonic=lambda: clock() + elapsed))
+
+    def delayed_decode(*args):
+        nonlocal elapsed
+        result = original_decode(*args)
+        elapsed = 2
+        return result
+
+    monkeypatch.setattr(sdk, "_decode", delayed_decode)
+    with pytest.raises(ProviderError) as failure:
+        CopilotCLIChatModel(runtime_dir=tmp_path).invoke("snapshot", timeout=1)
+    assert failure.value.code == "timeout"
+    assert clients[0].deleted == [clients[0].sessions[0]["session_id"]]
 
 
 def test_cleanup_queue_does_not_limit_parallel_inference(clients, tmp_path, monkeypatch):
@@ -269,7 +322,9 @@ def test_cleanup_queue_does_not_limit_parallel_inference(clients, tmp_path, monk
 
 
 def test_late_cleanup_from_retired_client_cannot_kill_replacement(
-    clients, tmp_path, monkeypatch,
+    clients,
+    tmp_path,
+    monkeypatch,
 ):
     from contextlib import nullcontext
 

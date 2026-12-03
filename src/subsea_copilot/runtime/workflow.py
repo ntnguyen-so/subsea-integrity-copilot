@@ -1,10 +1,9 @@
-"""Durable serial business orchestration around the shared checkpointed graph.
+"""Durable serial investigation with passive conversation checkpoints.
 
-Replay questions bind immutable snapshots, then a response root plans serial
-quality -> diagnosis -> answer tasks or explicitly reuses compatible specialists.
-PostgreSQL task leases/budgets govern business state; LangGraph checkpoints govern
-conversation progress. Model/tool effects run outside graph nodes, with original
-read receipts and provenance retained across worker restarts.
+Replay questions bind immutable snapshots, then application code runs quality,
+diagnosis and answer stages or reuses a complete compatible specialist pair.
+Store alone schedules work and owns leases/budgets. Conversation checkpoints save
+messages, not another execution graph. Read receipts and provenance survive restarts.
 
 New questions use measurement-only LLM diagnosis and independently reviewed
 engineer-v2 prose; archived legacy tasks retain numerical eligibility rules.
@@ -17,9 +16,11 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import threading
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
@@ -28,14 +29,12 @@ import psycopg
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
-from langgraph.types import Command
 from pydantic import BaseModel
 
 from subsea_copilot.agent_evidence import measurement_snapshot
 from subsea_copilot.budgets import (
     BUDGET_MULTIPLIER,
     FRESH_REFLECTION_LIMIT,
-    GRAPH_RECURSION_LIMIT,
     HEALTH_PAGE_SIZE,
     HISTORY_DOCUMENT_LIMIT,
     HISTORY_RANGE_SECONDS,
@@ -52,6 +51,7 @@ from subsea_copilot.contracts import (
     GroundingAssessment,
     GroundingRound,
     InterpretationReview,
+    InvestigationStrategy,
     Mode,
     ReplaySession,
     WindowSnapshot,
@@ -74,14 +74,13 @@ from subsea_copilot.knowledge import KnowledgePacket, load_knowledge, select_kno
 from subsea_copilot.prompts import load_prompt, prompt_manifest_sha256
 from subsea_copilot.public_activity import ROLE_NAMES, tool_selection
 from subsea_copilot.runtime.agent import (
-    WorkPlan,
-    build_graph,
-    checked_plan_sources,
     model_tool_result,
     repair_model_messages,
     tool_messages,
+    validate_reply,
 )
-from subsea_copilot.runtime.context import model_context
+from subsea_copilot.runtime.checkpointer import ConversationCheckpoint
+from subsea_copilot.runtime.context import bind_report_schema, model_context
 from subsea_copilot.runtime.diagnostics import transport_diagnostic, validation_diagnostic
 from subsea_copilot.runtime.gateway import ToolGateway, context_sensors, ranked_findings
 from subsea_copilot.runtime.provenance import (
@@ -89,7 +88,14 @@ from subsea_copilot.runtime.provenance import (
     RUNTIME_ENVELOPE,
     harness_provenance,
 )
-from subsea_copilot.runtime.registry import LIMITATIONS, REGISTRY, role_policy, tool_schemas
+from subsea_copilot.runtime.registry import (
+    LIMITATIONS,
+    REGISTRY,
+    role_policy,
+    tool_schemas,
+    tool_scope,
+)
+from subsea_copilot.store import Conflict, StoreError
 from subsea_copilot.validation import (
     ValidationError,
     abstention_claim_allowed,
@@ -118,7 +124,16 @@ LOGGER = logging.getLogger(__name__)
 
 
 class AgentService:
-    """Bridge leased business tasks, checkpointed conversations and checked public reports."""
+    """Execute leased stages, checkpointed conversations and checked public reports."""
+
+    # Architecture: docs/AGENT_ARCHITECTURE.md#three-roles-in-order
+    # This service is the dispatcher around the model, not an all-powerful agent.
+    # Read the implementation in this order:
+    #   submit_question -> _orchestrate -> _context/_required_intake -> _run_phase
+    #   -> _accept -> _review_interpretation -> final fenced save in run_once.
+    # Store owns durable work/allowance; checkpoints are passive message bookmarks;
+    # ToolGateway owns read authority; the adapter owns bounded inference.
+    # The author and reviewer produce the report and its map findings together.
     def __init__(
         self,
         store: Store,
@@ -140,6 +155,9 @@ class AgentService:
         self.completed_task: AgentTask | None = None
 
     def health(self) -> dict[str, Any]:
+        # Authentication/quota unavailability is shared persisted state, not just
+        # an exception in this process. A worker restart must not silently retry
+        # a provider that requires an explicit successful administrative check.
         self._provider_error = self.store.get_provider_failure()
         return {
             "available": self._provider_error is None,
@@ -176,10 +194,15 @@ class AgentService:
         idempotency_key: str,
         automatic: bool = False,
         episode_id: str | None = None,
+        *,
+        strategy: InvestigationStrategy = "specialists-v1",
     ) -> AgentTask:
         """Create an idempotent root pinned to persisted evidence and the prompt catalog."""
         from datetime import timedelta
 
+        # Guide section 4: admitting an investigation is separate from detecting a
+        # numerical alert. Sensor-only monitoring must remain usable without AI.
+        # Verify the full saved snapshot, not merely a client-supplied identifier.
         if session.workflow == "sensor_alerts":
             raise ValidationError(
                 "workflow_disabled",
@@ -198,6 +221,18 @@ class AgentService:
             )
         if not question.strip() or len(question) > 4000 or not idempotency_key:
             raise ValidationError("question", "Question and idempotency key must be bounded.")
+        if strategy not in {"specialists-v1", "investigator-v1"}:
+            raise ValidationError("strategy", "Unknown investigation strategy.")
+        if strategy != "specialists-v1" and automatic:
+            raise ValidationError("strategy", "Experimental strategies require a manual request.")
+        submission_key = (
+            idempotency_key
+            if strategy == "specialists-v1"
+            else "strategy:" + content_hash({"strategy": strategy, "key": idempotency_key})
+        )
+        # Same replay scope + submission key identifies the same business request.
+        # This prevents duplicate roots; it is not an exactly-once guarantee for
+        # inference that may have completed remotely just before a worker crash.
         identifier = str(
             uuid5(
                 NAMESPACE_URL,
@@ -206,7 +241,7 @@ class AgentService:
                         session.tenant_id,
                         session.site_id,
                         session.id,
-                        idempotency_key,
+                        submission_key,
                     ]
                 ),
             )
@@ -228,15 +263,18 @@ class AgentService:
                     if snapshot.pack_version == EXTENDED_PACK_VERSION
                     else None
                 )
-                if (
-                    snapshot.pack_version == EXTENDED_PACK_VERSION
-                    and session.scenario.startswith("frozen-pressure-")
+                if snapshot.pack_version == EXTENDED_PACK_VERSION and session.scenario.startswith(
+                    "frozen-pressure-"
                 ):
                     # Bind layout-wide records to the source identity, not a workload name.
                     history_rows = [
                         {**row, "scenarios": [session.scenario]} for row in history_rows
                     ]
                 history_version = self.store.install_history(history_rows)
+        # A retry retains the original history/guidance/policy/catalog instead of
+        # drifting to the newest assets. Fresh roots explicitly opt into model-
+        # derived diagnosis and independent engineer-v2 review; legacy defaults
+        # in AgentTask remain necessary to interpret archived work correctly.
         task = AgentTask(
             id=identifier,
             root_id=identifier,
@@ -251,7 +289,8 @@ class AgentService:
             mode=session.mode,
             deadline=utc_now() + timedelta(seconds=ROOT_DEADLINE_SECONDS),
             automatic=automatic,
-            idempotency_key=idempotency_key,
+            idempotency_key=submission_key,
+            strategy=strategy,
             history_version=history_version,
             prompt_catalog_sha256=(
                 existing.prompt_catalog_sha256 if existing else self._prompt_catalog_sha256
@@ -260,9 +299,8 @@ class AgentService:
             if existing
             else (self._knowledge_for(snapshot) if history_version else None),
             decision_policy=existing.decision_policy if existing else "llm-diagnosis-v1",
-            response_protocol=existing.response_protocol
-            if existing
-            else "engineer-v2",
+            response_protocol=existing.response_protocol if existing else "engineer-v2",
+            report_schema=existing.report_schema if existing else "structured-map-v1",
         )
         return self.store.create_task(task)
 
@@ -277,6 +315,9 @@ class AgentService:
 
     def _knowledge_for(self, snapshot: WindowSnapshot) -> KnowledgePacket | None:
         """Pin applicable reviewed guidance; invalid guidance withholds RCA, not monitoring."""
+        # Guide section 5: cards suggest discriminating checks but are not incident
+        # observations, approved operating procedures or executable diagnosis rules.
+        # Invalid guidance blocks this RCA admission, not numerical monitoring.
         try:
             packet = select_knowledge(
                 load_knowledge(),
@@ -304,24 +345,65 @@ class AgentService:
     def _claim_task(self) -> AgentTask | None:
         if self.root_id is not None:
             return self.store.claim_task(
-                self.owner, ttl_seconds=TASK_LEASE_SECONDS, root_id=self.root_id,
+                self.owner,
+                ttl_seconds=TASK_LEASE_SECONDS,
+                root_id=self.root_id,
             )
         return self.store.claim_task(self.owner, ttl_seconds=TASK_LEASE_SECONDS)
+
+    @contextmanager
+    def _maintain_task_lease(self, task: AgentTask) -> Iterator[None]:
+        stopped = threading.Event()
+        assert task.lease_token is not None
+        token = task.lease_token
+
+        def renew() -> None:
+            while not stopped.wait(min(30, TASK_LEASE_SECONDS / 4)):
+                try:
+                    self.store.renew_task_lease(task.id, token, TASK_LEASE_SECONDS)
+                except Conflict as exc:
+                    if exc.reason != "stale_lease":
+                        LOGGER.exception("Task lease renewal rejected task_id=%s", task.id)
+                    return
+                except psycopg.OperationalError:
+                    LOGGER.warning(
+                        "Lease renewal interrupted; retrying while ownership is live task_id=%s",
+                        task.id,
+                        exc_info=True,
+                    )
+                except (StoreError, psycopg.Error):
+                    LOGGER.exception("Task lease renewal failed task_id=%s", task.id)
+                    return
+
+        heartbeat = threading.Thread(target=renew, name=f"lease-{task.id}", daemon=True)
+        heartbeat.start()
+        try:
+            yield
+        finally:
+            stopped.set()
+            heartbeat.join()
 
     def _gateway(self, task: AgentTask, snapshot: WindowSnapshot) -> ToolGateway:
         return ToolGateway(self.store, task, snapshot, self.telemetry)
 
     def _schemas(self, task: AgentTask) -> list[dict[str, Any]]:
         """Hide completed intake-only reads and bind current-policy schemas to exact scope."""
+        # Hide redundant mandatory reads once receipts exist, but retain evidence
+        # retrieval for concrete gaps. const pins help the model form requests;
+        # they do not replace ToolGateway's independent server-side scope checks.
         completed = {
             receipt["name"]
             for receipt in self.store.tool_receipts(task.id)
             if not receipt.get("error")
         }
-        intake_only = role_policy(task.role, task.decision_policy).required | {"location.fit"}
+        intake_only = role_policy(
+            task.role,
+            task.decision_policy,
+            task.strategy,
+        ).required | {"location.fit"}
         schemas = [
             schema
-            for schema in tool_schemas(task.role, task.decision_policy)
+            for schema in tool_schemas(task.role, task.decision_policy, task.strategy)
             if schema["function"]["name"] == "evidence.get"
             or schema["function"]["name"] not in completed & intake_only
         ]
@@ -329,13 +411,7 @@ class AgentService:
             snapshot = self.store.get_window(task.snapshot_id)
             if snapshot is None:
                 raise ValidationError("scope", "Pinned tool-schema window is unavailable.")
-            scope = {
-                "site_id": snapshot.site_id,
-                "snapshot_id": snapshot.id,
-                "pack_version": snapshot.pack_version,
-                "baseline_version": snapshot.baseline_version,
-                "parameter_version": snapshot.parameter_version,
-            }
+            scope = tool_scope(snapshot)
             for schema in schemas:
                 properties = schema["function"]["parameters"]["properties"]
                 for key, value in scope.items():
@@ -343,6 +419,8 @@ class AgentService:
         return schemas
 
     def _prompt_name(self, task: AgentTask) -> str:
+        if task.strategy == "investigator-v1":
+            return "llm-investigator"
         if task.decision_policy == "llm-diagnosis-v1":
             return "llm-" + PROMPT_NAMES[task.role]
         return PROMPT_NAMES[task.role]
@@ -350,11 +428,20 @@ class AgentService:
     @staticmethod
     def _model_limit(task: AgentTask) -> int:
         """Allow engineer-v2 coordinator review/reflection within one shared 18-call ceiling."""
+        # Plan, author, critic, reflection and formatting repairs spend the same
+        # coordinator task counter. A reviewer phase is not a fourth child agent
+        # with a fresh allowance, even when telemetry labels it as a reviewer.
+        if task.strategy == "investigator-v1":
+            return role_policy(task.role, task.decision_policy, task.strategy).model_limit
         return (
             6 * BUDGET_MULTIPLIER
             if task.role == "operator_response" and task.response_protocol == "engineer-v2"
             else REGISTRY[task.role].model_limit
         )
+
+    @staticmethod
+    def _tool_limit(task: AgentTask) -> int:
+        return role_policy(task.role, task.decision_policy, task.strategy).tool_limit
 
     def _accept(
         self,
@@ -364,13 +451,20 @@ class AgentService:
         gateway: ToolGateway,
     ) -> AgentResult:
         """Attach only already-read sources, then validate without choosing model findings."""
+        # Guide section 10: source bookkeeping may complete evidence_ids for the
+        # model-selected claim_refs, but cannot select new claims, create a causal
+        # answer, or legitimize unread evidence. Forwarding read pressure bodies
+        # lets the coordinator verify quantities instead of trusting a summary.
         receipts = self.store.tool_receipts(task.id)
         candidate = (
             bind_read_claim_evidence(
-                AgentResult.model_validate(parse_json(value)), snapshot, receipts,
+                AgentResult.model_validate(parse_json(value)),
+                snapshot,
+                receipts,
                 include_read_kinds=frozenset({"channel_summary"})
-                if task.role == "event_diagnosis"
-                and task.decision_policy == "llm-diagnosis-v1" else frozenset(),
+                if (task.role == "event_diagnosis" or task.strategy == "investigator-v1")
+                and task.decision_policy == "llm-diagnosis-v1"
+                else frozenset(),
             )
             if task.role == "operator_response" or task.decision_policy == "llm-diagnosis-v1"
             else value
@@ -385,9 +479,16 @@ class AgentService:
 
     @staticmethod
     def _intake_selection(
-        task: AgentTask, snapshot: WindowSnapshot, name: str, arguments: dict[str, Any],
+        task: AgentTask,
+        snapshot: WindowSnapshot,
+        name: str,
+        arguments: dict[str, Any],
         context: dict[str, Any],
     ) -> dict[str, Any]:
+        # Guide sections 9 and 18: this explains application-owned intake choices.
+        # It is audit metadata, not new model reasoning or another tool request.
+        # Keep window bounds, source clock and historical comparison range distinct;
+        # choosing a batch or midpoint is not detecting a physical event onset.
         duration = (snapshot.window_end - snapshot.window_start).total_seconds()
         start = snapshot.end_seconds - duration
         window = f"[{start:g}, {snapshot.end_seconds:g}) seconds"
@@ -459,8 +560,8 @@ class AgentService:
             "trigger": (
                 "Required by the role's tool policy; not triggered by a newly detected "
                 "anomaly or conflict."
-                if name in context["required_tools"] else
-                "Conditional application intake derived from available source references, "
+                if name in context["required_tools"]
+                else "Conditional application intake derived from available source references, "
                 "history context or legacy location eligibility."
             ),
             "execution_stage": "Before the first answer-model turn, not a model-selected call.",
@@ -474,16 +575,17 @@ class AgentService:
                 f"{snapshot.clock_seconds:g}s. Keep the pinned snapshot and version arguments."
             ),
             "window": {
-                "start_seconds": start, "end_seconds": snapshot.end_seconds,
-                "duration_seconds": duration, "source_clock_seconds": snapshot.clock_seconds,
+                "start_seconds": start,
+                "end_seconds": snapshot.end_seconds,
+                "duration_seconds": duration,
+                "source_clock_seconds": snapshot.clock_seconds,
                 "selection": "parent_task_pinned_snapshot",
                 "boundaries": "start inclusive, end exclusive",
             },
         }
         if name == "task.result":
             source = next(
-                item for item in context["compatible_tasks"]
-                if item["id"] == arguments["task_id"]
+                item for item in context["compatible_tasks"] if item["id"] == arguments["task_id"]
             )
             comparisons = (source.get("investigation") or {}).get("comparison_call_ids", [])
             offset = arguments.get("comparison_offset", 0)
@@ -493,14 +595,19 @@ class AgentService:
             )
             paged = reviewed and task.decision_policy == "llm-diagnosis-v1"
             details["source_task"] = {
-                "task_id": source["id"], "role": source["role"],
-                "comparison_offset": offset, "total_cited_comparisons": len(comparisons),
+                "task_id": source["id"],
+                "role": source["role"],
+                "comparison_offset": offset,
+                "total_cited_comparisons": len(comparisons),
                 "comparison_delivery": (
-                    "single_comparison_page" if paged else
-                    "all_cited_comparisons" if reviewed else "specialist_result_only"
+                    "single_comparison_page"
+                    if paged
+                    else "all_cited_comparisons"
+                    if reviewed
+                    else "specialist_result_only"
                 ),
                 "comparison_call_ids_on_page": (
-                    comparisons[offset:offset + 1] if paged else comparisons if reviewed else []
+                    comparisons[offset : offset + 1] if paged else comparisons if reviewed else []
                 ),
             }
             details["why_these_parameters"] += (
@@ -512,11 +619,11 @@ class AgentService:
                 f"Comparison page {offset} carries at most one original comparison; "
                 "application intake visits every cited page instead of assuming page zero "
                 "contains the complete specialist handoff."
-                if paged else
-                " Legacy reviewed context returns all cited comparisons together, not a "
+                if paged
+                else " Legacy reviewed context returns all cited comparisons together, not a "
                 "single-comparison page."
-                if reviewed else
-                " This response protocol returns the specialist result without a "
+                if reviewed
+                else " This response protocol returns the specialist result without a "
                 "reviewed-comparison context."
             )
         if name == "history.search":
@@ -531,8 +638,13 @@ class AgentService:
         if name == "history.compare":
             groups = context["initial_pressure_comparisons"]
             details["comparison_scope"] = {
-                key: arguments[key] for key in (
-                    "sensor_ids", "start_seconds", "split_seconds", "end_seconds", "paired_only",
+                key: arguments[key]
+                for key in (
+                    "sensor_ids",
+                    "start_seconds",
+                    "split_seconds",
+                    "end_seconds",
+                    "paired_only",
                 )
             }
             details["why_these_parameters"] = (
@@ -550,7 +662,8 @@ class AgentService:
             selected = set(arguments["ids"])
             details["source_tasks"] = [
                 {
-                    "task_id": item["id"], "role": item["role"],
+                    "task_id": item["id"],
+                    "role": item["role"],
                     "selected_evidence_ids": sorted(selected.intersection(item["evidence_ids"])),
                 }
                 for item in context["compatible_tasks"]
@@ -558,7 +671,8 @@ class AgentService:
             ]
             details["selected_sources"] = [
                 {
-                    "evidence_id": ref, "kind": snapshot.evidence[ref].kind,
+                    "evidence_id": ref,
+                    "kind": snapshot.evidence[ref].kind,
                     "sensor_id": snapshot.evidence[ref].sensor_id,
                 }
                 for ref in arguments["ids"]
@@ -581,7 +695,7 @@ class AgentService:
         if name == "quality.sensor_patterns":
             offset = arguments.get("offset", 0)
             findings = ranked_findings(snapshot)
-            page = findings[offset:offset + HEALTH_PAGE_SIZE]
+            page = findings[offset : offset + HEALTH_PAGE_SIZE]
             details["why_these_parameters"] += (
                 f" No offset was requested: start at {offset}, with the gateway's "
                 f"{HEALTH_PAGE_SIZE}-finding page limit, out of {len(findings)} findings. "
@@ -591,8 +705,11 @@ class AgentService:
                 "support where present. Unreturned histories are not cleared."
             )
             details["page"] = {
-                "offset": offset, "limit": HEALTH_PAGE_SIZE, "total": len(findings),
-                "selected_count": len(page), "not_read_by_this_call": len(findings) - len(page),
+                "offset": offset,
+                "limit": HEALTH_PAGE_SIZE,
+                "total": len(findings),
+                "selected_count": len(page),
+                "not_read_by_this_call": len(findings) - len(page),
                 "ranking_source": "runtime.gateway.ranked_findings",
                 "ranking_priorities": [
                     "On layouts larger than "
@@ -603,9 +720,12 @@ class AgentService:
                 ],
                 "selected_findings": [
                     {
-                        "sensor_id": item.sensor_id, "channel": item.channel,
-                        "hard_excluded": item.hard_excluded, "missing": item.missing,
-                        "expected": item.expected, "spike_count": item.spike_count,
+                        "sensor_id": item.sensor_id,
+                        "channel": item.channel,
+                        "hard_excluded": item.hard_excluded,
+                        "missing": item.missing,
+                        "expected": item.expected,
+                        "spike_count": item.spike_count,
                         "drift_suspected": item.drift_suspected,
                         "peer_disagreement": item.peer_disagreement,
                         "in_event_support": item.sensor_id in snapshot.event.supporting_sensor_ids,
@@ -615,6 +735,41 @@ class AgentService:
             }
         return details
 
+    def _intake_call(
+        self,
+        task: AgentTask,
+        snapshot: WindowSnapshot,
+        name: str,
+        arguments: dict[str, Any],
+        context: dict[str, Any],
+    ) -> dict[str, Any]:
+        identity = json.dumps(
+            [task.id, snapshot.id, name, arguments, "required-intake-v1"], sort_keys=True
+        )
+        return {
+            "id": str(uuid5(NAMESPACE_URL, identity)),
+            "name": name,
+            "args": arguments,
+            "origin": "application_required_intake",
+            "intake_context": self._intake_selection(task, snapshot, name, arguments, context),
+        }
+
+    @staticmethod
+    def _dispatch_intake(
+        gateway: ToolGateway,
+        call: dict[str, Any],
+        failure_message: str,
+    ) -> dict[str, Any]:
+        output = gateway.dispatch(call)
+        if output["error"]:
+            raise ValidationError(output["error"], failure_message)
+        return {
+            "call_id": call["id"],
+            "name": call["name"],
+            "output": output,
+            "origin": call["origin"],
+        }
+
     def _required_intake(
         self,
         task: AgentTask,
@@ -623,6 +778,11 @@ class AgentService:
         gateway: ToolGateway,
     ) -> tuple[list[dict[str, Any]], AgentTask]:
         """Perform mandatory reads through the gateway, distinct from model-selected actions."""
+        # The role's baseline procedure is performed before its first answer turn.
+        # Use the same authorization/receipts/budget path as model requests; do not
+        # inject unrecorded "helpful" results directly into the prompt.
+        # Conditional reads extend the minimum procedure with actual source IDs,
+        # records and comparisons, not with preselected causes or leak locations.
         names = set(context["required_tools"])
         pressure_ids: set[str] = set()
         if task.role == "event_diagnosis":
@@ -633,12 +793,12 @@ class AgentService:
             }
             if context.get("network_pressure_table"):
                 pressure_ids.update(
-                    item.id for item in snapshot.evidence.values()
-                    if item.kind == "channel_summary"
+                    item.id for item in snapshot.evidence.values() if item.kind == "channel_summary"
                 )
             if task.decision_policy == "llm-diagnosis-v1":
                 pressure_ids.update(
-                    ref for candidate in context["compatible_tasks"]
+                    ref
+                    for candidate in context["compatible_tasks"]
                     if candidate["role"] == "sensor_quality"
                     for ref in candidate["evidence_ids"]
                 )
@@ -658,40 +818,53 @@ class AgentService:
                 targets = context["initial_pressure_comparisons"]
             if name == "evidence.get":
                 ids = sorted(
-                    pressure_ids if task.role == "event_diagnosis" else
-                    {ref for t in context["compatible_tasks"] for ref in t["evidence_ids"]}
+                    pressure_ids
+                    if task.role == "event_diagnosis"
+                    else {ref for t in context["compatible_tasks"] for ref in t["evidence_ids"]}
                 )
                 if task.role == "operator_response":
                     ids.extend(
-                        item.id for item in snapshot.evidence.values()
+                        item.id
+                        for item in snapshot.evidence.values()
                         if item.kind == "location_fit" and item.id not in ids
                     )
                 by_kind: dict[str, list[str]] = {}
                 for identifier in ids:
                     kind = (
                         snapshot.evidence[identifier].kind
-                        if task.role == "operator_response" and len(ids) > 24 else "batch"
+                        if task.role == "operator_response" and len(ids) > 24
+                        else "batch"
                     )
                     by_kind.setdefault(kind, []).append(identifier)
                 targets = [
-                    {"ids": group[start:start + 24]}
+                    {"ids": group[start : start + 24]}
                     for group in by_kind.values()
                     for start in range(0, len(group), 24)
                 ]
             if task.role == "event_diagnosis" and name == "task.result":
                 targets = [t for t in targets if t is not None and t["role"] == "sensor_quality"]
             if (
-                name == "task.result" and task.role == "operator_response"
+                name == "task.result"
+                and task.role == "operator_response"
                 and task.decision_policy == "llm-diagnosis-v1"
             ):
+                # Each task.result page carries at most one original comparison.
+                # Reading page zero alone would preserve the summary but silently
+                # drop the rest of the diagnosis evidence during synthesis.
                 targets = [
                     {**candidate, "comparison_offset": offset}
                     for candidate in context["compatible_tasks"]
-                    for offset in range(max(
-                        1, len((candidate.get("investigation") or {}).get(
-                            "comparison_call_ids", [],
-                        )),
-                    ))
+                    for offset in range(
+                        max(
+                            1,
+                            len(
+                                (candidate.get("investigation") or {}).get(
+                                    "comparison_call_ids",
+                                    [],
+                                )
+                            ),
+                        )
+                    )
                 ]
             for target_index, target in enumerate(targets):
                 arguments = dict(context["scope"])
@@ -717,43 +890,36 @@ class AgentService:
                         ),
                         intent="test_instrumentation",
                     )
-                identity = json.dumps(
-                    [task.id, snapshot.id, name, arguments, "required-intake-v1"], sort_keys=True
-                )
                 # Stable application call IDs let checkpoint recovery replay receipts safely.
-                call = {
-                    "id": str(uuid5(NAMESPACE_URL, identity)),
-                    "name": name,
-                    "args": arguments,
-                    "origin": "application_required_intake",
-                }
-                call["intake_context"] = self._intake_selection(
-                    task, snapshot, name, arguments, context,
-                )
+                call = self._intake_call(task, snapshot, name, arguments, context)
                 call["intake_context"]["request_group"] = {
-                    "number": target_index + 1, "total": len(targets),
+                    "number": target_index + 1,
+                    "total": len(targets),
                 }
-                output = gateway.dispatch(call)
-                if output["error"]:
-                    raise ValidationError(output["error"], "Mandatory scoped intake read failed.")
                 outputs.append(
-                    {
-                        "call_id": call["id"],
-                        "name": name,
-                        "output": output,
-                        "origin": call["origin"],
-                    }
+                    self._dispatch_intake(
+                        gateway,
+                        call,
+                        "Mandatory scoped intake read failed.",
+                    )
                 )
         if task.role == "event_diagnosis" and task.decision_policy == "llm-diagnosis-v1":
-            document_ids = sorted({
-                document["id"] for item in outputs if item["name"] == "history.search"
-                for document in item["output"]["result"].get("documents", [])
-            })
+            # Search results are pointers/snippets, not proof of record contents.
+            # Open the returned bodies, including contradictory/superseded hits;
+            # history admissibility still controls which can support case claims.
+            document_ids = sorted(
+                {
+                    document["id"]
+                    for item in outputs
+                    if item["name"] == "history.search"
+                    for document in item["output"]["result"].get("documents", [])
+                }
+            )
             for start in range(0, len(document_ids), HISTORY_DOCUMENT_LIMIT):
                 search = context["initial_record_search"]
                 arguments = {
                     **context["scope"],
-                    "document_ids": document_ids[start:start + HISTORY_DOCUMENT_LIMIT],
+                    "document_ids": document_ids[start : start + HISTORY_DOCUMENT_LIMIT],
                     "knowledge_ids": search["knowledge_ids"],
                     "intent": search["intent"],
                     "check_question": (
@@ -761,17 +927,7 @@ class AgentService:
                         "measurements, not just titles; records alone do not establish cause."
                     ),
                 }
-                identity = json.dumps(
-                    [task.id, snapshot.id, "history.read", arguments, "required-intake-v1"],
-                    sort_keys=True,
-                )
-                call = {
-                    "id": str(uuid5(NAMESPACE_URL, identity)), "name": "history.read",
-                    "args": arguments, "origin": "application_required_intake",
-                }
-                call["intake_context"] = self._intake_selection(
-                    task, snapshot, "history.read", arguments, context,
-                )
+                call = self._intake_call(task, snapshot, "history.read", arguments, context)
                 call["intake_context"]["why_these_parameters"] += (
                     f" Open sorted search-hit IDs [{start}, "
                     f"{start + len(arguments['document_ids'])}) of {len(document_ids)}, "
@@ -780,58 +936,60 @@ class AgentService:
                 )
                 call["intake_context"]["source_reads"] = [
                     {
-                        "call_id": item["call_id"], "tool": item["name"],
+                        "call_id": item["call_id"],
+                        "tool": item["name"],
                         "selected_document_ids": sorted(
                             set(arguments["document_ids"]).intersection(
-                                document["id"] for document in
-                                item["output"]["result"].get("documents", [])
+                                document["id"]
+                                for document in item["output"]["result"].get("documents", [])
                             )
                         ),
                     }
-                    for item in outputs if item["name"] == "history.search"
+                    for item in outputs
+                    if item["name"] == "history.search"
                 ]
-                output = gateway.dispatch(call)
-                if output["error"]:
-                    raise ValidationError(output["error"], "Original record intake read failed.")
-                outputs.append({
-                    "call_id": call["id"], "name": call["name"], "output": output,
-                    "origin": call["origin"],
-                })
-        if task.role == "sensor_quality" and task.decision_policy == "llm-diagnosis-v1":
+                outputs.append(
+                    self._dispatch_intake(
+                        gateway,
+                        call,
+                        "Original record intake read failed.",
+                    )
+                )
+        if (
+            task.role == "sensor_quality" or task.strategy == "investigator-v1"
+        ) and task.decision_policy == "llm-diagnosis-v1":
+            # A bounded health page is not exhaustive instrument attribution.
+            # Read originals behind the claims actually reviewed and carry its
+            # partial-review limitation; diagnosis may still inspect the full network.
             reviewed_claims = {
                 ref
                 for item in outputs
-                if item["name"] in {
-                    "quality.coverage", "quality.conflicts", "quality.sensor_patterns",
+                if item["name"]
+                in {
+                    "quality.coverage",
+                    "quality.conflicts",
+                    "quality.sensor_patterns",
                 }
                 for ref, body in item["output"]["result"].get("claims", {}).items()
-                if ref in snapshot.claims
-                and body == snapshot.claims[ref].model_dump(mode="json")
+                if ref in snapshot.claims and body == snapshot.claims[ref].model_dump(mode="json")
             }
-            ids = sorted({
-                ref for claim_id in reviewed_claims
-                for ref in snapshot.claims[claim_id].evidence_ids
-            })
-            for start in range(0, len(ids), 24):
-                arguments = {**context["scope"], "ids": ids[start:start + 24]}
-                identity = json.dumps(
-                    [task.id, snapshot.id, "evidence.get", arguments, "required-intake-v1"],
-                    sort_keys=True,
-                )
-                call = {
-                    "id": str(uuid5(NAMESPACE_URL, identity)),
-                    "name": "evidence.get",
-                    "args": arguments,
-                    "origin": "application_required_intake",
+            ids = sorted(
+                {
+                    ref
+                    for claim_id in reviewed_claims
+                    for ref in snapshot.claims[claim_id].evidence_ids
                 }
-                selection = self._intake_selection(
-                    task, snapshot, "evidence.get", arguments, context,
-                )
+            )
+            for start in range(0, len(ids), 24):
+                arguments = {**context["scope"], "ids": ids[start : start + 24]}
+                call = self._intake_call(task, snapshot, "evidence.get", arguments, context)
+                selection = call["intake_context"]
                 batch = start // 24 + 1
                 batches = (len(ids) + 23) // 24
                 selected_ids = set(arguments["ids"])
                 selected_claims = sorted(
-                    ref for ref in reviewed_claims
+                    ref
+                    for ref in reviewed_claims
                     if selected_ids.intersection(snapshot.claims[ref].evidence_ids)
                 )
                 selection["why_this_call"] += (
@@ -846,9 +1004,13 @@ class AgentService:
                     f"Do not fetch all {len(snapshot.evidence)} snapshot evidence items."
                 )
                 selection["batch"] = {
-                    "number": batch, "total": batches, "intake_batch_size": 24,
-                    "index_start": start, "index_end_exclusive": start + len(selected_ids),
-                    "total_referenced_ids": len(ids), "selected_ids": arguments["ids"],
+                    "number": batch,
+                    "total": batches,
+                    "intake_batch_size": 24,
+                    "index_start": start,
+                    "index_end_exclusive": start + len(selected_ids),
+                    "total_referenced_ids": len(ids),
+                    "selected_ids": arguments["ids"],
                 }
                 selection["source_claims"] = [
                     {
@@ -859,8 +1021,11 @@ class AgentService:
                         "source_reads": [
                             {"call_id": item["call_id"], "tool": item["name"]}
                             for item in outputs
-                            if item["name"] in {
-                                "quality.coverage", "quality.conflicts", "quality.sensor_patterns",
+                            if item["name"]
+                            in {
+                                "quality.coverage",
+                                "quality.conflicts",
+                                "quality.sensor_patterns",
                             }
                             and (item["output"]["result"].get("claims") or {}).get(ref)
                             == snapshot.claims[ref].model_dump(mode="json")
@@ -868,25 +1033,19 @@ class AgentService:
                     }
                     for ref in selected_claims
                 ]
-                call["intake_context"] = selection
-                output = gateway.dispatch(call)
-                if output["error"]:
-                    raise ValidationError(output["error"], "Reviewed quality source read failed.")
-                outputs.append({
-                    "call_id": call["id"], "name": call["name"], "output": output,
-                    "origin": call["origin"],
-                })
+                outputs.append(
+                    self._dispatch_intake(
+                        gateway,
+                        call,
+                        "Reviewed quality source read failed.",
+                    )
+                )
         return outputs, gateway.task
 
-    def _context(self, task: AgentTask, snapshot: WindowSnapshot, phase: str) -> dict[str, Any]:
-        """Bind role instructions to rechecked dependencies, measurements and result schema."""
-        scope = {
-            "site_id": snapshot.site_id,
-            "snapshot_id": snapshot.id,
-            "pack_version": snapshot.pack_version,
-            "baseline_version": snapshot.baseline_version,
-            "parameter_version": snapshot.parameter_version,
-        }
+    def _specialists(
+        self, task: AgentTask, snapshot: WindowSnapshot, *, reuse: bool = False
+    ) -> list[AgentTask]:
+        """Resolve checked dependencies, or the newest complete compatible pair for reuse."""
         fresh = task.automatic and self.store.get_replay(task.generation_id).pause_on_anomaly
         candidates = [
             t
@@ -928,10 +1087,9 @@ class AgentService:
                 continue  # Incompatible cached contracts require fresh work, never a weaker check.
             checked_candidates.append(candidate)
         candidates = checked_candidates
-        requires_location = question_requires_location(task.question)
         if (
-            phase == "plan"
-            and requires_location
+            reuse
+            and question_requires_location(task.question)
             and snapshot.event.eligible_location
             and snapshot.location
             and snapshot.location.status in {"located", "ambiguous"}
@@ -946,35 +1104,43 @@ class AgentService:
                     or any(snapshot.claims[r].kind == "location" for r in t.result.claim_refs)
                 )
             ]
-        if phase != "plan" and "reuse" in task.plan:
+        if not reuse and "reuse" in task.plan:
             bound_ids = self.store.reuse_task_ids(task.id)
             candidates = [t for t in candidates if t.id in bound_ids]
-        elif phase != "plan":
+        elif not reuse:
             candidates = [
                 t
                 for t in candidates
                 if t.parent_id == (task.id if task.role == "operator_response" else task.parent_id)
             ]
-        elif candidates:
-            diagnoses = [t for t in candidates if t.role == "event_diagnosis"]
-            if diagnoses:
-                selected = max(diagnoses, key=lambda t: (t.created_at, t.id))
+        else:
+            diagnoses = sorted(
+                (t for t in candidates if t.role == "event_diagnosis"),
+                key=lambda t: (t.created_at, t.id),
+                reverse=True,
+            )
+            for selected in diagnoses:
                 quality = [
                     t
                     for t in candidates
                     if t.role == "sensor_quality" and t.parent_id == selected.parent_id
                 ]
-                candidates = quality[:1] + [selected]
-            else:
-                candidates = [max(candidates, key=lambda t: (t.created_at, t.id))]
-        result_schema = (
-            WorkPlan.model_json_schema() if phase == "plan" else AgentResult.model_json_schema()
-        )
-        if phase == "plan" and (task.history_version or fresh):
-            result_schema["properties"]["steps"]["enum"] = [
-                ["quality", "diagnosis", "answer"],
-            ] + ([] if fresh else [["reuse", "answer"]])
-        if phase != "plan":
+                if quality:
+                    return quality[:1] + [selected]
+            return []
+        return candidates
+
+    def _context(self, task: AgentTask, snapshot: WindowSnapshot, phase: str) -> dict[str, Any]:
+        """Bind role instructions to rechecked dependencies, measurements and result schema."""
+        investigator = task.strategy == "investigator-v1"
+        scope = tool_scope(snapshot)
+        candidates = self._specialists(task, snapshot)
+        requires_location = question_requires_location(task.question)
+        # Constrain the shape and permissible references without selecting the
+        # model's physical finding. Current history-backed plans require diagnosis;
+        # fresh automatic work can exclude reuse even when cached results exist.
+        result_schema = bind_report_schema(AgentResult.model_json_schema(), task)
+        if phase == "answer":
             ledger_codes = {
                 str(c.value.get("code")) if isinstance(c.value, dict) else str(c.value)
                 for c in snapshot.claims.values()
@@ -991,12 +1157,19 @@ class AgentService:
                     "measurements. Never put bundle tokens or document IDs in this field."
                 )
                 claim_ids = sorted(
-                    ref for ref, claim in snapshot.claims.items()
-                    if claim.kind in role_policy(task.role, task.decision_policy).claim_kinds
+                    ref
+                    for ref, claim in snapshot.claims.items()
+                    if claim.kind
+                    in role_policy(
+                        task.role,
+                        task.decision_policy,
+                        task.strategy,
+                    ).claim_kinds
                 )
                 if claim_ids:
                     result_schema["properties"]["claim_refs"]["items"] = {
-                        "type": "string", "enum": claim_ids,
+                        "type": "string",
+                        "enum": claim_ids,
                     }
                 else:
                     result_schema["properties"]["claim_refs"]["maxItems"] = 0
@@ -1043,7 +1216,8 @@ class AgentService:
                 or any(t.role == "event_diagnosis" for t in candidates)
             )
             must_abstain = (
-                task.decision_policy == "legacy-v1" and task.role != "sensor_quality"
+                task.decision_policy == "legacy-v1"
+                and task.role != "sensor_quality"
                 and (
                     child_abstained
                     or assesses_event
@@ -1058,10 +1232,12 @@ class AgentService:
                 and investigation_facts_available(task, snapshot)
             ):
                 result_schema["properties"]["outcome"] = {
-                    "type": "string", "const": "supported",
+                    "type": "string",
+                    "const": "supported",
                 }
                 result_schema["properties"]["hypothesis"] = {
-                    "type": "string", "const": "insufficient_evidence",
+                    "type": "string",
+                    "const": "insufficient_evidence",
                 }
                 result_schema["properties"]["limitations"]["contains"] = {
                     "const": "insufficient_evidence",
@@ -1090,20 +1266,29 @@ class AgentService:
                     }
                 )
             if (
-                task.decision_policy == "legacy-v1" and child_abstained
+                task.decision_policy == "legacy-v1"
+                and child_abstained
                 and task.role != "sensor_quality"
             ):
                 result_schema["properties"]["limitations"]["contains"] = {
                     "const": "child_abstained",
                 }
-        profile_comparisons = self._initial_pressure_comparisons(
-            snapshot, measurements_only=task.decision_policy == "llm-diagnosis-v1",
-        ) if (
-            task.role == "event_diagnosis" and task.history_version and task.knowledge_packet
-            and len(snapshot.quality.findings) > 32 * BUDGET_MULTIPLIER
-        ) else []
+        profile_comparisons = (
+            self._initial_pressure_comparisons(
+                snapshot,
+                measurements_only=task.decision_policy == "llm-diagnosis-v1",
+            )
+            if (
+                task.role == "event_diagnosis"
+                and task.history_version
+                and task.knowledge_packet
+                and len(snapshot.quality.findings) > 32 * BUDGET_MULTIPLIER
+            )
+            else []
+        )
         context: dict[str, Any] = {
             "phase": phase,
+            "strategy": task.strategy,
             "role": task.role,
             "mode": task.mode,
             "scope": scope,
@@ -1111,7 +1296,8 @@ class AgentService:
             "task_id": task.id,
             "read_evidence_reference": (
                 read_evidence_reference(task.snapshot_id, self.store.tool_receipts(task.id))
-                if phase != "plan" and task.role == "operator_response" else None
+                if task.role == "operator_response"
+                else None
             ),
             "plan": task.plan,
             "compatible_tasks": [
@@ -1150,7 +1336,7 @@ class AgentService:
                         and isinstance(r["arguments"], dict)
                         and not r.get("error")
                     ]
-                    if phase == "plan" and t.role == "event_diagnosis"
+                    if t.role == "event_diagnosis"
                     else [],
                 }
                 for t in candidates
@@ -1166,7 +1352,13 @@ class AgentService:
             "inspection_interval_available": bool(
                 snapshot.location and snapshot.location.status == "located"
             ),
-            "required_tools": sorted(role_policy(task.role, task.decision_policy).required),
+            "required_tools": sorted(
+                role_policy(
+                    task.role,
+                    task.decision_policy,
+                    task.strategy,
+                ).required
+            ),
             "history_version": task.history_version,
             "domain_knowledge": {
                 "version": task.knowledge_packet.version,
@@ -1188,12 +1380,14 @@ class AgentService:
                         }
                         - (
                             {"verification_steps"}
-                            if task.role == "operator_response" and card.kind != "procedure"
+                            if task.role == "operator_response"
+                            and not investigator
+                            and card.kind != "procedure"
                             else set()
                         ),
                     )
                     for card in task.knowledge_packet.cards
-                    if task.role in card.roles and (phase != "plan" or card.kind == "procedure")
+                    if task.role in card.roles or investigator
                 ],
                 "contract": (
                     "Use relevant natural-language guidance to plan discriminating checks and "
@@ -1208,6 +1402,7 @@ class AgentService:
             if task.knowledge_packet
             else None,
             "response_protocol": task.response_protocol,
+            **({"report_schema": task.report_schema} if task.report_schema else {}),
             "history_bounds": {
                 "end_seconds": snapshot.end_seconds,
                 "epoch_unix": snapshot.window_end.timestamp() - snapshot.end_seconds,
@@ -1215,26 +1410,36 @@ class AgentService:
             },
             "history_sensors": self._history_sensors(snapshot)
             if task.history_version
-            and task.role == "event_diagnosis"
+            and (task.role == "event_diagnosis" or investigator)
             and len(snapshot.quality.findings) <= 32 * BUDGET_MULTIPLIER
             else [],
             "network_pressure_table": self._network_pressure_table(snapshot)
             if task.history_version
-            and task.role == "event_diagnosis"
+            and (task.role == "event_diagnosis" or investigator)
             and len(snapshot.quality.findings) > 32 * BUDGET_MULTIPLIER
             else None,
             "initial_record_search": {
                 "query": "pressure calibration gateway operating valve",
-                "asset_ids": sorted({
-                    sensor.segment_id for sensor in context_sensors(snapshot)
-                    if next(f for f in snapshot.quality.findings if f.sensor_id == sensor.id)
-                    .anomaly_count
-                }) if any(f.anomaly_count for f in snapshot.quality.findings)
+                "asset_ids": sorted(
+                    {
+                        sensor.segment_id
+                        for sensor in context_sensors(snapshot)
+                        if next(
+                            f for f in snapshot.quality.findings if f.sensor_id == sensor.id
+                        ).anomaly_count
+                    }
+                )
+                if any(f.anomaly_count for f in snapshot.quality.findings)
                 else [snapshot.site_id],
                 "knowledge_ids": [
-                    card.id for card in task.knowledge_packet.cards
-                    if task.role in card.roles and card.id in {
-                        "KN-INDEPENDENCE-R1", "KN-OPERATING-R1", "KN-QUALITY-R1",
+                    card.id
+                    for card in task.knowledge_packet.cards
+                    if task.role in card.roles
+                    and card.id
+                    in {
+                        "KN-INDEPENDENCE-R1",
+                        "KN-OPERATING-R1",
+                        "KN-QUALITY-R1",
                     }
                 ],
                 "check_question": (
@@ -1243,18 +1448,25 @@ class AgentService:
                 ),
                 "intent": "seek_counterevidence",
             }
-            if task.role == "event_diagnosis" and task.history_version
+            if task.role == "event_diagnosis"
+            and task.history_version
             and task.knowledge_packet
             and (any(f.anomaly_count for f in snapshot.quality.findings) or profile_comparisons)
             else None,
             "history_regions": [],
             "initial_pressure_comparisons": profile_comparisons,
             "comparison_knowledge_ids": [
-                card.id for card in task.knowledge_packet.cards
-                if task.role in card.roles and card.id in {
-                    "KN-INDEPENDENCE-R1", "KN-OPERATING-R1",
+                card.id
+                for card in task.knowledge_packet.cards
+                if task.role in card.roles
+                and card.id
+                in {
+                    "KN-INDEPENDENCE-R1",
+                    "KN-OPERATING-R1",
                 }
-            ] if task.knowledge_packet else [],
+            ]
+            if task.knowledge_packet
+            else [],
             "pressure_summary_contract": (
                 load_prompt("pressure-summary").content.removesuffix("\n")
             ),
@@ -1264,15 +1476,20 @@ class AgentService:
                 "Per-instrument longest runs may be left-censored and are not joint onsets. "
                 "Comparisons need >=10s per side; records are incident-time filtered."
             )
-            if task.history_version and task.role == "event_diagnosis"
+            if task.history_version and (task.role == "event_diagnosis" or investigator)
             else None,
             "result_schema": result_schema,
             "batch_instruction": load_prompt("batch").content.removesuffix("\n"),
         }
         context["decision_policy"] = task.decision_policy
         if task.decision_policy == "llm-diagnosis-v1":
+            # Do not let legacy eligibility booleans leak a precomputed diagnosis
+            # or location decision through an otherwise measurement-only prompt.
+            # Missing/invalid counts and actual measured patterns remain visible.
             for field in (
-                "eligible_location", "usable_location", "inspection_interval_available",
+                "eligible_location",
+                "usable_location",
+                "inspection_interval_available",
                 "requires_location",
             ):
                 # Do not leak archived eligibility/location decisions into current reasoning.
@@ -1290,7 +1507,9 @@ class AgentService:
 
     @staticmethod
     def _initial_pressure_comparisons(
-        snapshot: WindowSnapshot, *, measurements_only: bool = False,
+        snapshot: WindowSnapshot,
+        *,
+        measurements_only: bool = False,
     ) -> list[dict[str, Any]]:
         """Batch station-paired profiles; current policy includes every instrument, not labels."""
         from subsea_copilot.monitoring import instrument_signals
@@ -1299,31 +1518,44 @@ class AgentService:
         pack = generate_pack(snapshot.site_id, version=snapshot.pack_version)
         findings = {finding.sensor_id: finding for finding in snapshot.quality.findings}
         by_id = {sensor.id: sensor for sensor in pack.sensors}
-        selected = set(by_id) if measurements_only else {
-            identifier for identifier, finding in findings.items()
-            if finding.anomaly_count or finding.spike_count
-            or finding.drift_suspected or finding.peer_disagreement
-        }
+        selected = (
+            set(by_id)
+            if measurements_only
+            else {
+                identifier
+                for identifier, finding in findings.items()
+                if finding.anomaly_count
+                or finding.spike_count
+                or finding.drift_suspected
+                or finding.peer_disagreement
+            }
+        )
         selected.update(identifier for identifier, _kind in instrument_signals(snapshot, pack))
-        stations = {(by_id[identifier].segment_id, by_id[identifier].station_id)
-                    for identifier in selected}
+        stations = {
+            (by_id[identifier].segment_id, by_id[identifier].station_id) for identifier in selected
+        }
         selected.update(
-            sensor.id for sensor in pack.sensors
+            sensor.id
+            for sensor in pack.sensors
             if (sensor.segment_id, sensor.station_id) in stations
         )
-        for branch in ([] if measurements_only else pack.segments):
+        for branch in [] if measurements_only else pack.segments:
             alerts = [
-                sensor for sensor in pack.sensors
+                sensor
+                for sensor in pack.sensors
                 if sensor.segment_id == branch.id and findings[sensor.id].anomaly_count
             ]
             domains = {sensor.failure_domain_id for sensor in alerts}
             if len(domains) != 1 or len({sensor.station_id for sensor in alerts}) < 2:
                 continue
             quiet = [
-                sensor for sensor in pack.sensors
-                if sensor.segment_id == branch.id and sensor.failure_domain_id not in domains
+                sensor
+                for sensor in pack.sensors
+                if sensor.segment_id == branch.id
+                and sensor.failure_domain_id not in domains
                 and not (
-                    findings[sensor.id].anomaly_count or findings[sensor.id].spike_count
+                    findings[sensor.id].anomaly_count
+                    or findings[sensor.id].spike_count
                     or findings[sensor.id].peer_disagreement
                 )
                 and findings[sensor.id].usable >= findings[sensor.id].expected * pack.min_coverage
@@ -1337,17 +1569,22 @@ class AgentService:
                     ),
                 )
                 selected.update(
-                    sensor.id for sensor in pack.sensors
+                    sensor.id
+                    for sensor in pack.sensors
                     if sensor.segment_id == reference.segment_id
                     and sensor.station_id == reference.station_id
                 )
         identifiers = sorted(selected)
         end = snapshot.end_seconds
         start = max(0, end - HISTORY_RANGE_SECONDS)
+        # Guide section 9: these are initial desk comparisons, not a localizer.
+        # Current policy selects the full layout; sorted batches keep paired taps
+        # together. The midpoint divides historical before/after periods and does
+        # not estimate event onset. For S7 at end=120, batches are 24/24/24/24/16.
         # Paired-only results avoid cross-station matrices and keep station pairs together.
         return [
             {
-                "sensor_ids": identifiers[index:index + 24],
+                "sensor_ids": identifiers[index : index + 24],
                 "paired_only": True,
                 "start_seconds": start,
                 "split_seconds": start + (end - start) // 2,
@@ -1359,6 +1596,10 @@ class AgentService:
     @staticmethod
     def _network_pressure_table(snapshot: WindowSnapshot) -> dict[str, Any]:
         """Project all measured summaries; rounding is display compaction, not new evidence."""
+        # This overview helps identify where to look, including quieter branches.
+        # Its rounded display values are not replacements for exact evidence.get
+        # bodies used by quantitative handoff and grounding. A zero-range trace
+        # can matter even when the anomaly screen did not flag it.
         from subsea_copilot.synthetic import generate_pack
 
         pack = generate_pack(snapshot.site_id, version=snapshot.pack_version)
@@ -1371,6 +1612,10 @@ class AgentService:
         }
 
         def rounded_drop(identifier: str) -> float | None:
+            # Do not interchange this recent 5-second statistic with the channel
+            # summary's recent_pressure_drop_bar (roughly 20 seconds) or the
+            # conditional comparison median. Scope, baseline and usable counts
+            # are part of what each number actually means; null is not zero.
             value = summaries.get(identifier, {}).get("recent_5s_pressure_drop_bar")
             if value is None:
                 return None
@@ -1443,7 +1688,8 @@ class AgentService:
         }
         sensors = context_sensors(snapshot)
         pressure_summaries = {
-            evidence.sensor_id: evidence.id for evidence in snapshot.evidence.values()
+            evidence.sensor_id: evidence.id
+            for evidence in snapshot.evidence.values()
             if evidence.kind == "channel_summary"
         }
         return [
@@ -1469,33 +1715,35 @@ class AgentService:
                 "validate this phase before the workflow can advance."
             ),
             "execution_authority": "application_code_not_an_additional_model_call",
-            "entry_point": "runtime.workflow.AgentService._graph.validate",
+            "entry_point": "runtime.workflow.AgentService._run_phase.validate",
             "validator": (
-                "WorkPlan.model_validate + checked_plan_sources" if phase == "plan"
-                else "GroundingCheckBatch.model_validate + validate_assessment" if critic
+                "GroundingCheckBatch.model_validate + validate_assessment"
+                if critic
                 else "apply_revision + AgentService._accept + validate_revision"
                 if phase.startswith("reflection")
                 else "AgentService._accept + validation.validate_result"
             ),
             "contract": (
-                "Bounded serial plan, compatible explicit reuse and required diagnosis."
-                if phase == "plan" else
                 "Every requested prose unit reviewed exactly once, with valid source "
                 "references and required corrections; then apply the review decision."
-                if critic else
-                "Result schema, pinned scope, role authority, successful required reads, "
+                if critic
+                else "Result schema, pinned scope, role authority, successful required reads, "
                 "allowed claims and already-read evidence; applicable dependency, "
                 "history and interpretation requirements."
             ),
             "required_read_names": sorted(
-                role_policy(task.role, task.decision_policy).required
-            ) if phase != "plan" and not critic else [],
+                role_policy(
+                    task.role,
+                    task.decision_policy,
+                    task.strategy,
+                ).required
+            )
+            if not critic
+            else [],
             "on_pass": (
-                "Execute the validated plan; wait for specialist prerequisites."
-                if phase == "plan" else
                 "Apply accept/revise; valid reviewer JSON alone does not release the report."
-                if critic else
-                "Run the separate semantic review before publishing the coordinator report."
+                if critic
+                else "Run the separate semantic review before publishing the coordinator report."
                 if task.role == "operator_response" and task.response_protocol == "engineer-v2"
                 else "Save the validated specialist result for compatible downstream use."
                 if task.role != "operator_response"
@@ -1512,7 +1760,7 @@ class AgentService:
             ),
         }
 
-    def _graph(
+    def _run_phase(
         self,
         task: AgentTask,
         snapshot: WindowSnapshot,
@@ -1522,7 +1770,9 @@ class AgentService:
         previous_candidate: AgentResult | None = None,
         activity_span: Any = None,
     ) -> tuple[dict[str, Any], AgentTask]:
-        """Run or resume one phase, fulfilling bounded interrupts and auditing every attempt."""
+        """Resume a saved conversation, executing each read/inference under task authority."""
+        if phase != "answer" and not phase.startswith(("critic-", "reflection")):
+            raise ValidationError("phase", "Unknown investigation phase.")
         gateway = self._gateway(task, snapshot)
         gateway.activity_span = activity_span
 
@@ -1537,15 +1787,23 @@ class AgentService:
         )
         carried = (
             reusable_checks(
-                previous_candidate, candidate, criticism,
+                previous_candidate,
+                candidate,
+                criticism,
                 source_texts(
-                    previous_candidate, snapshot, self.store.tool_receipts(task.id),
+                    previous_candidate,
+                    snapshot,
+                    self.store.tool_receipts(task.id),
                     task.knowledge_packet,
                 ),
-                sources, require_quotes=task.decision_policy != "llm-diagnosis-v1",
+                sources,
+                require_quotes=task.decision_policy != "llm-diagnosis-v1",
             )
-            if critic and previous_candidate is not None and candidate is not None
-            and criticism is not None else []
+            if critic
+            and previous_candidate is not None
+            and candidate is not None
+            and criticism is not None
+            else []
         )
 
         def rejection(
@@ -1559,7 +1817,8 @@ class AgentService:
                 "attempt_id": self._attempt_id,
                 "candidate_sha256": content_hash(value),
                 "repair_requested": (
-                    retry and current.model_calls < self._model_limit(current)
+                    retry
+                    and current.model_calls < self._model_limit(current)
                     and current.deadline > utc_now()
                 ),
                 "repair_attempt": repairs + 1,
@@ -1567,14 +1826,23 @@ class AgentService:
             diagnostic["rejection_id"] = "rejection-" + content_hash(diagnostic)
             self._harness_event(current, "validation.rejected", diagnostic)
             if diagnostic["repair_requested"]:
-                self._harness_event(current, "validation.repair_requested", {
-                    "phase": phase, "rejection_id": diagnostic["rejection_id"],
-                    "repair_attempt": repairs + 1,
-                    "candidate_sha256": diagnostic["candidate_sha256"],
-                })
+                self._harness_event(
+                    current,
+                    "validation.repair_requested",
+                    {
+                        "phase": phase,
+                        "rejection_id": diagnostic["rejection_id"],
+                        "repair_attempt": repairs + 1,
+                        "candidate_sha256": diagnostic["candidate_sha256"],
+                    },
+                )
             return diagnostic
 
         def validate(value: str) -> BaseModel:
+            # There are two independent questions: does this response satisfy the
+            # phase contract, and does the reviewer accept the author's prose?
+            # A well-formed critic result requesting revision passes this validator
+            # while publication stays blocked in _review_interpretation.
             current = self.store.get_task(task.id)
             with self.telemetry.span(
                 "guardrail", {"task_id": task.id, "role": task.role, "phase": phase}
@@ -1584,31 +1852,30 @@ class AgentService:
                 guardrail.set_attribute("guardrail.procedure", contract["why_this_check"])
                 guardrail.set_attribute("guardrail.validator.name", contract["validator"])
                 guardrail.set_attribute(
-                    "guardrail.authority.source", contract["execution_authority"],
+                    "guardrail.authority.source",
+                    contract["execution_authority"],
                 )
                 guardrail.set_attribute("langfuse.observation.input", value)
                 try:
                     accepted: BaseModel
-                    if phase == "plan":
-                        accepted = WorkPlan.model_validate(parse_json(value))
-                        assert isinstance(accepted, WorkPlan)
-                        checked_plan_sources(
-                            accepted, bool(current.history_version), context["compatible_tasks"]
-                        )
-                    elif critic:
+                    if critic:
                         assert candidate is not None
                         batch = GroundingCheckBatch.model_validate(parse_json(value))
                         expected = set(context["candidate_paragraphs"])
                         received = [check.paragraph_id for check in batch.checks]
                         if len(set(received)) != len(received) or set(received) != expected:
                             raise ValidationError(
-                                "grounding_coverage", "Review every requested unit exactly once.",
+                                "grounding_coverage",
+                                "Review every requested unit exactly once.",
                             )
                         assessment = GroundingAssessment(
-                            decision=batch.decision, checks=[*carried, *batch.checks],
+                            decision=batch.decision,
+                            checks=[*carried, *batch.checks],
                         )
                         accepted = validate_assessment(
-                            assessment, candidate, sources,
+                            assessment,
+                            candidate,
+                            sources,
                             require_quotes=task.decision_policy != "llm-diagnosis-v1",
                             require_corrections=(
                                 task.decision_policy == "llm-diagnosis-v1" and task.mode == "live"
@@ -1637,9 +1904,7 @@ class AgentService:
                         and current.model_calls < self._model_limit(current)
                         and current.deadline > utc_now()
                     )
-                    guardrail.set_attribute(
-                        "validation.repair_requested", repair_available
-                    )
+                    guardrail.set_attribute("validation.repair_requested", repair_available)
                     guardrail.set_attribute(
                         "guardrail.result.summary",
                         f"Candidate rejected: {code}. No result is accepted by this check.",
@@ -1647,7 +1912,8 @@ class AgentService:
                     guardrail.set_attribute(
                         "guardrail.next_step",
                         "Return validator feedback for a bounded model repair."
-                        if repair_available else "Fail this phase; no repair budget remains.",
+                        if repair_available
+                        else "Fail this phase; no repair budget remains.",
                     )
                     guardrail.set_attribute(
                         "langfuse.observation.output",
@@ -1657,9 +1923,7 @@ class AgentService:
                                 **self._validation_contract(task, phase),
                                 **diagnostic,
                                 "repair_requested": repair_available,
-                                "repair_attempt": (
-                                    repairs + 1 if repair_available else None
-                                ),
+                                "repair_attempt": (repairs + 1 if repair_available else None),
                                 "repair_instruction": (
                                     "Regenerate a complete valid result using the supplied "
                                     "evidence and this feedback. The invalid draft is excluded "
@@ -1703,29 +1967,48 @@ class AgentService:
                 ]
                 guardrail.set_attribute(
                     "langfuse.observation.output",
-                    json.dumps({
-                        "status": "passed",
-                        **self._validation_contract(task, phase),
-                        "meaning": "The response passed this phase's structural/domain validator.",
-                        "phase": phase,
-                        "resolved_rejection_ids": resolved,
-                        "validated_output": accepted.model_dump(mode="json"),
-                        **({
-                            "semantic_decision": accepted.decision,
-                            "publication_allowed": accepted.decision == "accept",
-                            "candidate_hash": candidate_hash(candidate),
-                            "source_references": sorted(sources),
-                            "note": "Valid review output does not mean the draft was accepted.",
-                        } if isinstance(accepted, GroundingAssessment)
-                           and candidate is not None else {}),
-                    }),
+                    json.dumps(
+                        {
+                            "status": "passed",
+                            **self._validation_contract(task, phase),
+                            "meaning": (
+                                "The response passed this phase's structural/domain validator."
+                            ),
+                            "phase": phase,
+                            "resolved_rejection_ids": resolved,
+                            "validated_output": accepted.model_dump(mode="json"),
+                            **(
+                                {
+                                    "semantic_decision": accepted.decision,
+                                    "publication_allowed": accepted.decision == "accept",
+                                    "candidate_hash": candidate_hash(candidate),
+                                    "source_references": sorted(sources),
+                                    "note": (
+                                        "Valid review output does not mean the draft was accepted."
+                                    ),
+                                }
+                                if isinstance(accepted, GroundingAssessment)
+                                and candidate is not None
+                                else {}
+                            ),
+                        }
+                    ),
                 )
-                self._harness_event(current, "validation.passed", {
-                    "phase": phase, "role": task.role, "candidate_sha256": content_hash(value),
-                    "resolved_rejection_ids": resolved,
-                })
+                self._harness_event(
+                    current,
+                    "validation.passed",
+                    {
+                        "phase": phase,
+                        "role": task.role,
+                        "candidate_sha256": content_hash(value),
+                        "resolved_rejection_ids": resolved,
+                    },
+                )
                 return accepted
 
+        # Guide section 14: a shared role name is not a conversation identity.
+        # Include task/phase and every incident scope so two replays or review
+        # rounds cannot resume each other's messages, repairs or final result.
         thread_id = hashlib.sha256(
             json.dumps(
                 [
@@ -1739,22 +2022,21 @@ class AgentService:
                 ]
             ).encode()
         ).hexdigest()
-        # A phase-specific thread separates plan/answer/reviews and all tenant/window scopes.
-        config = {
-            "configurable": {"thread_id": thread_id},
-            "recursion_limit": GRAPH_RECURSION_LIMIT,
-        }
         if (
             task.prompt_catalog_sha256 is not None
             and task.prompt_catalog_sha256 != self._prompt_catalog_sha256
         ):
+            # Catalog drift must fail before new intake. Rewriting stored pins
+            # would falsely attribute old evidence/work to new instructions.
             raise ValidationError(
                 "prompt_catalog_changed",
                 "Investigation is pinned to another prompt catalog; start a fresh investigation.",
             )
         prompt_asset = load_prompt(
             ("llm-critic" if task.decision_policy == "llm-diagnosis-v1" else "critic")
-            if critic else "reflection" if reflection
+            if critic
+            else "reflection"
+            if reflection
             else self._prompt_name(task).removesuffix(".md")
         )
         prompt = prompt_asset.content
@@ -1765,15 +2047,21 @@ class AgentService:
             if candidate
             else {}
         )
-        feedback = [
-            {
-                "paragraph_id": check.paragraph_id, "reason": check.reason,
-                "corrections": [
-                    correction.model_dump(mode="json") for correction in check.corrections
-                ],
-            }
-            for check in criticism.checks if check.verdict != "supported"
-        ] if criticism is not None else []
+        feedback = (
+            [
+                {
+                    "paragraph_id": check.paragraph_id,
+                    "reason": check.reason,
+                    "corrections": [
+                        correction.model_dump(mode="json") for correction in check.corrections
+                    ],
+                }
+                for check in criticism.checks
+                if check.verdict != "supported"
+            ]
+            if criticism is not None
+            else []
+        )
         if critic and previous_candidate is not None:
             context["previous_review_feedback"] = feedback
         if reflection:
@@ -1818,25 +2106,26 @@ class AgentService:
                     for reference in paragraph["references"]
                 }
                 context["source_texts"] = {
-                    reference: text for reference, text in sources.items()
+                    reference: text
+                    for reference, text in sources.items()
                     if reference in needed_sources
                 }
-            self._harness_event(task, "grounding.checks_reused", {
-                "phase": phase, "paragraph_ids": sorted(retained_ids),
-                "basis": "identical unit and original source bytes; exact anchors revalidated",
-            })
-        graph = build_graph(
-            self.checkpointer,
-            validate,
-            context["result_schema"],
-            rejection,
-        )
-        prior = graph.get_state(config) if self.checkpointer is not None else None
-        base_model = None
-        if prior and prior.values and not prior.next:
-            prompt_limit = prior.values.get("harness", {}).get("policy", {}).get(
-                "prompt_limit", 144000
+            self._harness_event(
+                task,
+                "grounding.checks_reused",
+                {
+                    "phase": phase,
+                    "paragraph_ids": sorted(retained_ids),
+                    "basis": "identical unit and original source bytes; exact anchors revalidated",
+                },
             )
+        checkpoint = ConversationCheckpoint(self.checkpointer, thread_id)
+        prior = checkpoint.state
+        completed = bool(prior and ("parsed" in prior or "failure" in prior))
+        base_model = None
+        if completed:
+            assert prior is not None
+            prompt_limit = prior.get("harness", {}).get("policy", {}).get("prompt_limit", 144000)
         else:
             base_model = self.model_factory(task.role, task.mode)
             prompt_limit = getattr(base_model, "max_prompt_chars", 144000)
@@ -1852,79 +2141,82 @@ class AgentService:
                 + json.dumps(context, allow_nan=False, separators=(",", ":"))
             )
         ]
-        if prior and prior.values and prior.values.get("harness_id") not in (
-            None, provenance["harness_id"]
-        ):
+        if prior and prior.get("harness_id") != provenance["harness_id"]:
+            # This includes source-byte changes, even explanatory Python comments.
+            # Preserve the old checkpoint; start a fresh investigation rather than
+            # weakening compatibility checks or silently mixing implementations.
             raise ValidationError(
                 "harness_changed", "Checkpoint harness changed; start a fresh investigation."
             )
-        legacy_checkpoint = bool(
-            prior and prior.values and not prior.values.get("harness_id")
-        )
-        if legacy_checkpoint:
-            assert prior is not None
-            inherited = next(
-                (message.content for message in prior.values["messages"]
-                 if isinstance(message, SystemMessage) and isinstance(message.content, str)
-                 and BOUND_ENVELOPE in message.content),
-                None,
-            )
-            if inherited is None:
-                raise ValidationError(
-                    "harness_unavailable",
-                    "Unversioned checkpoint has no attributable system prompt.",
-                )
-            inherited_prompt, inherited_context = inherited.split(BOUND_ENVELOPE, 1)
-            provenance = harness_provenance(
-                task, phase, inherited_prompt, json.loads(inherited_context),
-                prompt_limit=prompt_limit,
-            )
-        if activity_span is not None and prior and prior.values:
-            activity_span.set_attribute("workflow.intake.input", json.dumps({
-                "status": "resumed_existing_answer_conversation",
-                "why": (
-                    "Resume the persisted graph instead of repeating upfront intake. "
-                    "Earlier intake details belong to the original attempt and receipts; "
-                    "they are not reconstructed as new calls here."
+        if activity_span is not None and prior:
+            activity_span.set_attribute(
+                "workflow.intake.input",
+                json.dumps(
+                    {
+                        "status": "resumed_existing_answer_conversation",
+                        "why": (
+                            "Resume the saved conversation instead of repeating upfront intake. "
+                            "Earlier intake details belong to the original attempt and receipts; "
+                            "they are not reconstructed as new calls here."
+                        ),
+                        "actual_call_count_this_attempt": 0,
+                        "checkpoint_phase_complete": completed,
+                    }
                 ),
-                "actual_call_count_this_attempt": 0,
-                "checkpoint_phase_complete": not bool(prior.next),
-            }))
-        if prior and prior.values and not prior.next:
-            if prior.values.get("failure"):
-                raise ValidationError(prior.values["failure"], "Previously rejected output.")
-            return dict(prior.values["parsed"]), task
-        self._harness_event(task, "harness.started", {
-            "phase": phase, "attempt_id": self._attempt_id, **provenance,
-            "legacy_checkpoint": legacy_checkpoint,
-            "historical_harness_known": not legacy_checkpoint,
-        })
-        if prior and prior.values:
-            output = graph.invoke(None, config)
+            )
+        if completed:
+            assert prior is not None
+            if prior.get("failure"):
+                raise ValidationError(prior["failure"], "Previously rejected output.")
+            return dict(prior["parsed"]), task
+        self._harness_event(
+            task,
+            "harness.started",
+            {
+                "phase": phase,
+                "attempt_id": self._attempt_id,
+                **provenance,
+                "historical_harness_known": True,
+            },
+        )
+        if prior:
+            output = prior
         else:
-            if phase != "plan" and not critic and not reflection:
+            if not critic and not reflection:
+                # Intake is application policy, not a model-selected action.
+                # It is performed only for a new answer conversation and already
+                # has durable gateway receipts before being included in messages.
                 intake, task = self._required_intake(task, snapshot, context, gateway)
                 if activity_span is not None:
-                    activity_span.set_attribute("workflow.intake.input", json.dumps({
-                        "authority": "application_required_intake_not_model_tool_requests",
-                        "why_before_model": (
-                            "Supply the role's minimum evidence through audited gateway "
-                            "reads before asking the model to interpret it."
+                    activity_span.set_attribute(
+                        "workflow.intake.input",
+                        json.dumps(
+                            {
+                                "authority": "application_required_intake_not_model_tool_requests",
+                                "why_before_model": (
+                                    "Supply the role's minimum evidence through audited gateway "
+                                    "reads before asking the model to interpret it."
+                                ),
+                                "actual_call_count": len(intake),
+                                "calls": list(gateway.trace_calls),
+                                "why_this_count": (
+                                    "Count actual dispatches, not distinct required tool names. "
+                                    "Referenced evidence, search-hit bodies and specialist "
+                                    "comparison pages add bounded reads when present. "
+                                    "It is not a six-call quota."
+                                ),
+                                "next_step": (
+                                    "First answer-model turn with these completed receipts."
+                                ),
+                                "scope_limit": (
+                                    "Bounded intake is complete, not an exhaustive investigation. "
+                                    "The model may request additional allowed reads "
+                                    "for concrete gaps "
+                                    "or submit a result with explicit limitations."
+                                ),
+                            }
                         ),
-                        "actual_call_count": len(intake),
-                        "calls": list(gateway.trace_calls),
-                        "why_this_count": (
-                            "Count actual dispatches, not distinct required tool names. "
-                            "Referenced evidence, search-hit bodies and specialist comparison "
-                            "pages add bounded reads when present. It is not a six-call quota."
-                        ),
-                        "next_step": "First answer-model turn with these completed receipts.",
-                        "scope_limit": (
-                            "Bounded intake is complete, not an exhaustive investigation. "
-                            "The model may request additional allowed reads for concrete gaps "
-                            "or submit a result with explicit limitations."
-                        ),
-                    }))
+                    )
                 messages.append(
                     HumanMessage(
                         content=json.dumps(
@@ -1955,16 +2247,37 @@ class AgentService:
                         )
                     )
                 )
-            output = graph.invoke({
-                "messages": messages, "phase": phase, "repairs": 0,
+            output = {
+                "messages": messages,
+                "phase": phase,
+                "repairs": 0,
                 "harness_id": provenance["harness_id"],
                 "harness": provenance,
-            }, config)
+            }
+            checkpoint.save(output)
         resumed: Any
-        transport_repairs = 0
-        transport_feedback: dict[str, str] | None = None
-        while output.get("__interrupt__"):
-            request = output["__interrupt__"][0].value
+        transport_repairs = output.get("transport_repairs", 0)
+        transport_feedback: dict[str, str] | None = output.get("transport_feedback")
+        while "parsed" not in output and "failure" not in output:
+            message = output["messages"][-1]
+            if isinstance(message, AIMessage) and not message.tool_calls:
+                validate_reply(output, validate, rejection)
+                checkpoint.save(output)
+                continue
+            request = (
+                {
+                    "kind": "tools",
+                    "calls": message.tool_calls,
+                    "selection_context": message.additional_kwargs.get("subsea.trace", {}),
+                    "decision_summaries": message.additional_kwargs.get("decision_summaries", {}),
+                    "parameter_summaries": message.additional_kwargs.get("parameter_summaries", {}),
+                    "decision_source_references": message.additional_kwargs.get(
+                        "decision_source_references", {}
+                    ),
+                }
+                if isinstance(message, AIMessage)
+                else {"kind": "model", "messages": output["messages"]}
+            )
             remaining = (task.deadline - utc_now()).total_seconds()
             if remaining <= 0:
                 raise ValidationError("deadline", "Root workflow elapsed-time bound exhausted.")
@@ -1980,36 +2293,39 @@ class AgentService:
                 seen = {r["name"] for r in receipts if not r.get("error")}
                 missing_reads = sorted(set(context["required_tools"]) - seen)
                 remaining_turns = self._model_limit(task) - task.model_calls
+                # Guide section 15: reserve the final response opportunity instead
+                # of letting the model spend its last turn requesting more reads.
+                # This constrains process/output shape, not the causal conclusion.
                 call_policy = {
                     "transport_contract": load_prompt("transport").content.removesuffix("\n"),
                     "transport_repair_attempt": transport_repairs,
                     "transport_repair_feedback": transport_feedback,
-                    "read_evidence_reference": read_evidence_reference(
-                        task.snapshot_id, receipts
-                    ) if task.role == "operator_response" and phase != "plan" else None,
+                    "read_evidence_reference": read_evidence_reference(task.snapshot_id, receipts)
+                    if task.role == "operator_response"
+                    else None,
                     "history_reference_ids": history_reference_ids(receipts)
-                    if task.role == "event_diagnosis" else None,
+                    if task.role == "event_diagnosis"
+                    else None,
                     "model_turns_after_this_reply": remaining_turns,
-                    "new_tool_calls_available": REGISTRY[task.role].tool_limit - task.tool_calls,
+                    "new_tool_calls_available": self._tool_limit(task) - task.tool_calls,
                     "mandatory_reads_outstanding": missing_reads,
                     "final_schema_source": "BOUND_CONTEXT.result_schema",
                     "final_only": remaining_turns == 0
-                    or task.tool_calls >= REGISTRY[task.role].tool_limit
+                    or task.tool_calls >= self._tool_limit(task)
                     or (
                         task.role == "event_diagnosis"
                         and remaining_turns == 1
                         and {"history.read", "history.compare"} <= seen
                     )
-                    or phase == "plan"
                     or critic
                     or reflection,
                     "preferred_action": "investigate_history_then_final"
                     if task.role == "event_diagnosis"
                     and task.history_version
                     and remaining_turns
-                    and task.tool_calls < REGISTRY[task.role].tool_limit
+                    and task.tool_calls < self._tool_limit(task)
                     else "final"
-                    if not missing_reads or phase == "plan"
+                    if not missing_reads
                     else "one_batch_of_all_independent_required_reads",
                     "review_scope": "Bounded health claims, not exhaustive pagination.",
                 }
@@ -2040,9 +2356,13 @@ class AgentService:
                     "agent_span_id": self._agent_trace.get("span_id"),
                     "harness": {key: value for key, value in provenance.items() if key != "policy"},
                 }
+                model_error: Exception | None = None
                 try:
                     schemas = [] if call_policy["final_only"] else self._schemas(task)
                     try:
+                        # The exact serialized model view, not a template hash,
+                        # defines this invocation's input identity. Consolidation
+                        # and archival affect visibility but never alter receipts.
                         view = model_context(
                             invocation_messages, receipts, schemas, limit=prompt_limit
                         )
@@ -2054,11 +2374,17 @@ class AgentService:
                     metadata["context"] = view.metadata()
                     self._event(task, "model.started", metadata)
                     if view.stage or view.consolidated_receipts:
-                        self._harness_event(task, "model.context_compacted", {
-                            "phase": phase, "call_id": call_id, **view.metadata(),
-                            "harness_id": provenance["harness_id"],
-                            "prompt_sha256": metadata["prompt_hash"],
-                        })
+                        self._harness_event(
+                            task,
+                            "model.context_compacted",
+                            {
+                                "phase": phase,
+                                "call_id": call_id,
+                                **view.metadata(),
+                                "harness_id": provenance["harness_id"],
+                                "prompt_sha256": metadata["prompt_hash"],
+                            },
+                        )
                     assert base_model is not None
                     model = base_model.bind_tools(schemas)
                     with self.telemetry.span(
@@ -2072,10 +2398,14 @@ class AgentService:
                             "prompt_hash": metadata["prompt_hash"],
                             "harness.id": provenance["harness_id"],
                             "harness.policy.sha256": provenance["policy_sha256"],
-                            **({
-                                "harness.asset.id": provenance["prompt_asset"]["prompt_id"],
-                                "harness.asset.version": provenance["prompt_asset"]["version"],
-                            } if provenance["prompt_asset"] is not None else {}),
+                            **(
+                                {
+                                    "harness.asset.id": provenance["prompt_asset"]["prompt_id"],
+                                    "harness.asset.version": provenance["prompt_asset"]["version"],
+                                }
+                                if provenance["prompt_asset"] is not None
+                                else {}
+                            ),
                             "harness.catalog.sha256": self._prompt_catalog_sha256,
                             "harness.investigation.catalog.known": (
                                 task.prompt_catalog_sha256 is not None
@@ -2118,22 +2448,34 @@ class AgentService:
                             ),
                         },
                     ) as span:
-                        span.set_attribute("model.context.input", json.dumps({
-                            **view.metadata(),
-                            "serialized_prompt_sha256": hashlib.sha256(
-                                view.prompt.encode("utf-8")
-                            ).hexdigest(),
-                            "transport_instructions": load_prompt("transport").content,
-                            "available_tools": schemas,
-                            "receipt_sources": [{
-                                "call_id": receipt["call_id"],
-                                "tool": receipt["name"],
-                                "accepted": not bool(receipt.get("error")),
-                                "result_sha256": content_hash(receipt.get("result")),
-                            } for receipt in receipts],
-                            "note": "Receipt availability is not proof of use in the answer. "
-                            "Archived/consolidated lists and actual input show the model view.",
-                        }, allow_nan=False))
+                        span.set_attribute(
+                            "model.context.input",
+                            json.dumps(
+                                {
+                                    **view.metadata(),
+                                    "serialized_prompt_sha256": hashlib.sha256(
+                                        view.prompt.encode("utf-8")
+                                    ).hexdigest(),
+                                    "transport_instructions": load_prompt("transport").content,
+                                    "available_tools": schemas,
+                                    "receipt_sources": [
+                                        {
+                                            "call_id": receipt["call_id"],
+                                            "tool": receipt["name"],
+                                            "accepted": not bool(receipt.get("error")),
+                                            "result_sha256": content_hash(receipt.get("result")),
+                                        }
+                                        for receipt in receipts
+                                    ],
+                                    "note": (
+                                        "Receipt availability is not proof of use in the answer. "
+                                        "Archived/consolidated lists and actual input "
+                                        "show the model view."
+                                    ),
+                                },
+                                allow_nan=False,
+                            ),
+                        )
                         remaining = (task.deadline - utc_now()).total_seconds()
                         if remaining <= 0:
                             raise ValidationError("deadline", "Root elapsed-time bound exhausted.")
@@ -2146,23 +2488,27 @@ class AgentService:
                             failure_code = getattr(exc, "code", "model_failed")
                             failure_metadata = getattr(exc, "metadata", {})
                             span.set_attribute("error.code", failure_code)
-                            span.set_attribute("langfuse.observation.output", json.dumps({
-                                "status": "failed",
-                                "error_code": failure_code,
-                                "exception_type": type(exc).__name__,
-                                "response_validation_stage": failure_metadata.get(
-                                    "response_validation_stage"
+                            span.set_attribute(
+                                "langfuse.observation.output",
+                                json.dumps(
+                                    {
+                                        "status": "failed",
+                                        "error_code": failure_code,
+                                        "exception_type": type(exc).__name__,
+                                        "response_validation_stage": failure_metadata.get(
+                                            "response_validation_stage"
+                                        ),
+                                        "note": "No model response was accepted. Subsequent repair "
+                                        "decisions are separate guardrail observations.",
+                                    }
                                 ),
-                                "note": "No model response was accepted. Subsequent repair "
-                                "decisions are separate guardrail observations.",
-                            }))
+                            )
                             raise
                         requested_tools = list(
                             dict.fromkeys(
                                 call["name"]
-                                if call["name"] in role_policy(
-                                    task.role, task.decision_policy
-                                ).tools
+                                if call["name"]
+                                in role_policy(task.role, task.decision_policy, task.strategy).tools
                                 else "unauthorized tool"
                                 for call in response.tool_calls
                             )
@@ -2187,7 +2533,9 @@ class AgentService:
                         span.set_attribute("model.repair_attempt", len(repair_feedback))
                         span.set_attribute("model.tool_count", len(response.tool_calls))
                         trace_context: dict[str, Any] = getattr(
-                            self.telemetry, "trace_metadata", lambda: {},
+                            self.telemetry,
+                            "trace_metadata",
+                            lambda: {},
                         )()
                         response.additional_kwargs["subsea.trace"] = {
                             "model_call_id": call_id,
@@ -2195,44 +2543,60 @@ class AgentService:
                             "model_turn_index": task.model_calls,
                         }
                         decisions: dict[str, Any] = response.additional_kwargs.get(
-                            "decision_summaries", {},
+                            "decision_summaries",
+                            {},
                         )
                         decisions = decisions if isinstance(decisions, dict) else {}
                         parameters = response.additional_kwargs.get("parameter_summaries", {})
                         parameters = parameters if isinstance(parameters, dict) else {}
                         references = response.additional_kwargs.get(
-                            "decision_source_references", {},
+                            "decision_source_references",
+                            {},
                         )
                         references = references if isinstance(references, dict) else {}
-                        selections = [{
-                            "call_id": tool_call["id"],
-                            "tool": tool_call["name"],
-                            **tool_selection(task.role, {
-                                **tool_call,
-                                **response.additional_kwargs["subsea.trace"],
-                                "decision_summary": decisions.get(tool_call["id"] or ""),
-                                "parameter_summary": parameters.get(tool_call["id"] or ""),
-                                "source_references": references.get(tool_call["id"] or "", []),
-                            }),
-                        } for tool_call in response.tool_calls]
+                        selections = [
+                            {
+                                "call_id": tool_call["id"],
+                                "tool": tool_call["name"],
+                                **tool_selection(
+                                    task.role,
+                                    {
+                                        **tool_call,
+                                        **response.additional_kwargs["subsea.trace"],
+                                        "decision_summary": decisions.get(tool_call["id"] or ""),
+                                        "parameter_summary": parameters.get(tool_call["id"] or ""),
+                                        "source_references": references.get(
+                                            tool_call["id"] or "", []
+                                        ),
+                                    },
+                                ),
+                            }
+                            for tool_call in response.tool_calls
+                        ]
                         span.set_attribute(
                             "model.selection.provenance",
                             "model_public"
-                            if selections and all(
-                                item["decision_provenance"] == "model_public"
-                                for item in selections
-                            ) else "observed_model_tool_request"
-                            if selections else "observed_response_and_application_routing",
+                            if selections
+                            and all(
+                                item["decision_provenance"] == "model_public" for item in selections
+                            )
+                            else "observed_model_tool_request"
+                            if selections
+                            else "observed_response_and_application_routing",
                         )
                         span.set_attribute(
                             "model.selection.summary",
                             "\n".join(
                                 f"{item['tool']}: "
-                                + (item["decision_summary"] or
-                                   "No public selection explanation was recorded.")
+                                + (
+                                    item["decision_summary"]
+                                    or "No public selection explanation was recorded."
+                                )
                                 for item in selections
-                            ) if selections else
-                            f"The response requested no tools and submitted a {phase} candidate. "
+                            )
+                            if selections
+                            else f"The response requested no tools and submitted a "
+                            f"{phase} candidate. "
                             "Application code routes it to the phase validator; submission "
                             "does not mean acceptance. "
                             "The model's stopping reason is not recorded.",
@@ -2241,7 +2605,8 @@ class AgentService:
                             "model.next_step",
                             "Dispatch requested tools through the gateway, "
                             "then call the model again."
-                            if selections else "Parse the candidate and run the phase validator.",
+                            if selections
+                            else "Parse the candidate and run the phase validator.",
                         )
                         for index, selection in enumerate(selections, 1):
                             prefix = f"model.tool_decision.{index}"
@@ -2249,15 +2614,17 @@ class AgentService:
                                 "tool": selection["tool"],
                                 "call_id": selection["call_id"],
                                 "provenance": selection["decision_provenance"],
-                                "summary": selection["decision_summary"] or
-                                "No public selection explanation was recorded.",
-                                "parameter.summary": selection["parameter_summary"] or
-                                "No public parameter explanation was recorded.",
+                                "summary": selection["decision_summary"]
+                                or "No public selection explanation was recorded.",
+                                "parameter.summary": selection["parameter_summary"]
+                                or "No public parameter explanation was recorded.",
                                 "parameter.provenance": selection["parameter_provenance"],
                             }.items():
                                 span.set_attribute(f"{prefix}.{suffix}", value)
                         for tool_call, selection in zip(
-                            response.tool_calls, selections, strict=True,
+                            response.tool_calls,
+                            selections,
+                            strict=True,
                         ):
                             span.add_event(
                                 "model.tool_selected",
@@ -2301,14 +2668,15 @@ class AgentService:
                                         "why": (
                                             "The response contains tool requests; execute them "
                                             "through the gateway before the next model turn."
-                                            if response.tool_calls else
-                                            "The response contains no tool requests, so the "
-                                            "graph routes it to this phase's validator. "
+                                            if response.tool_calls
+                                            else "The response contains no tool requests, so the "
+                                            "application runs this phase's validator. "
                                             "Submit answer is a candidate, not another tool "
                                             "call, accepted handoff or final safety verdict."
                                         ),
                                         "model_reason_for_stopping": "not_recorded"
-                                        if not response.tool_calls else "not_applicable",
+                                        if not response.tool_calls
+                                        else "not_applicable",
                                     },
                                     "repair_codes": repair_feedback,
                                     "content": response.content,
@@ -2324,9 +2692,7 @@ class AgentService:
                             and response.response_metadata.get("mode") == "scripted"
                         ):
                             raise ValidationError("mode_mismatch", "Scripted output is not live.")
-                        if response.tool_calls and (
-                            remaining_turns == 0 or phase == "plan" or critic or reflection
-                        ):
+                        if response.tool_calls and (remaining_turns == 0 or critic or reflection):
                             raise ValidationError(
                                 "final_turn_reserved",
                                 "This reply must be a structured final, not another tool request.",
@@ -2336,6 +2702,7 @@ class AgentService:
                                 span.set_attribute(key, value)
                     resumed = response
                 except Exception as exc:
+                    model_error = exc
                     metadata["error"] = getattr(exc, "code", "model_failed")
                     metadata.update(getattr(exc, "metadata", {}))
                     if task.mode == "live" and metadata["error"] in {"proxy_auth", "proxy_quota"}:
@@ -2363,50 +2730,84 @@ class AgentService:
                                 "repair_limit": SCHEMA_REPAIR_LIMIT,
                             },
                         )
-                        with self.telemetry.span("guardrail", {
-                            "task_id": task.id, "role": task.role, "phase": phase,
-                            "model_call_id": call_id, "error.code": metadata["error"],
-                            "validation.status": "failed",
-                            "validation.repair_requested": retry,
-                            "langfuse.observation.output": json.dumps({
-                                **transport_feedback,
-                                "source_model_call_id": call_id,
-                                "repair_requested": retry,
-                                "repair_attempt": transport_repairs + 1,
-                                "remaining_model_turns": remaining_turns,
-                                "repair_limit": SCHEMA_REPAIR_LIMIT,
-                            }),
-                        }) as repair_span:
+                        with self.telemetry.span(
+                            "guardrail",
+                            {
+                                "task_id": task.id,
+                                "role": task.role,
+                                "phase": phase,
+                                "model_call_id": call_id,
+                                "error.code": metadata["error"],
+                                "validation.status": "failed",
+                                "validation.repair_requested": retry,
+                                "langfuse.observation.output": json.dumps(
+                                    {
+                                        **transport_feedback,
+                                        "source_model_call_id": call_id,
+                                        "repair_requested": retry,
+                                        "repair_attempt": transport_repairs + 1,
+                                        "remaining_model_turns": remaining_turns,
+                                        "repair_limit": SCHEMA_REPAIR_LIMIT,
+                                    }
+                                ),
+                            },
+                        ) as repair_span:
                             repair_span.update_name(
                                 "Transport envelope / "
                                 + ("repair requested" if retry else "rejected")
                             )
                         if retry:
                             transport_repairs += 1
+                            output["transport_repairs"] = transport_repairs
+                            output["transport_feedback"] = transport_feedback
                             continue
                     raise
                 finally:
                     metadata["duration_ms"] = (time.monotonic() - started) * 1000
-                    record = getattr(self.store, "record_model_call", None)
-                    if record is not None:
-                        record(task.id, task.lease_token, call_id, metadata)
-                    else:
-                        self._event(task, "model.completed", metadata)
+                    try:
+                        record = getattr(self.store, "record_model_call", None)
+                        if record is not None:
+                            record(task.id, task.lease_token, call_id, metadata)
+                        else:
+                            self._event(task, "model.completed", metadata)
+                        if metadata.get("transport_retry_scheduled"):
+                            checkpoint.save(output)
+                    except Exception as persistence_error:
+                        LOGGER.error(
+                            "Model-call receipt persistence failed: task=%s call=%s "
+                            "inference_error=%s persistence_error=%s",
+                            task.id,
+                            call_id,
+                            metadata.get("error"),
+                            getattr(persistence_error, "code", type(persistence_error).__name__),
+                        )
+                        if model_error is not None:
+                            raise persistence_error from model_error
+                        raise
             else:
+                # A batch saves model round trips but is dispatched serially here.
+                # Model-provided reasons/parameters are audit context, not a source
+                # of permission. Every call still passes independent gateway checks.
                 selection_context = request.get("selection_context", {})
                 decisions = request.get("decision_summaries", {})
                 parameters = request.get("parameter_summaries", {})
                 references = request.get("decision_source_references", {})
-                results = [gateway.dispatch({
-                    **call,
-                    **selection_context,
-                    "decision_summary": decisions.get(call["id"]),
-                    "parameter_summary": parameters.get(call["id"]),
-                    "source_references": references.get(call["id"], []),
-                }) for call in request["calls"]]
+                results = [
+                    gateway.dispatch(
+                        {
+                            **call,
+                            **selection_context,
+                            "decision_summary": decisions.get(call["id"]),
+                            "parameter_summary": parameters.get(call["id"]),
+                            "source_references": references.get(call["id"], []),
+                        }
+                    )
+                    for call in request["calls"]
+                ]
                 task = gateway.task
                 resumed = tool_messages(request["calls"], results)
-            output = graph.invoke(Command(resume=resumed), config)
+            output["messages"].extend(resumed if isinstance(resumed, list) else [resumed])
+            checkpoint.save(output)
         if output.get("failure"):
             raise ValidationError(
                 output["failure"], "Structured output repair allowance exhausted."
@@ -2414,8 +2815,9 @@ class AgentService:
         if phase == "answer" and (
             task.role == "operator_response" or task.decision_policy == "llm-diagnosis-v1"
         ):
-            assert isinstance(resumed, AIMessage) and isinstance(resumed.content, str)
-            authored = AgentResult.model_validate(parse_json(resumed.content))
+            final_message = output["messages"][-1]
+            assert isinstance(final_message, AIMessage) and isinstance(final_message.content, str)
+            authored = AgentResult.model_validate(parse_json(final_message.content))
             added = set(output["parsed"]["evidence_ids"]) - set(authored.evidence_ids)
             if added:
                 self._event(
@@ -2439,6 +2841,10 @@ class AgentService:
         """Review all prose units, allow bounded revisions, and withhold persistent rejection."""
         from subsea_copilot.grounding import review_material_hash
 
+        # Guide section 16: the reviewer is a separate, tool-free model phase of
+        # this coordinator task, not a fourth child or a human approval. Its model
+        # may be the same as the author's; independence here is role/instruction
+        # separation, not a guarantee of correct judgment or a different provider.
         rounds = []
         previous_result = None
         previous_assessment = None
@@ -2447,6 +2853,8 @@ class AgentService:
         # Three author revisions permit four reviews; acceptance stops the loop immediately.
         for index in range(limit + 1):
             if result.interpretation is not None:
+                # Draft events are intentionally visible as pending review. They
+                # must never be treated as the final accepted publication channel.
                 self._event(
                     task,
                     "agent.draft",
@@ -2471,9 +2879,13 @@ class AgentService:
                     "before releasing the report",
                 },
             )
-            reviewed, task = self._graph(
-                task, snapshot, f"critic-{index}", candidate=result,
-                criticism=previous_assessment, previous_candidate=previous_result,
+            reviewed, task = self._run_phase(
+                task,
+                snapshot,
+                f"critic-{index}",
+                candidate=result,
+                criticism=previous_assessment,
+                previous_candidate=previous_result,
             )
             assessment = GroundingAssessment.model_validate(reviewed)
             sources = source_texts(
@@ -2481,7 +2893,8 @@ class AgentService:
             )
             rounds.append(
                 GroundingRound(
-                    candidate_hash=candidate_hash(result), assessment=assessment,
+                    candidate_hash=candidate_hash(result),
+                    assessment=assessment,
                     material_hash=review_material_hash(task, result, sources) if compact else None,
                 )
             )
@@ -2496,6 +2909,9 @@ class AgentService:
                 },
             )
             if assessment.decision == "accept":
+                # Bind the accepted candidate and exact original sources. Final
+                # publication and read-side exports recheck this identity instead
+                # of trusting a detached "review passed" flag.
                 task.interpretation_review = InterpretationReview(
                     rounds=rounds,
                     source_hash=content_hash({key: value for key, value in sources.items()}),
@@ -2503,8 +2919,11 @@ class AgentService:
                 )
                 return result, task
             if index < limit:
+                # The author patches rejected interpretation units only. Structural
+                # fields and already-supported units cannot be changed to evade a
+                # criticism; the revised candidate must pass a new review.
                 previous_result, previous_assessment = result, assessment
-                revised, task = self._graph(
+                revised, task = self._run_phase(
                     task,
                     snapshot,
                     "reflection" if index == 0 else f"reflection-{index}",
@@ -2519,32 +2938,56 @@ class AgentService:
                 "phase": f"critic-{limit}",
                 "review_round": limit + 1,
                 "rejected_checks": [
-                    check.model_dump(mode="json") for check in assessment.checks
+                    check.model_dump(mode="json")
+                    for check in assessment.checks
                     if check.verdict != "supported"
                 ],
             },
         )
 
     def _orchestrate(self, task: AgentTask, snapshot: WindowSnapshot) -> AgentTask | None:
-        """Persist a serial plan and one child at a time; None means an atomic parent wait."""
-        parsed: dict[str, Any] | None = None
-        if not task.plan:
-            parsed, task = self._graph(task, snapshot, "plan")
-            task.plan = parsed["steps"]
-            task = self._save(task)
-        if "reuse" in task.plan:
-            if self.store.reuse_task_ids(task.id):
-                return task
-            if parsed is None:
-                parsed, task = self._graph(task, snapshot, "plan")
-            selected = checked_plan_sources(
-                WorkPlan.model_validate(parsed), bool(task.history_version),
-                self._context(task, snapshot, "plan")["compatible_tasks"],
-            )
-            assert task.lease_token is not None
-            self.store.authorize_reuse(task.id, [t["id"] for t in selected], task.lease_token)
+        """Run fixed serial stages or reuse a checked pair; None is an atomic parent wait."""
+        if task.strategy == "investigator-v1":
+            if task.parent_id or task.role != "operator_response" or task.automatic:
+                raise ValidationError("strategy_scope", "Investigator requires a manual root.")
+            if task.plan and task.plan != ["answer"]:
+                raise ValidationError("strategy_scope", "Investigator cannot delegate or reuse.")
+            if not task.plan:
+                task.plan = ["answer"]
+                task = self._save(task)
             return task
-        checked_plan_sources(WorkPlan(steps=task.plan), bool(task.history_version), [])
+        if not task.plan:
+            reusable = self._specialists(task, snapshot, reuse=True)
+            task.plan = ["reuse", "answer"] if reusable else ["quality", "diagnosis", "answer"]
+            task = self._save(task)
+            self._harness_event(
+                task,
+                "workflow.routed",
+                {
+                    "steps": task.plan,
+                    "authority": "application_policy",
+                    "reason": "Reuse a checked specialist pair for this exact scope."
+                    if reusable
+                    else "Check measurement quality, compare causes, then write the report.",
+                },
+            )
+        if "reuse" in task.plan:
+            if task.plan != ["reuse", "answer"]:
+                raise ValidationError("plan", "Invalid saved reuse stages.")
+            if not self.store.reuse_task_ids(task.id):
+                selected = self._specialists(task, snapshot, reuse=True)
+                if not selected:
+                    raise ValidationError("reuse", "No complete compatible specialist pair.")
+                assert task.lease_token is not None
+                self.store.authorize_reuse(
+                    task.id, [item.id for item in selected], task.lease_token
+                )
+            return task
+        if task.plan not in (
+            ["quality", "diagnosis", "answer"],
+            ["quality", "answer"],
+        ) or (task.history_version and "diagnosis" not in task.plan):
+            raise ValidationError("plan", "Invalid saved specialist stages.")
         for index, step in enumerate(task.plan):
             if step == "answer":
                 return task
@@ -2560,6 +3003,8 @@ class AgentService:
                 ):
                     raise ValidationError("child_conflict", "Durable child identity changed scope.")
                 if existing.state in {"FAILED", "CANCELLED"}:
+                    # Preserve failure rather than synthesizing a success-shaped
+                    # answer from whichever other specialist happened to finish.
                     raise ValidationError(
                         "child_failed",
                         f"{ROLE_NAMES[existing.role]} ({existing.id}) failed with "
@@ -2600,47 +3045,71 @@ class AgentService:
                 prompt_catalog_sha256=task.prompt_catalog_sha256,
                 knowledge_packet=task.knowledge_packet,
                 decision_policy=task.decision_policy,
+                strategy=task.strategy,
+                report_schema=task.report_schema,
             )
             handoff_goal = (
                 "Assess measurement quality first so missing or unreliable readings "
                 "are not treated as physical pressure evidence."
-                if role == "sensor_quality" else
-                "Diagnose physical and operating alternatives using the completed "
+                if role == "sensor_quality"
+                else "Diagnose physical and operating alternatives using the completed "
                 "quality assessment, while preserving its uncertainty and exclusions."
             )
-            with self.telemetry.span("handoff", {
-                "task_id": task.id, "child_id": child.id, "role": role,
-                "selection.provenance": "validated_plan_application_policy",
-                "handoff.goal": handoff_goal,
-                "handoff.next_step": (
-                    "Queue the specialist and wait for its compatible validated result "
-                    "before resuming the parent."
-                ),
-                "langfuse.observation.input": json.dumps({
-                    "why_this_handoff": handoff_goal,
-                    "why_this_scope": (
-                        "Carry the parent's exact question, immutable snapshot and deadline; "
-                        "a handoff cannot choose a different site, time window or data version."
+            with self.telemetry.span(
+                "handoff",
+                {
+                    "task_id": task.id,
+                    "child_id": child.id,
+                    "role": role,
+                    "selection.provenance": "validated_plan_application_policy",
+                    "handoff.goal": handoff_goal,
+                    "handoff.next_step": (
+                        "Queue the specialist and wait for its compatible validated result "
+                        "before resuming the parent."
                     ),
-                    "plan": task.plan, "step_index": index, "step": step,
-                    "child_task_id": child.id, "role": role, "question": task.question,
-                    "snapshot_id": snapshot.id, "purpose": REGISTRY[role].purpose,
-                    "policy": "Serial prerequisites: quality before diagnosis, then synthesis. "
-                    "The gateway revalidates accepted prerequisites before their use.",
-                    "provenance": (
-                        "Validated plan executed by application policy. Allowed plans are "
-                        "constrained by the supplied schema; this is not proof of a free "
-                        "model choice or an unrecorded per-step model justification."
+                    "langfuse.observation.input": json.dumps(
+                        {
+                            "why_this_handoff": handoff_goal,
+                            "why_this_scope": (
+                                "Carry the parent's exact question, immutable snapshot "
+                                "and deadline; a handoff cannot choose a different site, "
+                                "time window or data version."
+                            ),
+                            "plan": task.plan,
+                            "step_index": index,
+                            "step": step,
+                            "child_task_id": child.id,
+                            "role": role,
+                            "question": task.question,
+                            "snapshot_id": snapshot.id,
+                            "purpose": REGISTRY[role].purpose,
+                            "policy": (
+                                "Serial prerequisites: quality before diagnosis, then synthesis. "
+                                "The gateway revalidates accepted prerequisites before their use."
+                            ),
+                            "provenance": (
+                                "Fixed serial stages selected by application policy, "
+                                "not by a model planner."
+                            ),
+                        }
                     ),
-                }),
-            }) as handoff:
+                },
+            ) as handoff:
                 self.store.create_child(child, index, plan_revision=1, lease_token=task.lease_token)
                 handoff.set_attribute("outcome", "WAITING_ON_CHILD")
-                handoff.set_attribute("langfuse.observation.output", json.dumps({
-                    "child_task_id": child.id, "child_state": "QUEUED",
-                    "parent_state": self.store.get_task(task.id).state,
-                    "resume_condition": "Child reaches a compatible, validated terminal result.",
-                }))
+                handoff.set_attribute(
+                    "langfuse.observation.output",
+                    json.dumps(
+                        {
+                            "child_task_id": child.id,
+                            "child_state": "QUEUED",
+                            "parent_state": self.store.get_task(task.id).state,
+                            "resume_condition": (
+                                "Child reaches a compatible, validated terminal result."
+                            ),
+                        }
+                    ),
+                )
             parent = self.store.get_task(task.id)
             if parent.state not in {
                 "WAITING_ON_CHILD",
@@ -2659,10 +3128,17 @@ class AgentService:
 
     def run_once(self) -> bool:
         """Claim one task; execute, wait or finalize only while its worker lease remains valid."""
+        # Guide sections 14 and 18: one invocation is a worker attempt, not the
+        # whole investigation. Waiting releases business progress back to Store;
+        # later attempts/trace spans can resume the same root and conversations.
         self.completed_task = None
         task = self._claim_task()
         if task is None:
             return False
+        with self._maintain_task_lease(task):
+            return self._run_claimed(task)
+
+    def _run_claimed(self, task: AgentTask) -> bool:
         try:
             assert task.lease_token is not None
             begin_attempt = getattr(self.store, "begin_attempt", None)
@@ -2711,7 +3187,8 @@ class AgentService:
                     "linked_span_id": linked.get("span_id", ""),
                     **(
                         {"langfuse.trace.name": f"Subsea check {task.root_id[:8]} / {task.mode}"}
-                        if parent_trace is None else {}
+                        if parent_trace is None
+                        else {}
                     ),
                 },
                 root=parent_trace is None,
@@ -2740,15 +3217,29 @@ class AgentService:
                     snapshot = measurement_snapshot(snapshot)
                 if task.deadline <= utc_now():
                     raise ValidationError("deadline", "Root workflow deadline exhausted.")
+                if (
+                    task.prompt_catalog_sha256 is not None
+                    and task.prompt_catalog_sha256 != self._prompt_catalog_sha256
+                ):
+                    raise ValidationError(
+                        "prompt_catalog_changed",
+                        "Investigation is pinned to another prompt catalog; start a fresh one.",
+                    )
                 role_goal = {
                     "sensor_quality": "Assess reading availability and quality; "
                     "do not diagnose a physical leak or clear every sensor.",
                     "event_diagnosis": "Compare pressure, instrument dependencies "
                     "and operating records to assess competing causes.",
-                    "operator_response": "Plan compatible specialist work, "
+                    "operator_response": "Run the fixed specialist stages, "
                     "synthesize checked evidence and answer the engineer.",
                 }[task.role]
-                policy = role_policy(task.role, task.decision_policy)
+                policy = role_policy(task.role, task.decision_policy, task.strategy)
+                if task.strategy == "investigator-v1":
+                    role_goal = (
+                        "Select scoped measurements, comparisons and records to investigate "
+                        "the question directly; no specialist delegation or precomputed diagnosis."
+                    )
+                agent_span.set_attribute("agent.strategy", task.strategy)
                 agent_span.set_attribute("agent.goal", role_goal)
                 agent_span.set_attribute("agent.purpose", task.purpose)
                 agent_span.set_attribute(
@@ -2760,14 +3251,19 @@ class AgentService:
                     "Read agent.selection.summary and agent.tool_calls.input for each actual "
                     "call's authority, trigger, public reason, exact parameters and outcome.",
                 )
-                agent_span.set_attribute("agent.tools.input", json.dumps({
-                    "allowed": sorted(policy.tools),
-                    "required": sorted(policy.required),
-                    "model_call_limit": self._model_limit(task),
-                    "tool_call_limit": policy.tool_limit,
-                    "note": "Role authority, not the phase-specific bound tool catalog. "
-                    "See model.context.input for the tools actually offered on each turn.",
-                }))
+                agent_span.set_attribute(
+                    "agent.tools.input",
+                    json.dumps(
+                        {
+                            "allowed": sorted(policy.tools),
+                            "required": sorted(policy.required),
+                            "model_call_limit": self._model_limit(task),
+                            "tool_call_limit": policy.tool_limit,
+                            "note": "Role authority, not the phase-specific bound tool catalog. "
+                            "See model.context.input for the tools actually offered on each turn.",
+                        }
+                    ),
+                )
                 agent_span.set_attribute(
                     "langfuse.observation.input",
                     json.dumps(
@@ -2781,7 +3277,11 @@ class AgentService:
                                     "come from the model. The tree alone does not distinguish them."
                                 ),
                                 "required_read_names": sorted(
-                                    role_policy(task.role, task.decision_policy).required
+                                    role_policy(
+                                        task.role,
+                                        task.decision_policy,
+                                        task.strategy,
+                                    ).required
                                 ),
                                 "why_call_count_varies": (
                                     "These are required tool names, not a fixed call count. "
@@ -2827,8 +3327,8 @@ class AgentService:
                     )
                 if task.role == "operator_response":
                     coordinator_id = task.id
-                    task = self._orchestrate(task, snapshot)
-                    if task is None:
+                    orchestrated = self._orchestrate(task, snapshot)
+                    if orchestrated is None:
                         coordinator = self.store.get_task(coordinator_id)
                         agent_span.set_attribute("outcome", coordinator.state)
                         agent_span.set_attribute(
@@ -2856,21 +3356,27 @@ class AgentService:
                             ),
                         )
                         return True
-                parsed, task = self._graph(task, snapshot, "answer", activity_span=agent_span)
+                    task = orchestrated
+                parsed, task = self._run_phase(task, snapshot, "answer", activity_span=agent_span)
                 result = AgentResult.model_validate(parsed)
                 if task.role == "operator_response" and task.response_protocol == "engineer-v2":
                     try:
                         result, task = self._review_interpretation(task, snapshot, result)
                     except ValidationError as exc:
                         if exc.code == "grounding_rejected" and exc.details:
-                            failure_output = json.dumps({
-                                "state": "FAILED", "error_code": exc.code,
-                                "failed_role": "grounding_reviewer", **exc.details,
-                                "accepted_result": None,
-                            })
+                            failure_output = json.dumps(
+                                {
+                                    "state": "FAILED",
+                                    "error_code": exc.code,
+                                    "failed_role": "grounding_reviewer",
+                                    **exc.details,
+                                    "accepted_result": None,
+                                }
+                            )
                             agent_span.set_attribute("failure.phase", str(exc.details["phase"]))
                             agent_span.set_attribute(
-                                "langfuse.observation.output", failure_output,
+                                "langfuse.observation.output",
+                                failure_output,
                             )
                             agent_span.set_attribute("langfuse.trace.output", failure_output)
                         raise
@@ -2880,7 +3386,7 @@ class AgentService:
                     from subsea_copilot.investigation import render_investigation
 
                     sources = [task]
-                    if task.role == "operator_response":
+                    if task.role == "operator_response" and task.strategy != "investigator-v1":
                         sources = [
                             child
                             for child in self._gateway(task, snapshot).dependencies()
@@ -2902,11 +3408,17 @@ class AgentService:
                         + "\n\nCHECKED EVIDENCE\n"
                         + task.answer
                     )
+                # An evidence-based abstention is a valid terminal outcome, unlike
+                # FAILED execution. Neither outcome grants physical confirmation,
+                # dispatch authority, repair permission or safety clearance.
                 task.state = "SUCCEEDED" if result.outcome == "supported" else "ABSTAINED"
                 if task.deadline <= utc_now():
                     raise ValidationError("deadline", "Report completion exceeded root deadline.")
                 if task.response_protocol == "engineer-v2":
                     # Recheck the accepted review against the final result before publication.
+                    # This catches a candidate/source mismatch after review. The
+                    # fenced save below also rejects expired/replaced ownership;
+                    # a completed remote inference cannot override a stale lease.
                     self._accept(
                         result.model_dump_json(), task, snapshot, self._gateway(task, snapshot)
                     )
@@ -2957,10 +3469,10 @@ class AgentService:
                                 "why_this_recipient": (
                                     "Quality is a prerequisite for the parent's diagnosis "
                                     "step; diagnosis must revalidate this compatible handoff."
-                                    if recipient == "event_diagnosis" else
-                                    "Return the specialist result to its parent for synthesis."
-                                    if task.parent_id else
-                                    "Return the accepted coordinator result to the engineer."
+                                    if recipient == "event_diagnosis"
+                                    else "Return the specialist result to its parent for synthesis."
+                                    if task.parent_id
+                                    else "Return the accepted coordinator result to the engineer."
                                 ),
                                 "submission_is_not_validation": True,
                             },
@@ -3034,7 +3546,8 @@ class AgentService:
                         checks = (exc.details or {}).get("rejected_checks", [])
                         if isinstance(checks, list):
                             reasons = [
-                                str(check["reason"]) for check in checks
+                                str(check["reason"])
+                                for check in checks
                                 if isinstance(check, dict) and "reason" in check
                             ]
                             current.error_message = (

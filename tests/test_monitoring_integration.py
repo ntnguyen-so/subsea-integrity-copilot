@@ -45,19 +45,38 @@ def test_api_dispatches_fresh_root_with_its_own_postgres_execution_context(setti
         store = app.state.store
         service = app.state.resources["service"]
         source = generate_scenario("S1", 2026, duration_seconds=180)
-        replay = store.create_replay(ReplaySession(
-            id="worker-smoke-" + uuid.uuid4().hex, tenant_id=store.tenant_id,
-            site_id=settings.site_id, scenario="S1", source_version=SOURCE_VERSION,
-            mode="scripted", epoch=source.epoch, clock_seconds=95, last_endpoint=95,
-        ))
+        replay = store.create_replay(
+            ReplaySession(
+                id="worker-smoke-" + uuid.uuid4().hex,
+                tenant_id=store.tenant_id,
+                site_id=settings.site_id,
+                scenario="S1",
+                source_version=SOURCE_VERSION,
+                mode="scripted",
+                epoch=source.epoch,
+                clock_seconds=95,
+                last_endpoint=95,
+            )
+        )
         rows = normalize_records(source.records, source.pack)
         store.save_observations(replay.id, rows)
-        snapshot = store.save_window(analyze_window(
-            source.pack, normalize_records(source.baseline, source.pack), rows,
-            replay.id, 90, 95, source.epoch, tenant_id=store.tenant_id,
-        ))
+        snapshot = store.save_window(
+            analyze_window(
+                source.pack,
+                normalize_records(source.baseline, source.pack),
+                rows,
+                replay.id,
+                90,
+                95,
+                source.epoch,
+                tenant_id=store.tenant_id,
+            )
+        )
         task = service.submit_question(
-            replay, snapshot, "Assess the pipeline and instrument evidence.", "worker-smoke",
+            replay,
+            snapshot,
+            "Assess the pipeline and instrument evidence.",
+            "worker-smoke",
         )
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
@@ -100,6 +119,19 @@ def monitor(settings: Settings) -> Iterator[Monitor]:
             yield Monitor(store, service, telemetry)
         finally:
             telemetry.close()
+
+
+def test_replay_creation_retry_recovers_the_current_generation(monitor: Monitor) -> None:
+    created = monitor.create("S1", 2026, "scripted", "lost-create-response")
+    advanced = monitor.control(created.id, "step", None, "step-after-create")
+    cursor = monitor.store.newest_event_id(created.id)
+    assert monitor.create("S1", 2026, "scripted", "lost-create-response") == advanced
+    assert monitor.store.newest_event_id(created.id) == cursor
+    with pytest.raises(Conflict, match="idempotency_conflict"):
+        monitor.create("S2", 2026, "scripted", "lost-create-response")
+    with pytest.raises(Conflict, match="idempotency_conflict"):
+        monitor.create("S1", 2026, "scripted", "lost-create-response", pause_on_anomaly=True)
+    assert monitor.store.get_replay(created.id) == advanced
 
 
 @pytest.mark.parametrize("failure", ["proxy_auth", "proxy_quota", "knowledge_unavailable"])
@@ -168,13 +200,25 @@ def test_repeated_control_does_not_advance_clock_twice(monitor: Monitor) -> None
 def test_speed_linked_steps_preserve_every_window_and_idempotency(monitor: Monitor) -> None:
     for seconds in (1, 2, 5, 10, 20, 30):
         replay = monitor.create(
-            "S1", 2026, "scripted", f"step-{seconds}", workflow="sensor_alerts",
+            "S1",
+            2026,
+            "scripted",
+            f"step-{seconds}",
+            workflow="sensor_alerts",
         )
         current = monitor.control(
-            replay.id, "step", None, "advance", step_seconds=seconds,
+            replay.id,
+            "step",
+            None,
+            "advance",
+            step_seconds=seconds,
         )
         repeated = monitor.control(
-            replay.id, "step", None, "advance", step_seconds=seconds,
+            replay.id,
+            "step",
+            None,
+            "advance",
+            step_seconds=seconds,
         )
         assert current.clock_seconds == repeated.clock_seconds == seconds
         assert current.state == "PAUSED"
@@ -184,7 +228,8 @@ def test_speed_linked_steps_preserve_every_window_and_idempotency(monitor: Monit
 
 
 def test_speed_linked_step_stops_at_an_intermediate_investigation_hold(
-    monitor: Monitor, monkeypatch: pytest.MonkeyPatch,
+    monitor: Monitor,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     replay = monitor.create("S1", 2026, "scripted", "step-hold", workflow="sensor_alerts")
     checked: list[int] = []
@@ -211,11 +256,15 @@ def test_speed_linked_step_stops_at_an_intermediate_investigation_hold(
 
 @pytest.mark.parametrize("speed", [10, 30])
 def test_monitor_retains_wall_time_across_accelerated_alarm_checks(
-    monitor: Monitor, monkeypatch: pytest.MonkeyPatch, speed: int,
+    monitor: Monitor,
+    monkeypatch: pytest.MonkeyPatch,
+    speed: int,
 ) -> None:
     wall = 0.0
     monkeypatch.setattr(
-        monitoring_module, "time", SimpleNamespace(monotonic=lambda: wall),
+        monitoring_module,
+        "time",
+        SimpleNamespace(monotonic=lambda: wall),
     )
     replay = monitor.create("S1", 2026, "scripted", "wall-time", pause_on_anomaly=True)
     monitor.control(replay.id, "speed", speed, "speed")
@@ -229,17 +278,20 @@ def test_monitor_retains_wall_time_across_accelerated_alarm_checks(
     endpoints = {window.end_seconds for window in monitor.store.list_windows(replay.id)}
     assert endpoints == set(range(5, int(current.clock_seconds - 5) // 5 * 5 + 1, 5))
     assert all(
-        value <= current.clock_seconds for value in source.received_seconds[:source.released]
+        value <= current.clock_seconds for value in source.received_seconds[: source.released]
     )
     assert not monitor.store.list_tasks(replay.id)
 
 
 def test_pause_discards_catchup_credit_and_does_not_bill_paused_wall_time(
-    monitor: Monitor, monkeypatch: pytest.MonkeyPatch,
+    monitor: Monitor,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     wall = 0.0
     monkeypatch.setattr(
-        monitoring_module, "time", SimpleNamespace(monotonic=lambda: wall),
+        monitoring_module,
+        "time",
+        SimpleNamespace(monotonic=lambda: wall),
     )
     replay = monitor.create("S1", 2026, "scripted", "pause-credit", pause_on_anomaly=True)
     monitor.control(replay.id, "speed", 30, "speed")
@@ -261,7 +313,8 @@ def test_pause_discards_catchup_credit_and_does_not_bill_paused_wall_time(
 
 
 def test_monitor_query_excludes_idle_history_but_keeps_clock_backlog(
-    monitor: Monitor, monkeypatch: pytest.MonkeyPatch,
+    monitor: Monitor,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     idle = monitor.create("S1", 2026, "scripted", "idle")
     playing = monitor.create("S1", 2026, "scripted", "playing")
@@ -269,11 +322,20 @@ def test_monitor_query_excludes_idle_history_but_keeps_clock_backlog(
     backlog = monitor.create("S1", 2026, "scripted", "backlog")
     monitor.store.save_replay(backlog.model_copy(update={"clock_seconds": 20}))
     completed = monitor.create("S1", 2026, "scripted", "completed")
-    monitor.store.save_replay(completed.model_copy(update={
-        "state": "COMPLETED", "clock_seconds": 365, "last_endpoint": 360,
-    }))
+    monitor.store.save_replay(
+        completed.model_copy(
+            update={
+                "state": "COMPLETED",
+                "clock_seconds": 365,
+                "last_endpoint": 360,
+            }
+        )
+    )
     candidates = monitor.store.list_monitor_replays(
-        SOURCE_VERSION, 5, 5, sorted(UNAVAILABLE_DISPATCH),
+        SOURCE_VERSION,
+        5,
+        5,
+        sorted(UNAVAILABLE_DISPATCH),
     )
     assert {row.id for row in candidates} == {playing.id, backlog.id}
     visited: list[str] = []
@@ -328,7 +390,8 @@ def test_missing_invalid_flags_wait_for_context_not_a_numerical_fault_label(
 
 
 def test_recovered_missing_only_hold_reports_no_pressure_trigger_and_can_continue(
-    monitor: Monitor, monkeypatch: pytest.MonkeyPatch,
+    monitor: Monitor,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(monitor.agents, "health", lambda: {"available": False})
     replay = monitor.create("S6", 2026, "live", "legacy-hold", pause_on_anomaly=True)
@@ -423,24 +486,29 @@ def test_ten_times_admits_on_pressure_context_then_freezes_until_review(monitor:
     assert any(event.type == "agent.review_requested" for event in activity)
     assert monitor.store.get_replay(current.id).clock_seconds == frozen[0]
     assert monitor.store.get_replay(current.id).state == "PAUSED"
-    fake_root = root.model_copy(update={"id": "new-root", "root_id": "new-root"})
-    context = monitor.agents._context(fake_root, basis, "plan")
-    assert context["compatible_tasks"] == []
-    assert context["result_schema"]["properties"]["steps"]["enum"] == [
-        ["quality", "diagnosis", "answer"]
-    ]
+    assert root.automatic
+    next_root = root.model_copy(update={"id": "next-root", "root_id": "next-root"})
+    assert monitor.agents._specialists(next_root, basis, reuse=True) == []
+    assert root.plan == ["quality", "diagnosis", "answer"]
+    assert all(call["phase"] != "plan" for call in monitor.store.list_model_calls(root.id))
     resumed = monitor.control(current.id, "play", None, "continue-after-review")
     assert resumed.state == "PLAYING"
     assert resumed.investigation_window_id is None
 
 
 def test_recorded_immediate_pause_policy_is_not_rewritten(monitor: Monitor) -> None:
-    replay = monitor.store.create_replay(ReplaySession(
-        id="legacy-policy-" + uuid.uuid4().hex,
-        tenant_id=monitor.store.tenant_id, site_id=monitor.store.site_id,
-        scenario="S7", source_version=SOURCE_VERSION, seed=2026,
-        mode="scripted", pause_on_anomaly=True,
-    ))
+    replay = monitor.store.create_replay(
+        ReplaySession(
+            id="legacy-policy-" + uuid.uuid4().hex,
+            tenant_id=monitor.store.tenant_id,
+            site_id=monitor.store.site_id,
+            scenario="S7",
+            source_version=SOURCE_VERSION,
+            seed=2026,
+            mode="scripted",
+            pause_on_anomaly=True,
+        )
+    )
     assert replay.investigation_context_seconds == 0
     for step in range(24):
         current = monitor.control(replay.id, "step", None, f"legacy-step-{step}")
@@ -453,12 +521,19 @@ def test_recorded_immediate_pause_policy_is_not_rewritten(monitor: Monitor) -> N
 def test_recorded_context_delay_does_not_restore_numerical_persistence_gate(
     monitor: Monitor,
 ) -> None:
-    replay = monitor.store.create_replay(ReplaySession(
-        id="persistence-policy-" + uuid.uuid4().hex,
-        tenant_id=monitor.store.tenant_id, site_id=monitor.store.site_id,
-        scenario="S7", source_version=SOURCE_VERSION, seed=2026,
-        mode="scripted", pause_on_anomaly=True, investigation_context_seconds=20,
-    ))
+    replay = monitor.store.create_replay(
+        ReplaySession(
+            id="persistence-policy-" + uuid.uuid4().hex,
+            tenant_id=monitor.store.tenant_id,
+            site_id=monitor.store.site_id,
+            scenario="S7",
+            source_version=SOURCE_VERSION,
+            seed=2026,
+            mode="scripted",
+            pause_on_anomaly=True,
+            investigation_context_seconds=20,
+        )
+    )
     for step in range(26):
         current = monitor.control(replay.id, "step", None, f"old-context-{step}")
         if current.investigation_window_id:
@@ -471,13 +546,20 @@ def test_recorded_context_delay_does_not_restore_numerical_persistence_gate(
 
 
 def test_recorded_inspection_delay_does_not_require_a_numerical_location(monitor: Monitor) -> None:
-    replay = monitor.store.create_replay(ReplaySession(
-        id="inspection-policy-" + uuid.uuid4().hex,
-        tenant_id=monitor.store.tenant_id, site_id=monitor.store.site_id,
-        scenario="S7", source_version=SOURCE_VERSION, seed=2026,
-        mode="scripted", pause_on_anomaly=True, investigation_context_seconds=30,
-        investigation_context_policy="inspection-context-v2",
-    ))
+    replay = monitor.store.create_replay(
+        ReplaySession(
+            id="inspection-policy-" + uuid.uuid4().hex,
+            tenant_id=monitor.store.tenant_id,
+            site_id=monitor.store.site_id,
+            scenario="S7",
+            source_version=SOURCE_VERSION,
+            seed=2026,
+            mode="scripted",
+            pause_on_anomaly=True,
+            investigation_context_seconds=30,
+            investigation_context_policy="inspection-context-v2",
+        )
+    )
     for step in range(30):
         current = monitor.control(replay.id, "step", None, f"inspection-step-{step}")
         if current.investigation_window_id:
@@ -570,7 +652,10 @@ def test_sensor_alert_workflow_never_admits_agents(
 
 @pytest.mark.parametrize("mismatched", [False, True])
 def test_recording_export_handles_multiple_scenarios_without_transplanting_evidence(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mismatched: bool,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    mismatched: bool,
 ) -> None:
     import json
     import runpy
@@ -579,39 +664,64 @@ def test_recording_export_handles_multiple_scenarios_without_transplanting_evide
     monkeypatch.setattr(AgentService, "_check_provider", lambda *args: None)
     manifests = tmp_path / "runs"
     with TestClient(create_app(settings, start_workers=False)) as client:
-        login = client.post("/api/login", json={
-            "username": "operator", "password": settings.operator_password,
-        })
+        login = client.post(
+            "/api/login",
+            json={
+                "username": "operator",
+                "password": settings.operator_password,
+            },
+        )
         headers = {"X-CSRF-Token": login.json()["csrf_token"]}
         for scenario in ("S2", "S6"):
-            original = client.post("/api/replays", headers=headers, json={
-                "scenario": scenario, "seed": 2026, "mode": "scripted",
-                "idempotency_key": "export-original-" + scenario,
-            }).json()
+            original = client.post(
+                "/api/replays",
+                headers=headers,
+                json={
+                    "scenario": scenario,
+                    "seed": 2026,
+                    "mode": "scripted",
+                    "idempotency_key": "export-original-" + scenario,
+                },
+            ).json()
             assert original["speed"] == 5
             response = client.post(
-                f"/api/replays/{original['id']}/investigate-here", headers=headers,
+                f"/api/replays/{original['id']}/investigate-here",
+                headers=headers,
                 json={"source_seconds": 100, "idempotency_key": "export-" + scenario},
             )
             assert response.status_code == 200, response.text
             prepared = response.json()
             task = client.app.state.store.claim_task(
-                "export-fixture", task_id=prepared["task"]["id"],
+                "export-fixture",
+                task_id=prepared["task"]["id"],
             )
-            client.app.state.store.save_task(task.model_copy(update={
-                "state": "FAILED", "error_code": "synthetic_export_fixture",
-                "error_message": "Deliberately failed synthetic recording fixture.",
-            }))
+            client.app.state.store.save_task(
+                task.model_copy(
+                    update={
+                        "state": "FAILED",
+                        "error_code": "synthetic_export_fixture",
+                        "error_message": "Deliberately failed synthetic recording fixture.",
+                    }
+                )
+            )
             destination = manifests / f"{scenario}-2026-100"
             destination.mkdir(parents=True)
-            (destination / "manifest.json").write_text(json.dumps({
-                "scenario": "S1" if mismatched and scenario == "S6" else scenario,
-                "seed": 2026, "state": "FAILED", "source_seconds": 100,
-                "tenant_id": settings.tenant_id,
-                "generation_id": task.generation_id, "root_id": task.id,
-                "snapshot_id": task.snapshot_id,
-                "dataset_sha256": dataset_hash(generate_scenario(scenario, 2026)),
-            }), encoding="utf-8")
+            (destination / "manifest.json").write_text(
+                json.dumps(
+                    {
+                        "scenario": "S1" if mismatched and scenario == "S6" else scenario,
+                        "seed": 2026,
+                        "state": "FAILED",
+                        "source_seconds": 100,
+                        "tenant_id": settings.tenant_id,
+                        "generation_id": task.generation_id,
+                        "root_id": task.id,
+                        "snapshot_id": task.snapshot_id,
+                        "dataset_sha256": dataset_hash(generate_scenario(scenario, 2026)),
+                    }
+                ),
+                encoding="utf-8",
+            )
     monkeypatch.setattr(Settings, "from_env", lambda: settings)
     monkeypatch.setattr(sys, "argv", ["prepare-agent-playback", "--runs", str(manifests)])
     tool = Path(__file__).parents[1] / "tools" / "prepare-agent-playback.py"
@@ -630,7 +740,9 @@ def test_recording_export_handles_multiple_scenarios_without_transplanting_evide
 
 
 def test_reviewed_abstention_keeps_its_handoff_when_recorded_and_exported(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     import json
     import runpy
@@ -641,7 +753,8 @@ def test_reviewed_abstention_keeps_its_handoff_when_recorded_and_exported(
             generated = super()._generate(*args, **kwargs)
             message = generated.generations[0].message
             if (
-                self.role == "operator_response" and isinstance(message.content, str)
+                self.role == "operator_response"
+                and isinstance(message.content, str)
                 and message.content
             ):
                 payload = json.loads(message.content)
@@ -652,30 +765,47 @@ def test_reviewed_abstention_keeps_its_handoff_when_recorded_and_exported(
 
     monkeypatch.setattr(AgentService, "_check_provider", lambda *args: None)
     with TestClient(create_app(settings, start_workers=False)) as client:
-        login = client.post("/api/login", json={
-            "username": "operator", "password": settings.operator_password,
-        })
+        login = client.post(
+            "/api/login",
+            json={
+                "username": "operator",
+                "password": settings.operator_password,
+            },
+        )
         headers = {"X-CSRF-Token": login.json()["csrf_token"]}
-        replay = client.post("/api/replays", headers=headers, json={
-            "scenario": "S3", "seed": 2026, "mode": "scripted",
-            "idempotency_key": "reviewed-abstention",
-        }).json()
+        replay = client.post(
+            "/api/replays",
+            headers=headers,
+            json={
+                "scenario": "S3",
+                "seed": 2026,
+                "mode": "scripted",
+                "idempotency_key": "reviewed-abstention",
+            },
+        ).json()
         for index in range(37):
             stepped = client.post(
-                f"/api/replays/{replay['id']}/control", headers=headers,
+                f"/api/replays/{replay['id']}/control",
+                headers=headers,
                 json={"action": "step", "idempotency_key": f"abstention-step-{index}"},
             )
             assert stepped.status_code == 200
-        prepared = client.post(f"/api/replays/{replay['id']}/questions", headers=headers, json={
-            "snapshot_id": stepped.json()["latest_window_id"], "mode": "scripted",
-            "question": "Assess possible leakage and instrument issues.",
-            "idempotency_key": "abstention-question",
-        })
+        prepared = client.post(
+            f"/api/replays/{replay['id']}/questions",
+            headers=headers,
+            json={
+                "snapshot_id": stepped.json()["latest_window_id"],
+                "mode": "scripted",
+                "question": "Assess possible leakage and instrument issues.",
+                "idempotency_key": "abstention-question",
+            },
+        )
         assert prepared.status_code == 200
         task_id = prepared.json()["id"]
         service = client.app.state.resources["service"]
-        monkeypatch.setattr(service, "model_factory", lambda role, _mode:
-                            AbstainingModel(role=role))
+        monkeypatch.setattr(
+            service, "model_factory", lambda role, _mode: AbstainingModel(role=role)
+        )
         for _ in range(10):
             service.run_once()
             task = client.app.state.store.get_task(task_id)
@@ -687,33 +817,58 @@ def test_reviewed_abstention_keeps_its_handoff_when_recorded_and_exported(
         assert live["casefile"]["state"] == "ABSTAINED"
         saved = client.get(f"/api/replays/{replay['id']}/recordings/{task_id}").json()
         assert saved["detail"]["casefile"] == live["casefile"]
-        save_library(settings.runtime_dir / "agent-playback.json", RecordingLibrary(recordings=[
-            Recording(
-                scenario="S3", seed=2026,
-                dataset_sha256=dataset_hash(generate_scenario("S3", 2026)),
-                pack=generate_scenario("S3", 2026, site_id=settings.site_id).pack,
-                snapshot=client.app.state.store.get_window(task.snapshot_id), task=task,
-                children=[
-                    child for child in client.app.state.store.list_tasks(replay["id"])
-                    if child.parent_id == task.id
-                ],
-                casefile=None,
+        save_library(
+            settings.runtime_dir / "agent-playback.json",
+            RecordingLibrary(
+                recordings=[
+                    Recording(
+                        scenario="S3",
+                        seed=2026,
+                        dataset_sha256=dataset_hash(generate_scenario("S3", 2026)),
+                        pack=generate_scenario("S3", 2026, site_id=settings.site_id).pack,
+                        snapshot=client.app.state.store.get_window(task.snapshot_id),
+                        task=task,
+                        children=[
+                            child
+                            for child in client.app.state.store.list_tasks(replay["id"])
+                            if child.parent_id == task.id
+                        ],
+                        casefile=None,
+                    ),
+                ]
             ),
-        ]))
+        )
         cached = client.get(f"/api/replays/{replay['id']}/recordings/{task_id}").json()
         assert cached["detail"]["casefile"] is None
         manifest_directory = tmp_path / "runs" / "S3-2026-180"
         manifest_directory.mkdir(parents=True)
-        (manifest_directory / "manifest.json").write_text(json.dumps({
-            "scenario": "S3", "seed": 2026, "state": task.state, "completed": True,
-            "source_seconds": 180, "tenant_id": settings.tenant_id,
-            "generation_id": replay["id"], "root_id": task.id, "snapshot_id": task.snapshot_id,
-            "dataset_sha256": dataset_hash(generate_scenario("S3", 2026)),
-        }), encoding="utf-8")
+        (manifest_directory / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "scenario": "S3",
+                    "seed": 2026,
+                    "state": task.state,
+                    "completed": True,
+                    "source_seconds": 180,
+                    "tenant_id": settings.tenant_id,
+                    "generation_id": replay["id"],
+                    "root_id": task.id,
+                    "snapshot_id": task.snapshot_id,
+                    "dataset_sha256": dataset_hash(generate_scenario("S3", 2026)),
+                }
+            ),
+            encoding="utf-8",
+        )
     monkeypatch.setattr(Settings, "from_env", lambda: settings)
-    monkeypatch.setattr(sys, "argv", [
-        "prepare-agent-playback", "--runs", str(manifest_directory.parent),
-    ])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "prepare-agent-playback",
+            "--runs",
+            str(manifest_directory.parent),
+        ],
+    )
     runpy.run_path(
         str(Path(__file__).parents[1] / "tools" / "prepare-agent-playback.py"),
         run_name="__main__",
@@ -726,7 +881,8 @@ def test_reviewed_abstention_keeps_its_handoff_when_recorded_and_exported(
 
 
 def test_playback_live_preparation_cannot_interleave_with_monitor_tick(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import threading
     from concurrent.futures import ThreadPoolExecutor
@@ -744,6 +900,7 @@ def test_playback_live_preparation_cannot_interleave_with_monitor_tick(
             monitor.tick()
 
     with ThreadPoolExecutor(max_workers=1) as executor:
+
         def guarded_snapshot(self, *args, **kwargs):
             if not futures:
                 futures.append(executor.submit(competing_tick, self))
@@ -753,16 +910,27 @@ def test_playback_live_preparation_cannot_interleave_with_monitor_tick(
 
         monkeypatch.setattr(Monitor, "_snapshot", guarded_snapshot)
         with TestClient(create_app(settings, start_workers=False)) as client:
-            login = client.post("/api/login", json={
-                "username": "operator", "password": settings.operator_password,
-            })
+            login = client.post(
+                "/api/login",
+                json={
+                    "username": "operator",
+                    "password": settings.operator_password,
+                },
+            )
             headers = {"X-CSRF-Token": login.json()["csrf_token"]}
-            original = client.post("/api/replays", headers=headers, json={
-                "scenario": "S7", "seed": 2026, "mode": "scripted",
-                "idempotency_key": "preparation-race-original",
-            }).json()
+            original = client.post(
+                "/api/replays",
+                headers=headers,
+                json={
+                    "scenario": "S7",
+                    "seed": 2026,
+                    "mode": "scripted",
+                    "idempotency_key": "preparation-race-original",
+                },
+            ).json()
             response = client.post(
-                f"/api/replays/{original['id']}/investigate-here", headers=headers,
+                f"/api/replays/{original['id']}/investigate-here",
+                headers=headers,
                 json={"source_seconds": 100, "idempotency_key": "preparation-race"},
             )
             assert response.status_code == 200, response.text
@@ -777,25 +945,42 @@ def test_playback_live_preparation_cannot_interleave_with_monitor_tick(
 
 @pytest.mark.parametrize("terminal", ["FAILED", "ABSTAINED"])
 def test_playback_live_override_preserves_recordings_and_retries_exact_window(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch, terminal: str,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    terminal: str,
 ) -> None:
     monkeypatch.setattr(AgentService, "_check_provider", lambda *args: None)
     app = create_app(settings, start_workers=False)
     with TestClient(app) as client:
         login = client.post(
-            "/api/login", json={"username": "operator", "password": settings.operator_password},
+            "/api/login",
+            json={"username": "operator", "password": settings.operator_password},
         )
         headers = {"X-CSRF-Token": login.json()["csrf_token"]}
-        original = client.post("/api/replays", headers=headers, json={
-            "scenario": "S7", "seed": 2026, "mode": "scripted",
-            "idempotency_key": "playback-original",
-        }).json()
+        original = client.post(
+            "/api/replays",
+            headers=headers,
+            json={
+                "scenario": "S7",
+                "seed": 2026,
+                "mode": "scripted",
+                "idempotency_key": "playback-original",
+            },
+        ).json()
         url = f"/api/replays/{original['id']}/investigate-here"
         payload = {"source_seconds": 100, "idempotency_key": "live-at-100"}
         assert client.post(url, json=payload).status_code == 403
-        assert client.post(url, headers=headers, json={
-            **payload, "source_seconds": 101,
-        }).status_code == 422
+        assert (
+            client.post(
+                url,
+                headers=headers,
+                json={
+                    **payload,
+                    "source_seconds": 101,
+                },
+            ).status_code
+            == 422
+        )
         response = client.post(url, headers=headers, json=payload)
         assert response.status_code == 200, response.text
         prepared = response.json()
@@ -815,9 +1000,17 @@ def test_playback_live_override_preserves_recordings_and_retries_exact_window(
         assert retried.status_code == 200
         assert retried.json()["task"]["id"] == task["id"]
         assert len(app.state.store.list_tasks(replay["id"])) == 1
-        assert client.post(url, headers=headers, json={
-            **payload, "source_seconds": 120,
-        }).status_code == 409
+        assert (
+            client.post(
+                url,
+                headers=headers,
+                json={
+                    **payload,
+                    "source_seconds": 120,
+                },
+            ).status_code
+            == 409
+        )
         assert app.state.store.get_replay(original["id"]).model_dump(mode="json") == original
         assert not app.state.store.list_tasks(original["id"])
         manifest_url = f"/api/replays/{original['id']}/recordings"
@@ -826,10 +1019,15 @@ def test_playback_live_override_preserves_recordings_and_retries_exact_window(
         assert manifest["recordings"] == []
         claimed = app.state.store.claim_task("timeline-test", task_id=task["id"])
         assert claimed is not None
-        app.state.store.save_task(claimed.model_copy(update={
-            "state": terminal, "error_code": "grounding_rejected",
-            "error_message": "Synthetic rejected report for recording-contract coverage.",
-        }))
+        app.state.store.save_task(
+            claimed.model_copy(
+                update={
+                    "state": terminal,
+                    "error_code": "grounding_rejected",
+                    "error_message": "Synthetic rejected report for recording-contract coverage.",
+                }
+            )
+        )
         rows = client.get(manifest_url).json()["recordings"]
         assert len(rows) == 1
         assert rows[0]["task_id"] == task["id"]
@@ -841,12 +1039,22 @@ def test_playback_live_override_preserves_recordings_and_retries_exact_window(
         assert saved.json()["detail"]["casefile"] is None
         trace_path = f"{manifest_url}/{task['id']}/trace"
         assert client.get(trace_path).json()["langfuse_url"] is None
-        monkeypatch.setattr(Telemetry, "trace_url", lambda _, value:
-                            f"http://localhost:3001/project/subsea-copilot/traces/{value}")
+        monkeypatch.setattr(
+            Telemetry,
+            "trace_url",
+            lambda _, value: f"http://localhost:3001/project/subsea-copilot/traces/{value}",
+        )
         monkeypatch.setattr(Telemetry, "verify_trace", lambda *_args, **_kwargs: True)
-        app.state.store.publish_event(replay["id"], "task.started", {
-            "trace_id": "a" * 32, "trace_layout": "investigation-v1",
-        }, task_id=task["id"], snapshot_id=task["snapshot_id"])
+        app.state.store.publish_event(
+            replay["id"],
+            "task.started",
+            {
+                "trace_id": "a" * 32,
+                "trace_layout": "investigation-v1",
+            },
+            task_id=task["id"],
+            snapshot_id=task["snapshot_id"],
+        )
         traced = client.get(trace_path)
         assert traced.status_code == 200
         assert traced.json()["task_id"] == task["id"]
@@ -854,57 +1062,100 @@ def test_playback_live_override_preserves_recordings_and_retries_exact_window(
         assert traced.json()["trace_id"] == "a" * 32
         assert traced.json()["stored_trace_visible"] is True
         archived_id = "archived-" + uuid.uuid4().hex
-        archived = app.state.store.get_task(task["id"]).model_copy(update={
-            "id": archived_id, "root_id": archived_id, "generation_id": "archived-generation",
-            "snapshot_id": "archived-snapshot", "tenant_id": "original-archive-tenant",
-        })
+        archived = app.state.store.get_task(task["id"]).model_copy(
+            update={
+                "id": archived_id,
+                "root_id": archived_id,
+                "generation_id": "archived-generation",
+                "snapshot_id": "archived-snapshot",
+                "tenant_id": "original-archive-tenant",
+            }
+        )
         source = generate_scenario("S7", 2026, site_id=settings.site_id)
-        archived_snapshot = WindowSnapshot.model_validate(snapshot).model_copy(update={
-            "id": archived.snapshot_id, "generation_id": archived.generation_id,
-        })
-        save_library(settings.runtime_dir / "agent-playback.json", RecordingLibrary(recordings=[
-            Recording(
-                scenario="S7", seed=2026, dataset_sha256=dataset_hash(source), pack=source.pack,
-                snapshot=archived_snapshot, task=archived, children=[], casefile=None,
-                trace_metadata=RecordedTrace(
-                    task_id=archived.id, snapshot_id=archived.snapshot_id,
-                    trace_id="b" * 32, trace_layout="investigation-v1",
-                ),
+        archived_snapshot = WindowSnapshot.model_validate(snapshot).model_copy(
+            update={
+                "id": archived.snapshot_id,
+                "generation_id": archived.generation_id,
+            }
+        )
+        save_library(
+            settings.runtime_dir / "agent-playback.json",
+            RecordingLibrary(
+                recordings=[
+                    Recording(
+                        scenario="S7",
+                        seed=2026,
+                        dataset_sha256=dataset_hash(source),
+                        pack=source.pack,
+                        snapshot=archived_snapshot,
+                        task=archived,
+                        children=[],
+                        casefile=None,
+                        trace_metadata=RecordedTrace(
+                            task_id=archived.id,
+                            snapshot_id=archived.snapshot_id,
+                            trace_id="b" * 32,
+                            trace_layout="investigation-v1",
+                        ),
+                    ),
+                ]
             ),
-        ]))
+        )
         archived_trace = client.get(f"{manifest_url}/{archived.id}/trace")
         assert archived_trace.status_code == 200
         assert archived_trace.json()["trace_id"] == "b" * 32
         assert archived_trace.json()["task_id"] == archived.id
         assert archived_trace.json()["snapshot_id"] == archived.snapshot_id
-        baseline = client.post("/api/replays", headers=headers, json={
-            "scenario": "S7", "seed": 2026, "mode": "scripted", "workflow": "sensor_alerts",
-            "idempotency_key": "sensor-only-with-compatible-recordings",
-        }).json()
+        baseline = client.post(
+            "/api/replays",
+            headers=headers,
+            json={
+                "scenario": "S7",
+                "seed": 2026,
+                "mode": "scripted",
+                "workflow": "sensor_alerts",
+                "idempotency_key": "sensor-only-with-compatible-recordings",
+            },
+        ).json()
         baseline_url = f"/api/replays/{baseline['id']}"
         assert client.get(f"{baseline_url}/recordings").json()["recordings"] == []
         for recorded_id in (task["id"], archived.id):
             assert client.get(f"{baseline_url}/recordings/{recorded_id}").status_code == 404
-            assert client.get(
-                f"{baseline_url}/recordings/{recorded_id}/trace",
-            ).status_code == 404
+            assert (
+                client.get(
+                    f"{baseline_url}/recordings/{recorded_id}/trace",
+                ).status_code
+                == 404
+            )
         before_ids = {row["id"] for row in client.get("/api/replays").json()["replays"]}
-        rejected = client.post(f"{baseline_url}/investigate-here", headers=headers, json={
-            "source_seconds": 100, "idempotency_key": "sensor-only-cannot-run-agents",
-        })
+        rejected = client.post(
+            f"{baseline_url}/investigate-here",
+            headers=headers,
+            json={
+                "source_seconds": 100,
+                "idempotency_key": "sensor-only-cannot-run-agents",
+            },
+        )
         assert rejected.status_code == 409
         assert "Agent-assisted" in rejected.json()["detail"]
         assert {row["id"] for row in client.get("/api/replays").json()["replays"]} == before_ids
         assert not app.state.store.list_tasks(baseline["id"])
         assert app.state.store.get_replay(baseline["id"]).model_dump(mode="json") == baseline
-        other = client.post("/api/replays", headers=headers, json={
-            "scenario": "S7", "seed": 2027, "mode": "scripted",
-            "idempotency_key": "unrelated-timeline",
-        }).json()
+        other = client.post(
+            "/api/replays",
+            headers=headers,
+            json={
+                "scenario": "S7",
+                "seed": 2027,
+                "mode": "scripted",
+                "idempotency_key": "unrelated-timeline",
+            },
+        ).json()
         assert client.get(f"/api/replays/{other['id']}/recordings").json()["recordings"] == []
-        assert client.get(
-            f"/api/replays/{other['id']}/recordings/{archived.id}/trace"
-        ).status_code == 404
+        assert (
+            client.get(f"/api/replays/{other['id']}/recordings/{archived.id}/trace").status_code
+            == 404
+        )
         assert len(app.state.store.list_tasks(replay["id"])) == 1
         client.cookies.clear()
         assert client.get(f"{manifest_url}/{archived.id}/trace").status_code == 401
@@ -914,19 +1165,30 @@ def test_timeline_map_uses_received_measurements_without_advancing_or_writing(
     settings: Settings,
 ) -> None:
     with TestClient(create_app(settings, start_workers=False)) as client:
-        login = client.post("/api/login", json={
-            "username": "operator", "password": settings.operator_password,
-        })
+        login = client.post(
+            "/api/login",
+            json={
+                "username": "operator",
+                "password": settings.operator_password,
+            },
+        )
         headers = {"X-CSRF-Token": login.json()["csrf_token"]}
-        original = client.post("/api/replays", headers=headers, json={
-            "scenario": "S7", "seed": 2026, "mode": "live",
-            "idempotency_key": "readonly-timeline",
-        }).json()
+        original = client.post(
+            "/api/replays",
+            headers=headers,
+            json={
+                "scenario": "S7",
+                "seed": 2026,
+                "mode": "live",
+                "idempotency_key": "readonly-timeline",
+            },
+        ).json()
         endpoint = f"/api/replays/{original['id']}/timeline-window"
         assert client.get(endpoint, params={"source_seconds": 0}).json() == {
             "snapshot": None,
             "warning": monitoring_warning(
-                None, workflow=original["workflow"],
+                None,
+                workflow=original["workflow"],
             ).model_dump(mode="json"),
         }
         assert client.get(endpoint, params={"source_seconds": 101}).status_code == 422
@@ -936,21 +1198,30 @@ def test_timeline_map_uses_received_measurements_without_advancing_or_writing(
         replay = client.app.state.store.get_replay(original["id"])
         source = client.app.state.resources["monitor"]._source(replay)
         received = [
-            row for row, arrival in zip(
-                source.dataset.records, source.received_seconds, strict=True,
-            ) if arrival <= snapshot["clock_seconds"]
+            row
+            for row, arrival in zip(
+                source.dataset.records,
+                source.received_seconds,
+                strict=True,
+            )
+            if arrival <= snapshot["clock_seconds"]
         ]
         expected = analyze_window(
-            source.dataset.pack, source.baseline,
+            source.dataset.pack,
+            source.baseline,
             normalize_records(received, source.dataset.pack),
-            generation_id=replay.id, end_seconds=120,
-            clock_seconds=snapshot["clock_seconds"], epoch=replay.epoch,
-            tenant_id=replay.tenant_id, screening_only=True,
+            generation_id=replay.id,
+            end_seconds=120,
+            clock_seconds=snapshot["clock_seconds"],
+            epoch=replay.epoch,
+            tenant_id=replay.tenant_id,
+            screening_only=True,
         )
         assert snapshot["input_hash"] == expected.input_hash
         assert snapshot["quality"] == expected.quality.model_dump(mode="json")
         assert response.json()["warning"] == monitoring_warning(
-            expected, workflow=replay.workflow,
+            expected,
+            workflow=replay.workflow,
         ).model_dump(mode="json")
         for selected in (120, 60, 120):
             payload = client.get(endpoint, params={"source_seconds": selected}).json()
@@ -971,9 +1242,13 @@ def test_timeline_map_uses_received_measurements_without_advancing_or_writing(
         original_readings = client.get(sensor_uri).json()
         # A fresh app has no display cache, as after restart or frame eviction.
         with TestClient(create_app(settings, start_workers=False)) as restored:
-            restored.post("/api/login", json={
-                "username": "operator", "password": settings.operator_password,
-            })
+            restored.post(
+                "/api/login",
+                json={
+                    "username": "operator",
+                    "password": settings.operator_password,
+                },
+            )
             assert restored.get(sensor_uri).status_code == 404
             scope = {"generation_id": replay.id, "source_seconds": 120}
             restored_readings = restored.get(sensor_uri, params=scope)
@@ -982,18 +1257,44 @@ def test_timeline_map_uses_received_measurements_without_advancing_or_writing(
             rebuilt = restored.get(f"/api/windows/{snapshot['id']}", params=scope)
             assert rebuilt.status_code == 200
             assert rebuilt.json()["input_hash"] == snapshot["input_hash"]
-            assert restored.get(sensor_uri, params={
-                **scope, "source_seconds": 125,
-            }).status_code == 409
-            assert restored.get(sensor_uri, params={
-                **scope, "source_seconds": 0,
-            }).status_code == 409
-            assert restored.get(sensor_uri, params={
-                "generation_id": replay.id,
-            }).status_code == 422
-            assert restored.get(sensor_uri, params={
-                "source_seconds": 120,
-            }).status_code == 422
+            assert (
+                restored.get(
+                    sensor_uri,
+                    params={
+                        **scope,
+                        "source_seconds": 125,
+                    },
+                ).status_code
+                == 409
+            )
+            assert (
+                restored.get(
+                    sensor_uri,
+                    params={
+                        **scope,
+                        "source_seconds": 0,
+                    },
+                ).status_code
+                == 409
+            )
+            assert (
+                restored.get(
+                    sensor_uri,
+                    params={
+                        "generation_id": replay.id,
+                    },
+                ).status_code
+                == 422
+            )
+            assert (
+                restored.get(
+                    sensor_uri,
+                    params={
+                        "source_seconds": 120,
+                    },
+                ).status_code
+                == 422
+            )
         store = client.app.state.store
         assert store.get_replay(replay.id).model_dump(mode="json") == original
         assert store.list_tasks(replay.id) == []
@@ -1206,15 +1507,27 @@ def test_archived_replay_is_never_reinterpreted_as_pressure(monitor: Monitor, ol
     assert current.source_version == "pressure-v3"
     assert current.latest_window_id
     snapshot = monitor.store.get_window(current.latest_window_id)
+    archived = monitor.store.create_replay(
+        current.model_copy(
+            update={
+                "id": old_version + "-" + current.id,
+                "source_version": old_version,
+                "state": "PLAYING",
+                "latest_window_id": None,
+            }
+        )
+    )
+    archived_snapshot = monitor.store.save_window(
+        snapshot.model_copy(update={"id": "archived-" + snapshot.id, "generation_id": archived.id})
+    )
     archived = monitor.store.save_replay(
-        current.model_copy(update={"source_version": old_version, "state": "PLAYING"}),
-        expected_version=current.version,
+        archived.model_copy(update={"latest_window_id": archived_snapshot.id})
     )
     with pytest.raises(Conflict, match="Archived replay"):
         monitor.control(archived.id, "step", None, "forbidden-step")
     monitor.tick()
     assert monitor.store.get_replay(archived.id).clock_seconds == archived.clock_seconds
-    assert monitor.store.get_window(snapshot.id) == snapshot
+    assert monitor.store.get_window(archived_snapshot.id) == archived_snapshot
 
 
 def test_idle_history_does_not_rehydrate_all_sensor_streams(
@@ -1380,9 +1693,7 @@ def test_api_provider_error_is_explicit_and_controls_remain_available(
         trace = client.get(f"/api/tasks/{task_id}/trace").json()
         assert trace["stored_trace_visible"] is True
         assert checked == [trace["trace_id"]]
-        assert trace["langfuse_url"].endswith(
-            f"/project/subsea-copilot/traces/{trace['trace_id']}"
-        )
+        assert trace["langfuse_url"].endswith(f"/project/subsea-copilot/traces/{trace['trace_id']}")
         assert trace["content_capture"] == trace["observability"]["content_capture"]
         handoff = client.get(f"/api/tasks/{task_id}/casefile")
         assert handoff.status_code == 200

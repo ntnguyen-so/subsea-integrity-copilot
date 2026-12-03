@@ -7,7 +7,6 @@
  */
 import { box, bounds, button, element, friendly, node, svg, text, time } from "./dom";
 import { renderCharts, sharedPressureRange } from "./charts";
-import { renderSensorInspection, type InspectionReadings } from "./sensor_inspection";
 import { renderCasefile, renderWorkflowComparison } from "./casefile";
 import { agentName, renderAgentWork, renderIdleAgentWork } from "./agentwork";
 import { renderEvaluation, type EvaluationReport } from "./evaluation";
@@ -31,7 +30,6 @@ let selectedWindow: WindowSnapshot | null = null;
 let followCurrent = true;
 let selectedSensorId: string | null = null;
 let selectedEpisodeId: string | null = null;
-let selectedEvidenceId: string | null = null;
 let selectedTaskId: string | null = null;
 let taskDetail: TaskDetail | null = null;
 let taskRead: { id: string; generation: number; token: number } | null = null;
@@ -45,12 +43,6 @@ let sensorLoadingKey: string | null = null;
 let sensorLoadedKey: string | null = null;
 let displayedSensorId: string | null = null;
 let sensorReadError: string | null = null;
-let inspectionPipeline = "", inspectionPrimaryId: string | null = null;
-let inspectionPeerId: string | null = null, inspectionPeerKey: string | null = null;
-let inspectionPeer: InspectionReadings | null = null, inspectionPeerLoading = false;
-let inspectionPeerError: string | null = null, inspectionPeerToken = 0;
-let inspectionReport: TaskDetail | null = null, inspectionReportKey: string | null = null;
-let inspectionReportError: string | null = null;
 let source: EventSource | null = null;
 let cursor = 0, generationToken = 0, sensorToken = 0, windowToken = 0, taskToken = 0;
 let projectionWork: Promise<void> | null = null;
@@ -240,7 +232,7 @@ function updateControls(): void {
   controlButton("investigate-live-here").disabled = sensorAlertsOnly() || !allowed || playback.loading
     || selectedTime < 60 || Boolean(selectedRunning);
   controlButton("investigate-live-here").textContent = `Run agents at +${selectedTime}s`;
-  controlButton("investigation-mode").disabled = sensorAlertsOnly() || !allowed || !replay || playback.loading;
+  controlButton("investigation-mode").disabled = !allowed || !replay || playback.loading;
   const recordingAllowed = select("workflow").value === "agent_assisted";
   controlButton("load-recording").hidden = !recordingAllowed;
   controlButton("load-recording").disabled = !allowed || !recordingAllowed;
@@ -283,20 +275,6 @@ function loadMaintenance(): void {
   } else {
     void maintenance.load(projection.replay.id, Math.floor(timelineSeconds()));
   }
-}
-function openSensorInspection(): boolean {
-  if (!pinVisibleWindow()) { notify("No completed window to inspect.", true); return false; }
-  box("comparison-panel").hidden = true;
-  box("panel-evidence").hidden = false;
-  switchTab("live");
-  const sensor = projection?.pack.sensors.find(item => item.id === selectedSensorId && item.channels.includes("pressure"))
-    || projection?.pack.sensors.find(item => item.channels.includes("pressure"));
-  if (sensor && sensor.id !== selectedSensorId) selectSensor(sensor.id);
-  else if (sensor) void loadSensor();
-  renderInspectionWorkspace();
-  box("sensor-inspection-title").focus();
-  box("sensor-inspection-title").scrollIntoView({ block: "nearest" });
-  return true;
 }
 async function loadEvaluation(): Promise<void> {
   if (evaluationLoading) return;
@@ -430,14 +408,19 @@ function moveTime(direction: -1 | 1): void {
 }
 function renderInvestigationTime(): void {
   const seconds = timelineSeconds(), slider = input("investigation-time");
-  slider.disabled = sensorAlertsOnly() || !projection || commandBusy || playback.loading;
+  const sensorOnly = sensorAlertsOnly();
+  slider.disabled = !projection || commandBusy || playback.loading;
+  slider.max = String(projection?.replay.duration_seconds || 360);
   slider.value = String(seconds);
   text("investigation-time-label", `+${seconds}s`);
   const toggle = controlButton("investigation-mode");
-  toggle.setAttribute("aria-checked", String(!playback.enabled));
-  toggle.textContent = playback.enabled
-    ? "Recorded results · switch to live" : "Live investigation · switch to recorded";
-  text("investigation-time-basis", playback.enabled ? playback.description
+  toggle.setAttribute("aria-checked", String(sensorOnly ? liveSelection === null : !playback.enabled));
+  toggle.textContent = sensorOnly
+    ? liveSelection === null ? "Live monitoring · switch to timeline" : "Timeline measurements · follow live monitoring"
+    : playback.enabled ? "Recorded results · switch to live" : "Live investigation · switch to recorded";
+  text("investigation-time-basis", sensorOnly
+    ? `Measurement window endpoint +${seconds}s. Select the same endpoint in agent-assisted playback to compare identical sensor data. Timeline browsing does not run agents.`
+    : playback.enabled ? playback.description
     : `Selected +${seconds}s. Run fresh agents for this fixed window; switching back to recorded results does not cancel live work.`);
   const points = [...new Set(playback.checkpoints().map(row => row.source_seconds))];
   const key = points.join(",");
@@ -448,7 +431,13 @@ function renderInvestigationTime(): void {
   }
 }
 async function switchInvestigationMode(): Promise<void> {
-  if (sensorAlertsOnly() || !projection || !currentReplayId || commandBusy) return;
+  if (!projection || !currentReplayId || commandBusy) return;
+  if (sensorAlertsOnly()) {
+    liveSelection = liveSelection === null ? confirmedEndpoint() : null;
+    sourceHistory = false;
+    renderProjection();
+    return;
+  }
   if (playback.enabled) {
     recordedAnchor = { id: currentReplayId, seconds: playback.seconds, speed: playback.speed };
     liveSelection = timelineSeconds();
@@ -479,7 +468,7 @@ async function chooseReplay(id: string, recorded = true, preserveTimeline = fals
   displayedSensorId = null;
   comparisonSensorIds.clear(); comparisonToken++;
   selectedSensorId = null; selectedEpisodeId = null;
-  selectedEvidenceId = null; selectedTaskId = null; taskDetail = null;
+  selectedTaskId = null; taskDetail = null;
   cursor = 0; cursorInitialized = false; events = []; seenEvents = new Set();
   projectionDirty = true;
   setConnection("Loading coherent projection");
@@ -496,12 +485,7 @@ function resetView(): void {
   automaticDetail = null; automaticReadKey = null; automaticReadError = null;
   delete box("automatic-progress").dataset.renderKey; delete box("automatic-progress").dataset.task;
   box("agent-findings").replaceChildren();
-  sensorReadError = null; inspectionPipeline = ""; inspectionPrimaryId = null;
-  inspectionPeerToken++; inspectionPeerId = null; inspectionPeerKey = null;
-  inspectionPeer = null; inspectionPeerLoading = false; inspectionPeerError = null;
-  inspectionReport = null; inspectionReportKey = null; inspectionReportError = null;
-  element("source-audit", HTMLDetailsElement).open = false;
-  renderInspectionWorkspace();
+  sensorReadError = null;
   element("investigation-technical", HTMLDetailsElement).open = false;
   renderMonitoringWarning();
   text("source-clock", "Not reported"); box("source-clock").title = "No received telemetry";
@@ -523,8 +507,6 @@ function resetView(): void {
   text("event-summary", "Waiting for backend assessment.");
   text("location-summary", ""); text("sensor-title", "Select a sensor"); text("sensor-meta", "No sensor selected");
   box("channel-charts").replaceChildren(node("p", "No observations loaded.", "empty"));
-  box("evidence-detail").replaceChildren(node("p", "No evidence selected."));
-  box("evidence-chips").replaceChildren(); box("raw-table").replaceChildren();
   box("task-tree").replaceChildren(); box("task-detail").replaceChildren();
   text("answer-preview", "No accepted answer loaded.");
   const map = document.getElementById("topology");
@@ -669,13 +651,10 @@ function renderProjection(): void {
   playback.load(projection);
   if (activeTab === "maintenance") loadMaintenance();
   const sensorOnly = sensorAlertsOnly();
-  document.querySelector<HTMLElement>(".investigation-time-control")!.hidden = sensorOnly;
+  document.querySelector<HTMLElement>(".investigation-time-control")!.hidden = false;
   document.querySelector<HTMLElement>(".agent-status-panel")!.hidden = sensorOnly;
   box("review-agent-findings").hidden = sensorOnly;
   box("location-summary").hidden = sensorOnly;
-  text("inspection-mode-label", sensorOnly ? "READINGS FIRST / SENSOR ALERTS ONLY" : "READINGS FIRST / AGENT FINDINGS ALONGSIDE");
-  text("inspection-intro", `Choose a sensor and measurement window, compare its pressure with another instrument${sensorOnly
-    ? "." : ", then check the agent's explanation against those readings."} Orange alerts identify unusual readings, not their cause. Missing data is unknown, never zero.`);
   document.querySelector<HTMLElement>(".live-grid")!.hidden = false;
   syncTimelineWindow();
   text("inference-mode", "EVIDENCE → ENGINEER REVIEW");
@@ -690,7 +669,7 @@ function renderProjection(): void {
   text("simulation-policy", playback.enabled
     ? playback.description
     : replay.workflow === "sensor_alerts"
-    ? "Pressure monitoring only; no agents are launched."
+    ? `Pressure monitoring only; no agents are launched. Time shows the measurement window endpoint. Underlying source: +${replay.clock_seconds.toFixed(1)}s; late-arrival allowance: ${pack.lateness_seconds}s.`
     : replay.pending_pressure_alert_seconds != null && !replay.investigation_window_id
       ? `Pressure anomaly detected. Collecting up to ${replay.investigation_context_seconds ?? 0} additional source seconds to assess persistence before pausing for agents.`
       : replay.pause_on_anomaly && (replay.investigation_context_seconds ?? 0) > 0
@@ -710,7 +689,7 @@ function renderProjection(): void {
   const stepSeconds = navigationSpeed();
   controlButton("step-back").textContent = `Back ${stepSeconds}s`;
   controlButton("step").textContent = `Forward ${stepSeconds}s`;
-  renderMonitoringWarning(); renderBasis(); renderMap(); renderSensorList(); renderAutomaticInvestigation(); syncComparisonWindow(); renderEvidenceChips(); renderTasks(); renderAnswer();
+  renderMonitoringWarning(); renderBasis(); renderMap(); renderSensorList(); renderAutomaticInvestigation(); syncComparisonWindow(); renderTasks(); renderAnswer();
   playback.dataChanged(); renderClocks(); updateControls();
   if (replay.error) notify(`Replay ${replay.state}: ${replay.error}`, true);
 }
@@ -742,7 +721,6 @@ function syncTimelineWindow(): void {
     ? `Loading received measurements at +${seconds}s. Previous readings withheld.`
     : "Select a source time to view received sensor measurements.", "empty"));
   delete box("channel-charts").dataset.snapshot;
-  box("raw-table").replaceChildren();
   text("trend-basis", seconds ? `Loading measurements at +${seconds}s` : "No completed measurement window at +0s");
   void request<{ snapshot: WindowSnapshot | null; warning: Projection["warning"] }>(
     `/api/replays/${enc(replayId)}/timeline-window?source_seconds=${seconds}`,
@@ -755,7 +733,7 @@ function syncTimelineWindow(): void {
     }
     selectedWindow = data.snapshot;
     timelineWarning = data.warning;
-    renderBasis(); renderMap(); renderSensorList(); renderEvidenceChips();
+    renderBasis(); renderMap(); renderSensorList();
     void loadSensor();
   }).catch(error => {
     if (token !== timelineWindowToken) return;
@@ -769,19 +747,22 @@ function syncTimelineWindow(): void {
     playback.dataChanged(); renderMonitoringWarning(); renderClocks(); updateControls();
   });
 }
-// Three distinct clocks: server-confirmed simulated source, local recorded navigation,
-// and real server/projection age. Only execution_metrics extrapolates live elapsed work.
+// Window endpoints exclude the source clock's late-arrival allowance.
+// Only execution_metrics extrapolates live elapsed work.
 function renderClocks(): void {
   if (!projection || !projectionReceivedAt) return;
   const { replay, pack } = projection;
   const age = Math.max(0, Date.now() - projectionReceivedAt);
   const current = navigator.onLine && connectionState.startsWith("Connected") && (replay.state !== "PLAYING" || age <= 15000) && projection.health.monitor === "running";
-  const seconds = playback.enabled ? playback.seconds : liveSelection ?? replay.clock_seconds;
+  const sensorOnly = sensorAlertsOnly();
+  const seconds = playback.enabled ? playback.seconds
+    : liveSelection ?? (sensorOnly ? confirmedEndpoint() : replay.clock_seconds);
+  text("source-clock-label", sensorOnly ? "MEASUREMENT WINDOW END / UTC" : "SIMULATED TIME / UTC");
   const sourceTime = new Date(Date.parse(replay.epoch) + seconds * 1000).toISOString();
   text("source-clock", playback.enabled
     ? `${time(sourceTime)} · +${seconds.toFixed(1)}s · RECORDED ${playback.playing ? "PLAYING" : "PAUSED"} · ${playback.speed}×`
     : liveSelection !== null
-      ? `${time(sourceTime)} · +${seconds.toFixed(1)}s · LIVE SELECTION`
+      ? `${time(sourceTime)} · +${seconds.toFixed(1)}s · ${sensorOnly ? "TIMELINE MEASUREMENTS" : "LIVE SELECTION"}`
       : `${time(sourceTime)} · +${seconds.toFixed(1)}s · ${friendly(replay.state)} · target ${replay.speed}×`);
   box("source-clock").dataset.seconds = String(seconds);
   box("source-clock").dataset.confirmedSeconds = String(replay.clock_seconds);
@@ -790,8 +771,8 @@ function renderClocks(): void {
       ? "Waiting for measurements, pressure trends and saved investigation evidence to finish loading. Playback resumes when ready; loading time is not fast-forwarded."
       : "Load-aware recorded playback. Selected speed is the maximum pace; every measurement window loads before advancing. No new model calls."
     : liveSelection !== null
-      ? `Selected fixed investigation endpoint. Underlying source last confirmed at +${replay.clock_seconds}s; selecting a time does not create telemetry or launch agents.`
-      : `${current ? "Server-confirmed source time" : "NOT CURRENT; last confirmed source time"} · ${pack.sample_seconds}s samples / ${pack.hop_seconds}s window hop. No browser-generated telemetry. Processing load can slow the target pace; agent execution stays real time.`;
+      ? `Selected measurement-window endpoint. Underlying source last confirmed at +${replay.clock_seconds}s; selecting a time does not create telemetry or launch agents.`
+      : `${current ? "Server-confirmed" : "NOT CURRENT; last confirmed"} ${sensorOnly ? `measurement window ending +${seconds}s; underlying source +${replay.clock_seconds}s, ${pack.lateness_seconds}s late-arrival allowance` : "source time"} · ${pack.sample_seconds}s samples / ${pack.hop_seconds}s window hop. No browser-generated telemetry. Processing load can slow the target pace; agent execution stays real time.`;
 }
 function renderMonitoringWarning(): void {
   const banner = box("monitoring-warning");
@@ -834,7 +815,7 @@ function renderBasis(): void {
   const held = Boolean(projection?.replay.investigation_window_id);
   box("evidence-selection").hidden = activeTab === "maintenance" || activeTab === "live"
     && (playback.enabled || liveSelection !== null)
-    && box("panel-evidence").hidden && box("comparison-panel").hidden;
+    && box("comparison-panel").hidden;
   box("evidence-selection").dataset.following = String(followCurrent);
   box("evidence-selection").dataset.updating = String(Boolean(newer));
   box("evidence-selection").dataset.snapshotId = window?.id || "";
@@ -849,7 +830,6 @@ function renderBasis(): void {
     text("trend-basis", `${followCurrent ? "LIVE TREND" : "PINNED TREND"} · window ending ${time(window.window_end)}`);
   }
   updateControls();
-  renderInspectionWorkspace();
 }
 function pinVisibleWindow(): boolean {
   if (!selectedWindow) return false;
@@ -866,7 +846,7 @@ async function chooseWindow(id: string): Promise<void> {
   };
   if (!id) {
     windowToken++;
-    followCurrent = true; selectedEvidenceId = null;
+    followCurrent = true;
     selectedWindow ||= projection?.latest_window || null;
     clearDifferentTask(projection?.latest_window?.id);
     renderProjection(); renderWindowHistory();
@@ -879,7 +859,7 @@ async function chooseWindow(id: string): Promise<void> {
     const window = windows.find(item => item.id === id) || await request<WindowSnapshot>(`/api/windows/${enc(id)}`);
     if (token !== windowToken || generation !== generationToken) return;
     if (window.generation_id !== currentReplayId) throw new Error("Selected window is outside this replay generation.");
-    selectedWindow = window; selectedEvidenceId = null;
+    selectedWindow = window;
     clearDifferentTask(window.id);
     renderProjection(); renderWindowHistory();
     if (selectedSensorId) void loadSensor();
@@ -955,7 +935,6 @@ function renderMap(): void {
     text("network-scale", `${(pack.segments.reduce((sum, segment) => sum + segment.length_m, 0) / 1000).toFixed(1)} km · ${pack.segments.length} segments · ${pack.sensors.length} instruments · ${flags} flagged in the inspected window. Compare timing and shared gateways; choose a branch for station labels.`);
   }
   map.dataset.snapshot = window?.id || "";
-  const evidence = selectedEvidenceId && window ? window.evidence[selectedEvidenceId] : null;
   // Fit the visible pack/focused branch with one aspect-preserving scale and flip
   // Cartesian y. This display transformation does not change physical evidence.
   const points = segments.flatMap(segment => segment.points);
@@ -1007,7 +986,7 @@ function renderMap(): void {
     }
     const flags = sensorFlags(window, sensor.id);
     const { missing, support } = flags;
-    const selected = selectedSensorId === sensor.id || evidence?.sensor_id === sensor.id;
+    const selected = selectedSensorId === sensor.id;
     const health = !flags.assessed ? "Not assessed" : `${missing ? "Missing value: absent or excluded readings" : "Usable coverage"}${flags.anomaly ? "; pressure anomaly" : ""}`;
     const issues = labels?.sensor_issues.filter(item => item.sensor_id === sensor.id) || [];
     const group = sensorSymbol(position, { anomaly: flags.anomaly, missing, selected, unknown: !flags.assessed,
@@ -1167,7 +1146,7 @@ function refreshHeaderTrace(task: AgentTask | null, recordedReplayId?: string): 
 }
 function renderAutomaticInvestigation(): void {
   if (!projection) return;
-  if (liveSelection !== null && !playback.enabled && !automaticRoot()) {
+  if (!sensorAlertsOnly() && liveSelection !== null && !playback.enabled && !automaticRoot()) {
     refreshHeaderTrace(null);
     text("automatic-state", `LIVE · no investigation at +${liveSelection}s`);
     delete box("automatic-state").dataset.task;
@@ -1266,7 +1245,6 @@ async function compareSensors(): Promise<void> {
   if (!projection || !selectedWindow || !pinVisibleWindow()) return;
   const window = selectedWindow, generation = generationToken;
   comparisonWindowId = window.id;
-  box("panel-evidence").hidden = true;
   box("comparison-panel").hidden = false;
   switchTab("live");
   box("comparison-title").focus();
@@ -1321,9 +1299,8 @@ function selectSensor(id: string): void {
   if (mapSegment && sensor && sensor.segment_id !== mapSegment) {
     mapSegment = sensor.segment_id; select("map-focus").value = mapSegment;
   }
-  selectedSensorId = id; selectedEvidenceId = null;
-  text("evidence-detail", `${id} · choose an optional calculation reference below to inspect its source.`);
-  renderMap(); renderSensorList(); renderEvidenceChips(); void loadSensor(); renderInspectionWorkspace();
+  selectedSensorId = id;
+  renderMap(); renderSensorList(); void loadSensor();
 }
 function sensorReadPath(window: WindowSnapshot, sensorId: string): string {
   const uri = `/api/windows/${enc(window.id)}/sensors/${enc(sensorId)}`;
@@ -1343,13 +1320,12 @@ async function loadSensor(): Promise<void> {
       observations = []; sensorLoadedKey = null;
       box("channel-charts").replaceChildren(node("p", "Loading actual canonical observations…", "empty"));
       delete box("channel-charts").dataset.snapshot;
-      box("raw-table").replaceChildren(node("p", "Loading source records…", "empty"));
       text("trend-basis", `Loading received measurements · ${bounds(window.window_start, window.window_end)}`);
     }
     return;
   }
   if (live && sensorLoadingKey && displayedSensorId === id) return;
-  if (key === sensorLoadedKey) { renderBasis(); renderRawTable(); return; }
+  if (key === sensorLoadedKey) { renderBasis(); return; }
   sensorLoadingKey = key;
   sensorReadError = null;
   const token = ++sensorToken, generation = generationToken;
@@ -1362,10 +1338,8 @@ async function loadSensor(): Promise<void> {
     text("trend-basis", `Loading received measurements · ${bounds(window.window_start, window.window_end)}`);
     box("channel-charts").replaceChildren(node("p", "Loading actual canonical observations…", "empty"));
     delete box("channel-charts").dataset.snapshot;
-    box("raw-table").replaceChildren(node("p", "Loading source records…", "empty"));
   }
   box("channel-charts").setAttribute("aria-busy", "true");
-  renderInspectionWorkspace();
   try {
     const data = await request<{ sensor: Sensor; observations: CanonicalObservation[] }>(sensorReadPath(window, id));
     const adoptLiveWindow = live && followCurrent;
@@ -1377,7 +1351,6 @@ async function loadSensor(): Promise<void> {
     sensorLoadedKey = key;
     renderCharts(box("channel-charts"), data.sensor, observations, window, projection.pack.sample_seconds);
     box("channel-charts").dataset.snapshot = window.id;
-    renderRawTable();
     committed = true;
     if (adoptLiveWindow) { renderProjection(); renderWindowHistory(); } else renderBasis();
   } catch (error) {
@@ -1388,8 +1361,6 @@ async function loadSensor(): Promise<void> {
       sensorReadError = errorMessage(error);
       box("channel-charts").replaceChildren(node("p", "Observation API unavailable; no measurements substituted.", "empty"));
       delete box("channel-charts").dataset.snapshot;
-      box("raw-table").replaceChildren(node("p", errorMessage(error), "empty"));
-      renderInspectionWorkspace();
     }
   } finally {
     if (token === sensorToken) {
@@ -1400,200 +1371,6 @@ async function loadSensor(): Promise<void> {
       playback.dataChanged(); renderClocks(); updateControls();
     }
   }
-}
-function renderInspectionWorkspace(): void {
-  const inspecting = activeTab === "live" && !box("panel-evidence").hidden;
-  const pack = projection?.pack || null, window = selectedWindow;
-  const sensor = pack?.sensors.find(item => item.id === selectedSensorId && item.channels.includes("pressure")) || null;
-  const pipeline = select("inspection-pipeline"), sensors = select("inspection-sensor"), peers = select("inspection-peer");
-  const pipelineKey = JSON.stringify(pack?.segments.map(item => [item.id, item.name]));
-  if (pipeline.dataset.key !== pipelineKey) {
-    pipeline.dataset.key = pipelineKey;
-    pipeline.replaceChildren(new Option("All pipelines", ""),
-      ...(pack?.segments || []).map(item => new Option(`${item.id} · ${item.name}`, item.id)));
-  }
-  if (sensor && inspectionPipeline && sensor.segment_id !== inspectionPipeline) inspectionPipeline = sensor.segment_id;
-  pipeline.value = inspectionPipeline; pipeline.disabled = !pack;
-  const available = (pack?.sensors || []).filter(item => item.channels.includes("pressure")
-    && (!inspectionPipeline || item.segment_id === inspectionPipeline));
-  const sensorKey = JSON.stringify(available.map(item => [item.id, item.chainage_m]));
-  if (sensors.dataset.key !== sensorKey) {
-    sensors.dataset.key = sensorKey;
-    sensors.replaceChildren(...available.map(item => new Option(`${item.id} · ${item.chainage_m} m`, item.id)));
-    if (!available.length) sensors.add(new Option("No pressure sensors available", ""));
-  }
-  sensors.disabled = !window || !available.length; sensors.value = sensor?.id || "";
-  if (sensor?.id !== inspectionPrimaryId) {
-    inspectionPrimaryId = sensor?.id || null; inspectionPeerToken++;
-    inspectionPeerId = pack?.sensors.find(item => item.id !== sensor?.id && item.station_id === sensor?.station_id
-      && item.segment_id === sensor?.segment_id && item.channels.includes("pressure"))?.id || null;
-    inspectionPeerKey = null; inspectionPeer = null; inspectionPeerError = null; inspectionPeerLoading = false;
-  }
-  const peerOptions = (pack?.sensors || []).filter(item => item.id !== sensor?.id && item.channels.includes("pressure"));
-  const peerOptionsKey = JSON.stringify(peerOptions.map(item => [item.id, item.chainage_m]));
-  if (peers.dataset.key !== peerOptionsKey) {
-    peers.dataset.key = peerOptionsKey;
-    peers.replaceChildren(new Option("No comparison", ""),
-      ...peerOptions.map(item => new Option(`${item.id} · ${item.chainage_m} m`, item.id)));
-  }
-  peers.disabled = !window || !sensor; peers.value = inspectionPeerId || "";
-  const peerSensor = pack?.sensors.find(item => item.id === inspectionPeerId) || null;
-  const key = window && sensor ? JSON.stringify([window.id, sensor.id]) : null;
-  const peerKey = window && sensor && peerSensor ? JSON.stringify([window.id, sensor.id, peerSensor.id]) : null;
-  if (peerKey !== inspectionPeerKey) {
-    inspectionPeerToken++; inspectionPeer = null; inspectionPeerError = null; inspectionPeerLoading = false;
-    inspectionPeerKey = peerKey;
-    if (inspecting && window && peerSensor && peerKey) {
-      inspectionPeerLoading = true;
-      void loadInspectionPeer(window, peerSensor, peerKey, inspectionPeerToken);
-    }
-  } else if (inspecting && window && peerSensor && peerKey && !inspectionPeer
-    && !inspectionPeerLoading && !inspectionPeerError) {
-    inspectionPeerLoading = true;
-    void loadInspectionPeer(window, peerSensor, peerKey, inspectionPeerToken);
-  }
-  if (inspecting && !sensorAlertsOnly() && !playback.enabled && projection && window) {
-    const accepted = [...projection.tasks].filter(task => task.parent_id === null && task.result && task.answer
-      && ["SUCCEEDED", "ABSTAINED"].includes(task.state)).sort((a, b) => b.created_at.localeCompare(a.created_at));
-    const candidate = accepted.find(task => task.snapshot_id === window.id) || accepted[0];
-    if (candidate) {
-      const reportKey = `${candidate.id}:${candidate.updated_at}`;
-      if (reportKey !== inspectionReportKey) {
-        inspectionReportKey = reportKey; inspectionReportError = null;
-        void loadInspectionReport(candidate.id, reportKey, generationToken);
-      }
-    }
-  }
-  const root = automaticRoot();
-  const container = box("sensor-inspection-workspace");
-  const reports = sensorAlertsOnly() ? [] : [inspectionReport, automaticDetail, taskDetail];
-  const recordedReport = !sensorAlertsOnly() && playback.enabled ? playback.currentFrame() : null;
-  const pending = Boolean(!playback.enabled && root && root.snapshot_id === window?.id && ["QUEUED", "RUNNING", "WAITING_ON_CHILD"].includes(root.state));
-  const renderKey = JSON.stringify([sensorAlertsOnly(), window?.id, sensor?.id, sensorLoadedKey, sensorReadError,
-    peerKey, Boolean(inspectionPeer), inspectionPeerLoading, inspectionPeerError, inspectionReportError, pending,
-    recordedReport?.snapshot.id, recordedReport?.detail.task.id,
-    reports.map(detail => [detail?.task.id, detail?.task.updated_at, detail?.task.state, detail?.output_mapping])]);
-  if (container.dataset.renderKey === renderKey) return;
-  renderSensorInspection(container, {
-    pack, window, sensor, readings: key === sensorLoadedKey ? observations : [],
-    loading: Boolean(key && key !== sensorLoadedKey && !sensorReadError),
-    error: sensorReadError, peer: inspectionPeer, peerSensor, peerLoading: inspectionPeerLoading,
-    peerError: inspectionPeerError, reportError: inspectionReportError,
-    reports, pending, recordedReport, agentAssisted: !sensorAlertsOnly(),
-    openReport: id => {
-      if (recordedReport?.detail.task.id === id) {
-        switchTab("live");
-        box("automatic-title").focus();
-        box("automatic-title").scrollIntoView({ block: "start" });
-      } else void loadTask(id);
-    },
-    inspectWindow: id => { void chooseWindow(id); },
-  });
-  container.dataset.renderKey = renderKey;
-}
-async function loadInspectionPeer(window: WindowSnapshot, sensor: Sensor, key: string, token: number): Promise<void> {
-  const generation = generationToken;
-  try {
-    const data = await request<InspectionReadings>(sensorReadPath(window, sensor.id));
-    if (generation !== generationToken || token !== inspectionPeerToken || key !== inspectionPeerKey) return;
-    if (data.sensor.id !== sensor.id || data.observations.some(row => row.sensor_id !== sensor.id
-      || row.channel === "pressure" && row.unit !== "bar")) throw new Error("Comparison sensor or unit scope mismatch.");
-    inspectionPeer = data;
-  } catch (error) {
-    if (generation === generationToken && token === inspectionPeerToken) {
-      inspectionPeerError = errorMessage(error); showError(error);
-    }
-  } finally {
-    if (generation === generationToken && token === inspectionPeerToken) {
-      inspectionPeerLoading = false; renderInspectionWorkspace();
-    }
-  }
-}
-async function loadInspectionReport(id: string, key: string, generation: number): Promise<void> {
-  try {
-    const detail = await readTaskDetail(id, generation);
-    if (generation !== generationToken || key !== inspectionReportKey) return;
-    inspectionReport = detail;
-  } catch (error) {
-    if (generation === generationToken && key === inspectionReportKey) {
-      inspectionReport = null; inspectionReportError = errorMessage(error); showError(error);
-    }
-  } finally {
-    if (generation === generationToken && key === inspectionReportKey) renderInspectionWorkspace();
-  }
-}
-function renderRawTable(): void {
-  const container = box("raw-table");
-  container.replaceChildren();
-  if (!observations.length) { container.append(node("p", "No canonical records received for the selected sensor and window. Empty data is a gap, not a zero.", "empty")); return; }
-  const table = node("table"), caption = node("caption", `${selectedSensorId} · raw/canonical source records · observed and received times are distinct`);
-  const head = node("thead"), row = node("tr");
-  for (const title of ["Observation / channel", "Observed UTC / received UTC", "Canonical value / validity", "Original value / unit", "Original timestamps", "Source / transformation"]) {
-    const th = node("th", title); th.scope = "col"; row.append(th);
-  }
-  head.append(row);
-  const body = node("tbody");
-  const evidence = selectedEvidenceId && selectedWindow ? selectedWindow.evidence[selectedEvidenceId] : null;
-  for (const observation of observations) {
-    const highlighted = selectedEvidenceId === observation.id || evidence?.channel === observation.channel;
-    const tr = node("tr", "", highlighted ? "highlight" : "");
-    tr.dataset.observation = observation.id;
-    const original = observation.original;
-    for (const value of [
-      `${observation.id}\n${observation.channel}`,
-      `${time(observation.observed_at)}\n${time(observation.received_at)}`,
-      `${observation.value ?? "missing"} ${observation.unit}\n${observation.validity}`,
-      `${original.value ?? "missing"} ${original.unit}`,
-      `${original.observed_at}\n${original.received_at}`,
-      `${observation.source_id} / ${observation.source_record_id}\n${observation.transformations.join(" → ") || "No transformation"}`,
-    ]) tr.append(node("td", value));
-    body.append(tr);
-  }
-  table.append(caption, head, body); container.append(table);
-}
-function evidenceChip(id: string, label = id): HTMLButtonElement {
-  return button(label, () => { void inspectEvidence(id); }, `chip rule${id === selectedEvidenceId ? " selected" : ""}`);
-}
-async function inspectEvidence(id: string): Promise<void> {
-  if (!pinVisibleWindow() || !selectedWindow) return;
-  selectedEvidenceId = id;
-  const item = selectedWindow.evidence[id];
-  const claim = selectedWindow.claims[id];
-  const detail = box("evidence-detail");
-  detail.replaceChildren(node("h3", `${claim ? "Claim" : "Evidence"} ${id}`));
-  if (item) {
-    detail.append(node("p", `${item.kind} · sensor ${item.sensor_id || "network scope"} · channel ${item.channel || "all"}`), node("p", jsonText(item.value)), node("p", `Source window ${selectedWindow.id} / revision ${selectedWindow.revision} / input ${selectedWindow.input_hash}`));
-    if (item.sensor_id) {
-      selectedSensorId = item.sensor_id;
-      await loadSensor();
-    }
-  } else if (claim) {
-    const sensorSource = claim.evidence_ids.map(sourceId => selectedWindow?.evidence[sourceId]).find(source => source?.sensor_id);
-    if (sensorSource?.sensor_id) { selectedSensorId = sensorSource.sensor_id; await loadSensor(); }
-    detail.append(node("p", `${claim.kind}: ${jsonText(claim.value)}`));
-    const chips = node("div", "", "chips");
-    chips.append(...claim.evidence_ids.map(sourceId => evidenceChip(sourceId)));
-    detail.append(chips, node("p", "Select a source evidence ID to highlight its original sensor and channel."));
-  } else {
-    detail.append(node("p", "Referenced source is not embedded in this snapshot. No evidence is invented; inspect canonical records or the task’s exact basis."));
-    renderRawTable();
-  }
-  renderMap(); renderEvidenceChips(); openSensorInspection();
-  element("source-audit", HTMLDetailsElement).open = true;
-}
-function renderEvidenceChips(): void {
-  const container = box("evidence-chips");
-  container.replaceChildren();
-  if (!selectedWindow) return;
-  const items = Object.values(selectedWindow.evidence).filter(item => !selectedSensorId || item.sensor_id === selectedSensorId);
-  const ids = new Set(items.map(item => item.id));
-  const claims = Object.values(selectedWindow.claims).filter(claim => claim.id === selectedEvidenceId
-    || claim.evidence_ids.some(id => ids.has(id)));
-  for (const claim of claims) container.append(evidenceChip(claim.id, `CLAIM ${claim.kind} / ${claim.id}`));
-  for (const item of items) {
-    container.append(evidenceChip(item.id, `${item.kind} / ${item.sensor_id || "network"} / ${item.channel || "all"} / ${item.id}`));
-  }
-  renderInspectionWorkspace();
 }
 function renderTasks(): void {
   const container = box("task-tree");
@@ -1712,14 +1489,12 @@ function renderTaskDetail(): void {
   const container = box("task-detail");
   container.replaceChildren(node("h3", `Public investigation ${task.id}`));
   container.append(node("p", `State ${task.state} · ${modeName(task.mode)} · pinned basis ${task.snapshot_id}`, "summary"));
-  container.append(button("Open this task’s immutable evidence basis", () => { void chooseWindow(task.snapshot_id).then(() => openSensorInspection()); }));
+  container.append(button("Select this task’s source window", () => { void chooseWindow(task.snapshot_id); }));
   for (const child of children) container.append(button(`${agentName(child.role)} / ${child.state} / ${short(child.id)}`, () => { void loadTask(child.id); }));
   if (task.result) {
     container.append(node("p", `Backend accepted result: ${task.result.outcome}. ${task.result.summary}`, "task-result"));
     const chips = node("div", "", "chips");
-    for (const id of [...task.result.claim_refs, ...task.result.evidence_ids]) chips.append(button(id, () => {
-      void chooseWindow(task.snapshot_id).then(() => inspectEvidence(id));
-    }, "chip rule"));
+    for (const id of [...task.result.claim_refs, ...task.result.evidence_ids]) chips.append(node("span", id, "chip rule"));
     container.append(chips);
     if (task.result.limitations.length) container.append(node("p", `Limitations: ${task.result.limitations.join("; ")}`, "summary"));
   } else container.append(node("p", "No accepted result. In-flight, failed or abstained work is not an approval.", "muted"));
@@ -1827,7 +1602,9 @@ function renderAnswer(): void {
     });
   });
   if (handoff) renderCasefile(container, handoff, {
-    claim: id => { void chooseWindow(task.snapshot_id).then(() => inspectEvidence(id)); },
+    claim: () => { void chooseWindow(task.snapshot_id).then(() => {
+      if (selectedWindow?.id === task.snapshot_id) switchTab("live");
+    }); },
   });
   container.append(workflowAudit);
   if (task.answer) {
@@ -1967,27 +1744,6 @@ select("speed").addEventListener("change", () => {
   if (value === 1 || value === 2 || value === 5 || value === 10 || value === 20 || value === 30) void command("speed", value);
 });
 select("window-history").addEventListener("change", () => { void chooseWindow(select("window-history").value); });
-select("inspection-pipeline").addEventListener("change", () => {
-  const chosen = select("inspection-pipeline").value;
-  pinVisibleWindow();
-  inspectionPipeline = chosen;
-  const sensor = projection?.pack.sensors.find(item => item.channels.includes("pressure")
-    && (!inspectionPipeline || item.segment_id === inspectionPipeline));
-  if (sensor) selectSensor(sensor.id);
-});
-select("inspection-sensor").addEventListener("change", () => {
-  const chosen = select("inspection-sensor").value;
-  pinVisibleWindow(); selectSensor(chosen);
-});
-select("inspection-peer").addEventListener("change", () => {
-  inspectionPeerId = select("inspection-peer").value || null; inspectionPeerToken++;
-  inspectionPeerKey = null; inspectionPeer = null; inspectionPeerError = null; inspectionPeerLoading = false;
-  renderInspectionWorkspace();
-});
-controlButton("inspect-raw").addEventListener("click", () => {
-  if (!openSensorInspection()) return;
-  text("evidence-detail", selectedSensorId ? `${selectedSensorId} / pinned window ${selectedWindow?.id}. Original records and transformations are available below.` : "Choose a sensor to inspect its original observations.");
-});
 controlButton("reconnect").addEventListener("click", () => {
   automaticReadKey = null; automaticReadError = null;
   if (!session.authenticated) { void initialize(); return; }

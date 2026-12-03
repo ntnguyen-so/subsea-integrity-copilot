@@ -4,8 +4,161 @@
  * Delayed reads must hold each window without catching up/skipping after load.
  */
 import { test, expect, type Page } from "@playwright/test";
-import { availableRecording } from "../../web/ts/investigation_playback";
+import { buildSync } from "esbuild";
+import { availableRecording, InvestigationPlayback } from "../../web/ts/investigation_playback";
 import type { SavedInvestigation } from "../../web/ts/investigation_playback";
+import type { AgentTask, Projection, ReplaySession, TaskDetail, WindowSnapshot } from "../../web/ts/types";
+
+function playbackFixture() {
+  const pack: Projection["pack"] = {
+    id: "fixture-pack", name: "Fixture", version: "pack-v1",
+    sensors: [{ id: "P1-A", station_id: "P1", segment_id: "P1", chainage_m: 100,
+      position: { x: 100, y: 0 }, failure_domain_id: "gateway", channels: ["pressure"] }],
+    segments: [{ id: "P1", name: "Pipeline", points: [{ x: 0, y: 0 }, { x: 200, y: 0 }],
+      length_m: 200, diameter_m: 1 }],
+    sample_seconds: 1, window_seconds: 60, hop_seconds: 5, lateness_seconds: 1,
+    min_observers: 1, min_failure_domains: 1, min_coverage: .8, min_stations: 1,
+    persistence_seconds: 1, neighborhood_m: 200,
+  };
+  const snapshot: WindowSnapshot = {
+    id: "saved-window", site_id: "fixture-site", generation_id: "original-run",
+    window_start: "2026-01-01T00:00:40Z", window_end: "2026-01-01T00:01:40Z",
+    end_seconds: 100, revision: 1, predecessor_id: null, input_hash: "saved-hash",
+    pack_version: pack.version, baseline_version: "baseline", parameter_version: "parameters",
+    clock_seconds: 101, watermark_seconds: 100, created_at: "2026-01-01T00:01:41Z", canonical_count: 0,
+    quality: { status: "READY", expected_samples: 60, received_samples: 0, usable_samples: 0,
+      coverage: 0, failure_domains_available: 0, findings: [], conflicts: [], issues: [] },
+    event: { hypothesis: "insufficient_evidence", eligible_hypotheses: [], supporting_sensor_ids: [],
+      failure_domain_count: 0, persistence_seconds: 0, segment_ids: [], evidence_ids: [],
+      counterevidence: [], eligible_location: false, criteria_id: "fixture" },
+    location: null, evidence: {}, claims: {},
+  };
+  const task: AgentTask = {
+    id: "saved-task", root_id: "saved-task", site_id: snapshot.site_id,
+    generation_id: snapshot.generation_id, snapshot_id: snapshot.id,
+    episode_id: null, parent_id: null, role: "operator_response", purpose: "Fixture",
+    question: "Fixture", mode: "live", state: "FAILED",
+    created_at: snapshot.created_at, updated_at: snapshot.created_at,
+    model_calls: 1, tool_calls: 0, plan: [], result: null, answer: null,
+    error_code: "provider_unavailable", error_message: "Original saved failure", automatic: true,
+  };
+  const replay: ReplaySession = {
+    id: "selected-run", site_id: snapshot.site_id, scenario: "S7", source_version: "pressure-v3",
+    seed: 2026, mode: "live", workflow: "agent_assisted", pause_on_anomaly: true,
+    investigation_window_id: null, detected_alert_keys: [], state: "PAUSED",
+    clock_seconds: 0, speed: 5, duration_seconds: 360, epoch: "2026-01-01T00:00:00Z",
+    latest_window_id: null, version: 1, updated_at: snapshot.created_at, error: null,
+  };
+  const projection: Projection = { replay, pack, latest_window: null,
+    warning: { kind: "warming_up", severity: "info", snapshot_id: null, title: "Waiting", message: "No evidence" },
+    episodes: [], tasks: [], cursor: 0,
+    health: { agent: "disabled", observability: {}, monitor: "disabled" }, server_time: snapshot.created_at };
+  const detail: TaskDetail = { task, children: [], receipts: [], investigation_receipts: [], casefile: null };
+  const rows: SavedInvestigation[] = [{ task_id: task.id, source_seconds: 100,
+    snapshot_id: snapshot.id, input_hash: snapshot.input_hash, created_at: task.created_at,
+    state: task.state, origin: "library" }];
+  return { projection, frame: { pack, snapshot, detail }, rows };
+}
+
+async function mountPlayback(page: Page): Promise<void> {
+  const bundle = buildSync({ stdin: {
+    contents: 'export { InvestigationPlayback } from "./web/ts/investigation_playback";',
+    resolveDir: process.cwd(), loader: "ts",
+  }, bundle: true, write: false, format: "iife", globalName: "PlaybackBoundary" }).outputFiles[0].text;
+  await page.setContent(["automatic-state", "automatic-timeline", "automatic-actions",
+    "automatic-conclusion", "automatic-progress", "agent-findings", "agent-investigation-map"]
+    .map(id => `<div id="${id}"></div>`).join(""));
+  await page.addScriptTag({ content: `${bundle}
+    window.fixture = { ...${JSON.stringify(playbackFixture())}, errors: [], reads: [], failFrame: false };
+    window.playback = new PlaybackBoundary.InvestigationPlayback({
+      get: async path => {
+        fixture.reads.push(path);
+        if (path.endsWith("/recordings")) return structuredClone({ recordings: fixture.rows });
+        if (fixture.failFrame) throw new Error("Injected recording outage");
+        return structuredClone(fixture.frame);
+      },
+      pauseLive: async () => {}, liveHere: async () => { throw new Error("No hosted work allowed"); },
+      changed: () => {}, ready: () => true, error: error => fixture.errors.push(error.message),
+      metrics: () => {}
+    });
+    playback.selectRun(true); playback.load(fixture.projection);` });
+  await expect.poll(() => page.evaluate("window.playback.enabled && !window.playback.loading")).toBe(true);
+}
+
+test.describe("playback boundaries", () => {
+  test("a cancelled pause cannot re-enable playback after switching to live", async () => {
+    let release!: () => void;
+    const paused = new Promise<void>(resolve => { release = resolve; });
+    const errors: unknown[] = [];
+    const playback = new InvestigationPlayback({
+      get: async <T>() => ({ recordings: [] } as T), pauseLive: () => paused,
+      liveHere: async () => {}, changed: () => {}, ready: () => true,
+      error: error => errors.push(error), metrics: () => {},
+    });
+    playback.selectRun(false); playback.load(playbackFixture().projection);
+    await Promise.resolve();
+    const enabling = playback.enable();
+    expect(playback.loading).toBe(true);
+    playback.useLive(); release(); await enabling;
+    expect(playback.enabled).toBe(false);
+    expect(playback.loading).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  test("reselecting the same run discards its obsolete recording manifest", async () => {
+    const requests: ((value: { recordings: SavedInvestigation[] }) => void)[] = [];
+    const playback = new InvestigationPlayback({
+      get: <T>() => new Promise<T>(resolve => { requests.push(value => resolve(value as T)); }),
+      pauseLive: async () => {}, liveHere: async () => {}, changed: () => {}, ready: () => true,
+      error: () => {}, metrics: () => {},
+    });
+    const fixture = playbackFixture();
+    playback.selectRun(false); playback.load(fixture.projection);
+    playback.selectRun(false); playback.load(fixture.projection);
+    requests[1]({ recordings: [] }); await Promise.resolve();
+    requests[0]({ recordings: fixture.rows }); await Promise.resolve();
+    expect(playback.checkpoints()).toEqual([]);
+    expect(playback.enabled).toBe(false);
+  });
+
+  for (const [label, change] of [
+    ["source time", 'fixture.frame.snapshot.end_seconds = 110'],
+    ["site", 'fixture.frame.snapshot.site_id = "other-site"'],
+    ["task generation", 'fixture.frame.detail.task.generation_id = "other-run"'],
+    ["report identity", 'fixture.frame.detail.casefile = { task_id: "other-task" }'],
+    ["child evidence", 'fixture.frame.detail.children = [{ ...fixture.frame.detail.task, snapshot_id: "other-window" }]'],
+  ]) {
+    test(`rejects a recorded frame with mismatched ${label}`, async ({ page }) => {
+      await mountPlayback(page);
+      await page.evaluate(`${change}; playback.seek(100)`);
+      await expect(page.locator("#automatic-state")).toHaveText("RECORDED · evidence unavailable");
+      await expect(page.locator("#automatic-state")).not.toHaveAttribute("data-task");
+      await expect(page.locator("#agent-investigation-map svg")).toHaveCount(0);
+      await expect(page.locator("#automatic-conclusion")).toContainText("could not be loaded");
+      expect(await page.evaluate("fixture.errors")).toEqual(["Recorded investigation scope mismatch"]);
+    });
+  }
+
+  test("retries unavailable evidence and invalidates a cached frame when its manifest changes", async ({ page }) => {
+    await mountPlayback(page);
+    await page.evaluate("fixture.failFrame = true; playback.seek(100)");
+    await expect(page.locator("#automatic-state")).toHaveText("RECORDED · evidence unavailable");
+    await page.evaluate("fixture.failFrame = false");
+    await page.getByRole("button", { name: "Retry recorded evidence", exact: true }).click();
+    await expect(page.locator("#automatic-state")).toHaveAttribute("data-task", "saved-task");
+    await expect(page.locator("#automatic-state")).toContainText("FAILED");
+    await expect(page.locator("#automatic-conclusion")).toContainText("Original saved failure");
+    await page.evaluate(`fixture.rows[0].input_hash = "changed-manifest-hash";
+      fixture.projection.tasks = [{ ...fixture.frame.detail.task, id: "new-task" }];
+      playback.load(fixture.projection);`);
+    await expect.poll(() => page.evaluate("playback.checkpoints()[0].input_hash")).toBe("changed-manifest-hash");
+    await page.evaluate("playback.render()");
+    await expect(page.locator("#automatic-state")).toHaveText("RECORDED · evidence unavailable");
+    expect(await page.evaluate("fixture.errors")).toEqual([
+      "Injected recording outage", "Recorded investigation scope mismatch",
+    ]);
+  });
+});
 
 async function selectCheckpoint(page: Page, seconds: number): Promise<void> {
   await page.getByRole("tab", { name: "Live", exact: true }).click();
@@ -59,6 +212,9 @@ test("S7 walkthrough renders preserved outputs next to their exact map without i
   await expect(page.locator("#topology [data-sensor]")).toHaveCount(112);
   await expect(page.locator("#topology")).toHaveAttribute("data-source-seconds", "");
   await expect(page.locator("#agent-investigation-map")).toContainText("No earlier accepted evidence");
+  await expect(page.locator("#panel-evidence, #sensor-inspection-toggle")).toHaveCount(0);
+  await expect(page.locator("#source-audit, #raw-table")).toHaveCount(0);
+  await expect(page.locator("#notice")).not.toContainText("No completed window to inspect");
   await selectCheckpoint(page, 100);
   const map = page.getByRole("group", { name: "Dedicated agent investigation pipeline map" });
   await expect(map).toBeVisible();
@@ -76,20 +232,13 @@ test("S7 walkthrough renders preserved outputs next to their exact map without i
     .toHaveAttribute("aria-label", /Agent instrument finding:/);
   await expect(page.locator("#simulation-policy")).toContainText("checkpoints");
   await expect(page.locator("#simulation-policy")).toContainText("preserved attempts");
-  await page.locator("#inspect-raw").click();
-  await expect(page.locator(".inspection-agent")).toHaveAttribute("data-status", "matched");
-  await expect(page.locator(".inspection-agent")).toContainText("Compatible saved investigation");
-  await expect(page.locator(".inspection-trends svg")).toHaveCount(2);
-  await page.getByRole("button", { name: "Review this saved report and its quoted findings" }).click();
-  await expect(page.locator("#tab-live")).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator("#automatic-title")).toBeFocused();
+  await expect(page.locator("#source-audit, #raw-table")).toHaveCount(0);
   await page.getByRole("tab", { name: "Evaluation", exact: true }).click();
   await page.locator("#review-agent-findings").click();
   await expect(page.locator("#tab-live")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("#automatic-title")).toBeFocused();
   await selectCheckpoint(page, 115);
-  await page.locator("#inspect-raw").click();
-  await expect(page.locator(".inspection-agent")).not.toHaveAttribute("data-status", "matched");
+  await expect(page.locator("#panel-evidence")).toHaveCount(0);
   await page.getByRole("tab", { name: "Live", exact: true }).click();
   await expect(page.locator("#topology")).toHaveAttribute("data-source-seconds", "115");
   await expect(page.locator("#topology .inspection-interval")).toHaveCount(0);
@@ -579,10 +728,15 @@ test("sensor-only runs ignore compatible agent recordings and keep numerical mon
   await expect(page.locator("#topology")).toHaveAttribute("data-source-seconds", String(prepared.latest_window.end_seconds));
   await expect(page.locator("#workflow")).toHaveValue("sensor_alerts");
   await expect(page.locator("#source-clock")).not.toContainText("RECORDED");
-  for (const selector of [".agent-status-panel", ".investigation-time-control",
+  for (const selector of [".agent-status-panel",
     "#load-recording", "#review-agent-findings", "#location-summary"]) {
     await expect(page.locator(selector)).toBeHidden();
   }
+  await expect(page.getByRole("region", { name: "Investigation timeline", exact: true })).toBeVisible();
+  await expect(page.getByRole("slider", { name: "Selected source time" })).toBeEnabled();
+  await expect(page.locator("#source-clock")).toHaveAttribute("data-seconds", String(prepared.latest_window.end_seconds));
+  await expect(page.locator("#source-clock")).toHaveAttribute("data-confirmed-seconds", String(prepared.replay.clock_seconds));
+  await expect(page.locator("#source-clock-label")).toHaveText("MEASUREMENT WINDOW END / UTC");
   await expect(page.locator("#topology .eval-leak-pattern, #topology .eval-inspection, #topology .eval-agent-issue")).toHaveCount(0);
   await expect(page.locator('#map-legend [data-legend="pattern"], #map-legend [data-legend="inspection"], #map-legend [data-legend="agent"]')).toHaveCount(0);
   await expect(page.locator("#topology [data-sensor].anomalous").first()).toBeVisible();
@@ -592,16 +746,90 @@ test("sensor-only runs ignore compatible agent recordings and keep numerical mon
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect.poll(async () => (await (await page.request.get(`${url}/projection`)).json()).replay.clock_seconds).toBeGreaterThan(120);
   await page.getByRole("button", { name: "Pause", exact: true }).click();
-  await expect.poll(async () => (await (await page.request.get(`${url}/projection`)).json()).replay.state).toBe("PAUSED");
+  // The finite 20x source can finish before the pause request is acknowledged.
+  await expect.poll(async () => (await (await page.request.get(`${url}/projection`)).json()).replay.state)
+    .toMatch(/^(PAUSED|COMPLETED)$/);
   const view = await (await page.request.get(`${url}/projection`)).json();
   expect(view.replay.speed).toBe(20);
-  expect(view.replay.state).toBe("PAUSED");
+  expect(view.latest_window.end_seconds).toBeGreaterThan(prepared.latest_window.end_seconds);
   expect(view.tasks).toEqual([]);
   expect(view.episodes).toEqual([]);
-  await page.locator("#inspect-raw").click();
-  await expect(page.locator(".inspection-samples tbody tr").first()).toBeVisible();
+  await expect(page.locator("#source-audit, #raw-table")).toHaveCount(0);
   await expect(page.locator(".inspection-agent")).toHaveCount(0);
   expect(agentReads).toEqual([]);
+});
+
+test("S7 sensor-only timeline matches agent-assisted sensor data at 120s without inference", async ({ page }) => {
+  test.skip(!process.env.SUBSEA_OPERATOR_PASSWORD, "Requires local owned S7 runs and recordings.");
+  await page.request.post("/api/login", { data: {
+    username: "operator", password: process.env.SUBSEA_OPERATOR_PASSWORD,
+  } });
+  const { replays }: { replays: ReplaySession[] } = await (await page.request.get("/api/replays")).json();
+  const baseline = replays.find(row => row.scenario === "S7" && row.seed === 2026
+    && row.workflow === "sensor_alerts" && row.clock_seconds === 120 && row.latest_window_id);
+  const assisted = replays.find(row => row.scenario === "S7" && row.seed === 2026
+    && row.workflow === "agent_assisted");
+  expect(baseline).toBeDefined(); expect(assisted).toBeDefined();
+  const before: Projection = await (await page.request.get(`/api/replays/${baseline!.id}/projection`)).json();
+  const writes: string[] = [], errors: string[] = [], agentReads: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("request", request => {
+    if (request.method() !== "GET") writes.push(request.url());
+    if (/\/recordings(?:\/|\?|$)|\/api\/tasks\//.test(request.url())) agentReads.push(request.url());
+  });
+  await page.goto("/?replay=" + encodeURIComponent(baseline!.id));
+  await expect(page.getByRole("region", { name: "Investigation timeline", exact: true })).toBeVisible();
+  await expect(page.locator("#source-clock")).toHaveAttribute("data-seconds", String(before.latest_window!.end_seconds));
+  await expect(page.locator("#source-clock")).toHaveAttribute("data-confirmed-seconds", "120");
+  await expect(page.locator("#investigation-time-label")).toHaveText(`+${before.latest_window!.end_seconds}s`);
+  await expect(page.locator("#simulation-policy")).toContainText("late-arrival allowance: 5s");
+  await page.getByRole("switch", { name: /Live monitoring/ }).click();
+  await expect(page.getByRole("switch", { name: /Timeline measurements/ })).toHaveAttribute("aria-checked", "false");
+  for (const seconds of [0, 79, 120]) {
+    await selectCheckpoint(page, seconds);
+    await expect(page.locator("#source-clock")).toHaveAttribute("data-seconds", String(seconds));
+    await expect(page.locator("#topology")).toHaveAttribute("data-source-seconds", seconds ? String(Math.floor(seconds / 5) * 5) : "");
+    if (!seconds) await expect(page.locator("#topology .sensor.unknown")).toHaveCount(112);
+  }
+  await page.getByRole("button", { name: "Trend P1-ST5-A", exact: true }).click();
+  await expect(page.locator("#sensor-title")).toContainText("P1-ST5-A");
+  await expect(page.locator("#channel-charts svg")).toHaveCount(1);
+  const snapshot = await page.locator("#topology").getAttribute("data-snapshot");
+  await expect(page.locator("#channel-charts")).toHaveAttribute("data-snapshot", snapshot!);
+  const flags = () => page.locator("#topology [data-sensor]").evaluateAll(elements => elements.map(element => ({
+    sensor: element.getAttribute("data-sensor"),
+    anomaly: element.classList.contains("anomalous"),
+    missing: element.classList.contains("missing"),
+    unknown: element.classList.contains("unknown"),
+  })).sort((a, b) => a.sensor!.localeCompare(b.sensor!)));
+  const chart = () => page.locator("#channel-charts svg path").evaluateAll(elements => elements.map(element => element.getAttribute("d")));
+  const sensorOnlyFlags = await flags(), sensorOnlyChart = await chart();
+  expect(sensorOnlyChart).toHaveLength(1);
+  expect(sensorOnlyChart[0]).toContain("L");
+  expect(sensorOnlyFlags).toHaveLength(112);
+  expect(sensorOnlyFlags.filter(row => row.anomaly)).toHaveLength(48);
+  expect(sensorOnlyFlags.filter(row => row.missing)).toHaveLength(41);
+  expect(agentReads).toEqual([]);
+  await expect(page.locator("#investigate-live-here")).toBeHidden();
+  await page.getByRole("switch", { name: /Timeline measurements/ }).click();
+  await expect(page.locator("#source-clock")).toHaveAttribute("data-seconds", String(before.latest_window!.end_seconds));
+  await expect(page.locator("#topology")).toHaveAttribute("data-source-seconds", String(before.latest_window!.end_seconds));
+  await expect(page.getByRole("switch", { name: /Live monitoring/ })).toHaveAttribute("aria-checked", "true");
+  const after: Projection = await (await page.request.get(`/api/replays/${baseline!.id}/projection`)).json();
+  expect(after.replay.clock_seconds).toBe(before.replay.clock_seconds);
+  expect(after.tasks).toEqual(before.tasks);
+  expect(after.episodes).toEqual(before.episodes);
+  await page.goto("/?replay=" + encodeURIComponent(assisted!.id));
+  await expect(page.locator("#source-clock")).toContainText("RECORDED PAUSED");
+  await selectCheckpoint(page, 120);
+  await expect(page.locator("#topology")).toHaveAttribute("data-source-seconds", "120");
+  await page.getByRole("button", { name: "Trend P1-ST5-A", exact: true }).click();
+  await expect(page.locator("#sensor-title")).toContainText("P1-ST5-A");
+  await expect(page.locator("#channel-charts")).toHaveAttribute("data-snapshot",
+    (await page.locator("#topology").getAttribute("data-snapshot"))!);
+  expect(await flags()).toEqual(sensorOnlyFlags);
+  expect(await chart()).toEqual(sensorOnlyChart);
+  expect(writes).toEqual([]); expect(errors).toEqual([]);
 });
 
 test("switching to a new sensor-only run discards an outstanding agent recording manifest", async ({ page }) => {
@@ -642,7 +870,7 @@ test("switching to a new sensor-only run discards an outstanding agent recording
     await response;
     await expect(page.locator("#source-clock")).not.toContainText("RECORDED");
     await expect(page.locator(".agent-status-panel")).toBeHidden();
-    await expect(page.locator(".investigation-time-control")).toBeHidden();
+    await expect(page.getByRole("region", { name: "Investigation timeline", exact: true })).toBeVisible();
     expect(agentReads).toEqual([manifestUrl]);
   } finally { release(); }
 });

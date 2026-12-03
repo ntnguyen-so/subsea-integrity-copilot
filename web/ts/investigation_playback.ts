@@ -3,9 +3,10 @@
  * timeline loads original measurements/reports, makes no inference calls and cannot
  * expose a future checkpoint. Fresh work is an explicit separate live-here action.
  */
-import { box, node, svg } from "./dom";
+import { box, button, node, svg } from "./dom";
 import { renderAgentWork, renderIdleAgentWork } from "./agentwork";
 import { drawInvestigationMap, mapLegend, sensorAssessment } from "./evaluation_maps";
+import { inspectionReportMatches } from "./sensor_inspection";
 import type { AgentTask, ExecutionUsage, Projection, SitePack, TaskDetail, WindowSnapshot } from "./types";
 
 export interface SavedInvestigation {
@@ -42,11 +43,13 @@ export class InvestigationPlayback {
   private frames = new Map<string, RecordedFrame>();
   private requested = "";
   private version = 0;
+  private selectionVersion = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
   private anchor = 0;
   private frameLoading = false;
   private wasWaiting = false;
   private manifestKey = "";
+  private manifestRequest = 0;
   private manifestFetchedAt = 0;
   private selectedSensor = "";
   constructor(private services: PlaybackServices) {}
@@ -61,7 +64,9 @@ export class InvestigationPlayback {
 
   selectRun(recorded: boolean): void {
     this.stop(); this.enabled = false; this.liveOverride = !recorded;
-    this.requested = ""; this.version++; this.manifestKey = ""; this.frameLoading = false;
+    this.requested = ""; this.version++; this.manifestKey = ""; this.manifestRequest++;
+    this.selectionVersion++;
+    this.frames.clear(); this.rows = []; this.frameLoading = false;
     this.seconds = 0;
     this.loading = recorded;
   }
@@ -71,7 +76,8 @@ export class InvestigationPlayback {
     this.projection = projection;
     if (changed) {
       this.stop(); this.seconds = 0; this.requested = ""; this.version++; this.frameLoading = false;
-      this.enabled = false; this.rows = [];
+      this.enabled = false; this.rows = []; this.frames.clear(); this.manifestRequest++;
+      this.selectionVersion++;
     }
     if (projection.replay.workflow !== "agent_assisted") {
       if (!this.liveOverride || this.enabled || this.loading) this.useLive();
@@ -84,27 +90,29 @@ export class InvestigationPlayback {
     if (key !== this.manifestKey || performance.now() - this.manifestFetchedAt >= 10000) {
       this.manifestFetchedAt = performance.now();
       this.manifestKey = key; this.loading = !this.liveOverride && !this.enabled;
-      void this.loadManifest(projection, key);
+      void this.loadManifest(projection);
     }
   }
 
-  private async loadManifest(projection: Projection, key: string): Promise<void> {
+  private async loadManifest(projection: Projection): Promise<void> {
+    const request = ++this.manifestRequest;
     try {
       const result = await this.services.get<{ recordings: SavedInvestigation[] }>(
         `/api/replays/${encodeURIComponent(projection.replay.id)}/recordings`);
-      if (this.manifestKey !== key) return;
+      if (request !== this.manifestRequest) return;
       if (!Array.isArray(result.recordings)) throw new Error("Invalid recording manifest; no results substituted.");
       this.rows = result.recordings;
-      if (!this.liveOverride) await this.enable();
-      else this.description = this.rows.length
+      if (!this.liveOverride) {
+        if (!this.enabled) await this.enable();
+      } else this.description = this.rows.length
         ? `${this.rows.length} preserved runs available. Live results are saved separately.`
         : "No compatible saved investigations. Live monitoring remains available.";
     } catch (error) {
-      if (this.manifestKey !== key) return;
+      if (request !== this.manifestRequest) return;
       this.description = "Recording library unavailable; no results substituted.";
       this.services.error(error);
     } finally {
-      if (this.manifestKey === key) {
+      if (request === this.manifestRequest) {
         this.loading = false; this.services.changed();
       }
     }
@@ -112,22 +120,30 @@ export class InvestigationPlayback {
 
   // Pause backend ingestion before starting the independent local navigation clock.
   async enable(): Promise<void> {
-    if (this.projection?.replay.workflow !== "agent_assisted") return;
+    if (this.enabled || this.projection?.replay.workflow !== "agent_assisted") return;
     const replayId = this.projection?.replay.id;
+    const version = ++this.selectionVersion;
+    this.loading = true; this.services.changed();
     try {
       await this.services.pauseLive();
-      if (this.projection?.replay.id !== replayId
+      if (version !== this.selectionVersion || this.projection?.replay.id !== replayId
         || this.projection.replay.workflow !== "agent_assisted") return;
       this.enabled = true; this.liveOverride = false;
       this.services.changed(); this.render();
     } catch (error) {
+      if (version !== this.selectionVersion) return;
       this.description = "Could not pause live ingestion; recording playback has not started.";
       this.services.error(error);
+    } finally {
+      if (version === this.selectionVersion) {
+        this.loading = false; this.services.changed();
+      }
     }
   }
   useLive(): void {
     this.stop(); this.enabled = false; this.liveOverride = true;
-    this.requested = ""; this.version++; this.frameLoading = false;
+    this.selectionVersion++;
+    this.requested = ""; this.version++; this.frameLoading = false; this.loading = false;
   }
   checkpoints(): SavedInvestigation[] {
     return this.rows;
@@ -203,10 +219,11 @@ export class InvestigationPlayback {
   }
   /** Fetch/cache one preserved frame; version checks prevent late reads replacing a new selection. */
   private async show(row: SavedInvestigation): Promise<void> {
-    if (!this.projection || this.requested === row.task_id) return;
-    this.requested = row.task_id;
+    const key = JSON.stringify([row.task_id, row.snapshot_id, row.input_hash, row.source_seconds, row.state]);
+    if (!this.projection || this.requested === key) return;
+    this.requested = key;
     this.frameLoading = true;
-    const version = ++this.version, replay = this.projection.replay;
+    const version = ++this.version, projection = this.projection, replay = projection.replay;
     box("automatic-state").textContent = `RECORDED · loading ${row.state} evidence +${row.source_seconds}s`;
     delete box("automatic-state").dataset.task;
     this.services.metrics(null, null, true, this.projection.server_time);
@@ -216,14 +233,26 @@ export class InvestigationPlayback {
     box("automatic-conclusion").hidden = false;
     box("automatic-conclusion").textContent = "No report shown while the selected evidence loads.";
     try {
-      let frame = this.frames.get(row.task_id);
+      let frame = this.frames.get(key);
       if (!frame) {
         frame = await this.services.get<RecordedFrame>(
           `/api/replays/${encodeURIComponent(replay.id)}/recordings/${encodeURIComponent(row.task_id)}`);
+        if (version !== this.version || !this.enabled) return;
+        const { snapshot } = frame;
         if (frame.snapshot.id !== row.snapshot_id || frame.snapshot.input_hash !== row.input_hash
+          || frame.snapshot.end_seconds !== row.source_seconds || frame.snapshot.site_id !== replay.site_id
+          || frame.snapshot.pack_version !== frame.pack.version || frame.pack.id !== projection.pack.id
           || frame.detail.task.id !== row.task_id || frame.detail.task.snapshot_id !== frame.snapshot.id
-          || frame.pack.version !== this.projection.pack.version) throw new Error("Recorded investigation scope mismatch");
-        this.frames.set(row.task_id, frame);
+          || frame.detail.task.site_id !== frame.snapshot.site_id
+          || frame.detail.task.generation_id !== frame.snapshot.generation_id
+          || frame.detail.task.state !== row.state || frame.detail.task.parent_id !== null
+          || frame.detail.task.role !== "operator_response"
+          || frame.pack.version !== projection.pack.version
+          || frame.detail.casefile && !inspectionReportMatches(frame.detail, frame.snapshot)
+          || frame.detail.children.some(child => child.site_id !== snapshot.site_id
+            || child.generation_id !== snapshot.generation_id || child.snapshot_id !== snapshot.id))
+          throw new Error("Recorded investigation scope mismatch");
+        this.frames.set(key, frame);
       }
       if (version !== this.version || !this.enabled) return;
       const tasks = [frame.detail.task, ...frame.detail.children];
@@ -252,6 +281,9 @@ export class InvestigationPlayback {
       delete box("automatic-state").dataset.task;
       box("automatic-conclusion").hidden = false;
       box("automatic-conclusion").textContent = "Recorded evidence could not be loaded; no report or safety clearance is implied.";
+      box("automatic-actions").replaceChildren(button("Retry recorded evidence", () => {
+        this.requested = ""; this.render(); this.services.changed();
+      }));
       box("agent-investigation-map").replaceChildren(node("p", "Recorded evidence unavailable. No map inferred."));
       renderIdleAgentWork(box("automatic-progress"), box("agent-findings"), true);
       this.services.error(error);

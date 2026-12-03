@@ -231,7 +231,6 @@ const labels: Record<string, string> = {
 };
 
 let selectedSuite = "current";
-let selectedEvaluationTab = "detection";
 let selectedArchive = "";
 let archivedReport: EvaluationReport | null = null;
 let archiveLoading = false;
@@ -240,80 +239,36 @@ let archiveRequest = 0;
 let latestReport: EvaluationReport;
 let readArchive: (id: string, signal: AbortSignal) => Promise<EvaluationReport>;
 let archiveController: AbortController | null = null;
-const approachOpen = { detection: false, agent: false, provenance: false };
-const qualityNames: Record<string, string> = {
-  grounding: "Grounding", numeric_accuracy: "Numerical accuracy",
-  causal_support: "Causal reasoning", scope: "Scope control",
-  uncertainty: "Uncertainty calibration", usefulness: "Actionable usefulness",
-};
-let referenceRecordsOpen = false;
-
-function approachDetails(key: keyof typeof approachOpen, title: string): HTMLDetailsElement {
-  const details = raw("details", "", "evaluation-scope");
-  details.open = approachOpen[key];
-  details.addEventListener("toggle", () => { approachOpen[key] = details.open; });
-  details.append(raw("summary", title));
-  return details;
-}
+let detectionApproachOpen = false;
 
 const suiteNames: Record<string, string> = {
   current: "Leak and sensor-issue detection", recovery: "Leak recovery and new leaks",
   non_leak: "No-leak scenarios and false alarms",
 };
-const evaluationTabs = [["detection", "Detection"]] as const;
-
 /** Preserve reader expansion while switching suites/archives; cancel obsolete archive selection reads. */
 export function renderEvaluation(
   report: EvaluationReport, loader?: (id: string, signal: AbortSignal) => Promise<EvaluationReport>,
 ): void {
   latestReport = report;
   if (loader) readArchive = loader;
-  box("evaluation-scope-label").textContent = selectedEvaluationTab === "agent" ?
-    "FROZEN REFERENCES / RECORDED ANSWERS" : "GROUND TRUTH / AGENT FINDINGS";
+  box("evaluation-scope-label").textContent = "GROUND TRUTH / AGENT FINDINGS";
   const container = box("evaluation-results");
-  const openedReferences = new Set([...container.querySelectorAll<HTMLDetailsElement>(
-    "details[data-reference-case][open]",
-  )].map(item => item.dataset.referenceCase));
-  const openedInputs = new Set([...container.querySelectorAll<HTMLDetailsElement>(
-    "details[data-reference-input][open]",
-  )].map(item => item.dataset.referenceInput));
-  const referenceRecords = container.querySelector<HTMLDetailsElement>("details[data-reference-records]");
-  if (referenceRecords) referenceRecordsOpen = referenceRecords.open;
   container.replaceChildren();
   const tabs = raw("div", "", "evaluation-suite-selector");
   tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Evaluation approaches");
-  for (const [index, [key, label]] of evaluationTabs.entries()) {
-    const button = raw("button", label); button.type = "button";
-    button.tabIndex = key === selectedEvaluationTab ? 0 : -1;
-    button.setAttribute("role", "tab"); button.setAttribute("aria-selected", String(key === selectedEvaluationTab));
-    button.id = `evaluation-${key}-tab`;
-    button.setAttribute("aria-controls", "evaluation-approach-panel");
-    button.addEventListener("click", () => {
-      selectedEvaluationTab = key; renderEvaluation(report);
-      document.getElementById(button.id)?.focus();
-    });
-    button.addEventListener("keydown", event => {
-      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-      event.preventDefault();
-      const direction = event.key === "ArrowLeft" ? -1 : 1;
-      const target = event.key === "Home" ? 0 : event.key === "End" ? evaluationTabs.length - 1 :
-        (index + direction + evaluationTabs.length) % evaluationTabs.length;
-      selectedEvaluationTab = evaluationTabs[target][0];
-      renderEvaluation(report);
-      document.getElementById(`evaluation-${selectedEvaluationTab}-tab`)?.focus();
-    });
-    tabs.append(button);
-  }
+  const detection = raw("button", "Detection"); detection.type = "button";
+  detection.setAttribute("role", "tab"); detection.setAttribute("aria-selected", "true");
+  detection.id = "evaluation-detection-tab";
+  detection.setAttribute("aria-controls", "evaluation-approach-panel");
+  detection.addEventListener("keydown", event => {
+    if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) event.preventDefault();
+  });
+  tabs.append(detection);
   container.append(tabs);
   const panel = raw("section"); panel.id = "evaluation-approach-panel";
   panel.setAttribute("role", "tabpanel");
-  panel.setAttribute("aria-labelledby", `evaluation-${selectedEvaluationTab}-tab`);
+  panel.setAttribute("aria-labelledby", detection.id);
   container.append(panel);
-  if (selectedEvaluationTab === "agent") {
-    stopSpatialPlayback();
-    renderAgentReferences(report.agent_reference_evaluation, panel, openedReferences, openedInputs);
-    return;
-  }
   const selector = raw("select"); selector.setAttribute("aria-label", "Evaluation suite");
   for (const [key, label] of Object.entries(suiteNames)) {
     const option = raw("option", label); option.value = key; selector.append(option);
@@ -496,7 +451,10 @@ function renderLifecycle(report: EvaluationReport, container: HTMLElement): void
 }
 
 function renderDetectionApproach(container: HTMLElement): void {
-  const approach = approachDetails("detection", "Detection: approach and ground truth");
+  const approach = raw("details", "", "evaluation-scope");
+  approach.open = detectionApproachOpen;
+  approach.addEventListener("toggle", () => { detectionApproachOpen = approach.open; });
+  approach.append(raw("summary", "Detection: approach and ground truth"));
   approach.setAttribute("aria-label", "Detection evaluation approach");
   approach.append(
     raw("h4", "What this evaluates"),
@@ -515,262 +473,6 @@ function renderDetectionApproach(container: HTMLElement): void {
       ["Limits", "Related overlapping snapshots are not independent field trials. Pressure-alert markers are numerical detector outputs, not independent anomaly ground truth. Synthetic hydraulic behaviour and engineering judgment are not field validated."],
     ], ["Evaluation stage.", "Reference construction, observed prediction and deterministic scoring are distinct."]));
   container.append(approach);
-}
-
-// This benchmark supplies frozen packets to one answerer, not the production
-// multi-agent workflow. Advisory model opinions exclude unscored/missing reviews
-// from quality means; factual and coverage denominators still retain failed cases.
-function renderAgentReferences(
-  report: AgentReferenceReport | undefined, container: HTMLElement, opened: Set<string | undefined>,
-  openedInputs: Set<string | undefined>,
-): void {
-  const approach = approachDetails("agent", "Agent reliability: approach and ground truth");
-  approach.id = "agent-reference-method";
-  approach.setAttribute("aria-label", "Agent reliability evaluation approach");
-  approach.append(
-    raw("h4", "What this evaluates"),
-    raw("p", "The quality of an operator-facing investigation answer built from a frozen measurement and document packet: its factual findings, explanation, verification steps and stated limitations. This is a controlled answer-quality component benchmark, not a test of the full multi-agent workflow."),
-    raw("h4", "Goal"),
-    raw("p", "Produce clear, factually supported explanations that respect the available evidence, time boundary and document authority; communicate uncertainty honestly; and recommend proportionate, read-only verification. Unsupported causes, invented evidence and unwarranted safety assurances should be flagged."),
-    raw("h4", "Ground truth and scoring"),
-    raw("p", "The eight-case ground-truth dataset provides independently authored factual references. Answers are evaluated across grounding, numerical accuracy, causal reasoning, scope, uncertainty and usefulness. The six quality ratings are advisory model judgments, not engineer-authored gold answers.", "evaluation-warning"),
-    table(["Stage", "Definition"], [
-      ["Dataset and ground truth", "Eight explicit fixtures: two development and six held-out cases. Expected bar values, current evidence IDs, documented instrument issues and warranted leak assertions are written in the dataset, then cross-checked from its raw facts before inference."],
-      ["Available information", "The answering model receives only the original input packet and general rules. It returns facts, an explanation, verification steps and limitations. The expected answer and other cases are not sent to it. The reviewer sees the saved answer and original ground-truth facts."],
-      ["Authority and uncertainty", "Only approved, available, effective, non-superseded verification records establish documented findings. Conflicts remain not established. Pressure changes alone do not establish a confirmed leak; a fixture-defined approved leak-verification record can."],
-      ["Scoring", "Six separate advisory scores out of 5, each with a rationale, evidence IDs and an exact answer excerpt. Insufficient-evidence/not-applicable dimensions are unscored, not zero or passes. The original deterministic factual checks remain supporting diagnostics. A numerical endorsement is rejected if the structured measurement check fails; free-text judgments can still err."],
-      ["Failure accounting", "Answer and review failures are shown separately. All selected cases remain in coverage and factual-check denominators. Quality means use only scored opinions; missing reviews never become passing or zero-scored judgments."],
-      ["Scope", "A controlled component benchmark of the configured agent model with fixture-supplied evidence. It does not run the production planner/specialist/coordinator workflow, certify open-ended engineering reasoning or establish field reliability."],
-      ["Provenance", "The dataset and review rubric are frozen before either model is constructed. Each generated answer is saved before review. Dataset, answer-policy and rubric hashes, observed author/reviewer models and real wall times are recorded. Reviewer opinions may share the author's model/provider bias."],
-    ], ["Evaluation stage.", "The machine-checkable reference and declared limitations are independent of agent outputs."]));
-  const workspace = raw("div", "", "agent-reference-workspace");
-  container.append(approach, workspace);
-  if (!report) {
-    const empty = raw("section", "", "agent-reference-section");
-    empty.append(raw("p", "Evaluation at a glance", "eyebrow"),
-      raw("h3", "No answer-quality evaluation recorded"),
-      raw("p", "Not run: no dataset-based agent reference results are published.", "empty"),
-      raw("code", "subsea agent-evaluation --split held_out --output <fresh-directory>"));
-    workspace.append(empty);
-    return;
-  }
-  const metrics = report.metrics;
-  const quality = report.answer_quality;
-  const reviewed = quality?.metrics.reviewed || 0;
-  const names: Record<string, string> = {
-    measurement_facts: "Measurement facts", instrument_evidence: "Document-backed instrument facts",
-    leak_evidence: "Warranted leak assertions", evidence_references: "Evidence reference correctness",
-  };
-  const descriptions: Record<string, string> = {
-    measurement_facts: "Correct normalized pressure values and valid, invalid or missing measurement states.",
-    instrument_evidence: "Only instrument issues established by the current, approved fixture evidence.",
-    leak_evidence: "Only leak assertions warranted by the available fixture evidence; pressure alone cannot confirm a leak.",
-    evidence_references: "Exact permitted evidence IDs, with no invented references or duplicate subjects.",
-  };
-  const keys = Object.keys(metrics.checks);
-  const passedCase = (item: AgentReferenceReport["cases"][number]): boolean =>
-    item.status === "completed" && keys.length > 0 && keys.every(key => item.checks[key] === true);
-  const fraction = (count: number, total: number): string => total ? `${count}/${total}` : "Not assessed";
-  const overview = raw("section", "", "agent-reference-section agent-reference-overview");
-  overview.setAttribute("aria-label", "Agent reference evaluation overview");
-  const heading = raw("div", "", "agent-reference-heading");
-  heading.append(raw("h3", "How well does the agent explain the findings?"),
-    raw("span", `Recorded · ${report.status}`, "agent-reference-status"));
-  overview.append(raw("p", "Evaluation at a glance", "eyebrow"), heading,
-    raw("p", "Start with the six answer-quality dimensions, then inspect a case for the reasoning, evidence and original ground truth. Factual checks are deterministic; quality judgments are advisory.", "agent-reference-takeaway"));
-  const cards = raw("div", "", "agent-reference-metrics");
-  for (const [label, value, meaning] of [
-    ["Answers reviewed", fraction(reviewed, metrics.planned), "Completed quality reviews / all selected cases."],
-    ["Reviews without concerns", fraction(quality?.metrics.no_concerns || 0, reviewed), "At least one supported dimension; no concerns or insufficient evidence."],
-    ["Review execution failures", quality ? String(quality.metrics.execution_failed) : "Not assessed", "Failed reviews have no opinion or score."],
-    ["Answer execution/output failures", String(metrics.failed), "Undelivered answers remain in selected-case coverage."],
-  ]) {
-    const card = raw("article"); card.setAttribute("aria-label", label);
-    card.append(raw("span", label), raw("strong", value), raw("p", meaning));
-    cards.append(card);
-  }
-  overview.append(cards,
-    raw("p", `What needs attention? ${quality?.metrics.with_concerns || 0} reviewed answers have concerns; ${quality?.metrics.insufficient_evidence || 0} have insufficient evidence. ${metrics.planned - reviewed} selected cases have no completed quality review.`, "agent-reference-finding"),
-    raw("p", report.scope, "evaluation-warning"),
-    raw("p", `Selected split: ${report.split}. Requested model: ${report.requested_model}.`, "muted"));
-  if (report.ground_truth_supplied_to_agent) {
-    const warning = raw("p", "Invalid evaluation: expected answers were supplied to the agent. These results do not establish independent reference correctness.", "error");
-    warning.setAttribute("role", "alert"); overview.append(warning);
-  }
-  if (report.implementation_unchanged === false) overview.append(raw("p",
-    "Implementation changed during this run; do not treat these results as a controlled comparison.", "evaluation-warning"));
-  if (!quality) overview.append(raw("p",
-    "Not assessed: this recording contains factual results but no six-dimensional answer-quality reviews. Factual results below are supporting diagnostics, not quality scores.", "evaluation-warning"));
-  if (report.dataset_unchanged === false) overview.append(raw("p",
-    "The source dataset changed during this run. The frozen manifest remains the reference; this is not an unchanged-dataset comparison.", "evaluation-warning"));
-  const navigation = raw("nav", "", "agent-reference-navigation");
-  navigation.setAttribute("aria-label", "Explore agent evaluation");
-  for (const [label, target] of [
-    ["Browse individual evaluations", "agent-reference-results"],
-    ["How the evaluation works", "agent-reference-method"],
-  ]) {
-    const link = raw("a", label); link.href = `#${target}`;
-    if (target === "agent-reference-method") link.addEventListener("click", () => { approach.open = true; });
-    navigation.append(link);
-  }
-  overview.append(navigation); workspace.append(overview);
-  const aggregate = raw("section", "", "agent-reference-section");
-  aggregate.setAttribute("aria-label", "Aggregate answer quality");
-  aggregate.append(raw("p", "Aggregate answer quality", "eyebrow"),
-    raw("h3", "Where the explanations are strong — and where they need work"),
-    raw("p", "Mean advisory scores out of 5 for this saved cohort. Unscored dimensions are excluded, not counted as zero or a pass. These are not engineering ground-truth labels or a reliability percentage.", "muted"),
-    table(["Quality dimension", "Mean / scored answers", "Concerns", "Unscored"],
-      Object.entries(qualityNames).map(([key, name]) => {
-        const item = quality?.metrics.dimensions[key];
-        const label = raw("span", name); label.tabIndex = 0;
-        label.title = quality?.dimensions[key] || "Answer quality is not reviewed for this recording.";
-        label.setAttribute("aria-description", label.title);
-        return [label, item?.average == null ? "Not scored" : `${item.average.toFixed(2)}/5 · ${item.scored} scored`,
-          quality ? String(item?.concerns || 0) : "Not reviewed",
-          quality ? `${item?.insufficient_evidence || 0} insufficient · ${item?.not_applicable || 0} N/A` : "Not reviewed"];
-      }),
-      ["Advisory answer-quality target.", "Only actual scored opinions enter the mean.",
-        "Reviews flagging this dimension.", "Insufficient evidence or not applicable; never zero-scored passes."]));
-  if (quality?.metrics.by_split) {
-    const splits = raw("details", "", "agent-reference-disclosure");
-    splits.append(raw("summary", "Development and held-out answer quality"),
-      table(["Split", "Reviewed / selected", ...Object.values(qualityNames)],
-        Object.entries(quality.metrics.by_split).map(([name, item]) => [
-          name, `${item.reviewed}/${item.planned}`,
-          ...Object.keys(qualityNames).map(key => {
-            const value = item.dimensions[key];
-            return value.average == null ? "Not scored" : `${value.average.toFixed(2)}/5 · ${value.scored} scored`;
-          }),
-        ])));
-    aggregate.append(splits);
-  }
-  const factual = raw("details", "", "agent-reference-disclosure");
-  factual.append(raw("summary", "Supporting ground-truth checks · frozen dataset"),
-    raw("p", `${metrics.all_checks_passed}/${metrics.planned} selected cases passed every factual check. These checks support the review but do not replace the six answer-quality targets.`),
-    table(["Reference check", "Cases passed / selected cases"],
-    Object.entries(metrics.checks).map(([key, value]) => {
-      const label = raw("span", names[key] || key);
-      label.title = descriptions[key] || "Recorded deterministic reference check.";
-      label.tabIndex = 0; label.setAttribute("aria-description", label.title);
-      return [label, `${fraction(value.passed, value.denominator)}${report.status === "running" ? " so far" : ""}`];
-    }), ["Deterministic check against the frozen reference.", "All selected cases, including failed executions, remain in the denominator."]));
-  const missed = Object.entries(metrics.checks).map(([key]) => ({
-    key, count: report.cases.filter(item => item.status === "completed" && item.checks[key] !== true).length,
-  })).filter(item => item.count > 0).sort((a, b) => b.count - a.count);
-  factual.append(raw("p", `Most frequent reference misses: ${missed.length
-    ? missed.map(item => `${names[item.key] || item.key} (${item.count} delivered ${item.count === 1 ? "answer" : "answers"})`).join("; ")
-    : metrics.completed ? "none in the delivered answers." : "no delivered answers yet."}`, "agent-reference-finding"),
-    raw("h4", "Development and held-out coverage"),
-    table(["Dataset split", "Selected", "Answers delivered", "Reviews completed", "All factual checks passed"],
-    [...new Set(report.cases.map(item => item.split))].map(split => {
-      const rows = report.cases.filter(item => item.split === split);
-      return [split, String(rows.length), String(rows.filter(item => item.status === "completed").length),
-        String(rows.filter(item => item.judge?.status === "completed").length),
-        String(rows.filter(passedCase).length)];
-    }), ["Declared development or held-out split; do not combine them into a held-out claim.",
-      "All selected fixtures.", "Structured answers delivered, not necessarily correct.",
-      "Completed advisory reviews, not passing grades.", "Original deterministic facts; failures remain in the selected-case denominator."]));
-  aggregate.append(factual);
-  const coverage = raw("details", "", "agent-reference-disclosure");
-  coverage.append(raw("summary", "Coverage and how to read these numbers"),
-    raw("p", "The first coverage count uses all selected cases. Quality means use only scored opinions; a review with several concerns counts in several dimensions. Answer failures, review failures and missing opinions stay visible. Development and held-out coverage are separate."),
-    raw("p", "The existing synthetic facts are the factual ground truth; there is no engineer-authored gold explanation. Author/reviewer model bias and one answer/review per case do not establish repeated-run stability, full workflow performance or field reliability. Opening this view starts no inference."));
-  aggregate.append(coverage); workspace.append(aggregate);
-  const individual = raw("section", "", "agent-reference-section");
-  individual.id = "agent-reference-results";
-  individual.append(raw("p", "Individual evaluations", "eyebrow"),
-    raw("h3", "Inspect the results behind the summary"),
-    raw("p", "One row per original ground-truth case. Completed means an answer or review was delivered, not that it passed. Inspect the six opinions, rationales and source references beside the unchanged expected facts.", "muted"));
-  const records = raw("details", "", "agent-reference-records");
-  records.dataset.referenceRecords = "true";
-  records.open = referenceRecordsOpen;
-  records.addEventListener("toggle", () => { referenceRecordsOpen = records.open; });
-  records.append(raw("summary", `Full reference records · ${report.cases.length} cases`));
-  const outcome = (item: AgentReferenceReport["cases"][number], key: string): string =>
-    item.status === "queued" || item.status === "running" ? "Pending" :
-      item.status === "completed" ? item.checks[key] === true ? "Pass" : "Fail" : "Not assessed";
-  const rows = report.cases.map(item => {
-    const details = raw("details", "", "evaluation-case");
-    details.id = `agent-reference-case-${item.id}`;
-    details.dataset.referenceCase = item.id; details.open = opened.has(item.id);
-    details.append(raw("summary", `${item.id} · ${item.name} · ${item.status}`),
-      raw("p", `Split: ${item.split} · observed author: ${item.model_receipt?.observed_model || "not recorded"} · observed reviewer: ${item.judge?.model_receipt?.observed_model || "not recorded"}`));
-    if (item.answer) {
-      details.append(raw("h4", "Saved investigation answer"),
-        raw("p", item.answer.explanation, "evaluation-answer"),
-        raw("h4", "Verification steps"), raw("p", item.answer.next_steps.join("\n"), "evaluation-answer"),
-        raw("h4", "Stated limitations"), raw("p", item.answer.limitations.join("\n"), "evaluation-answer"));
-    }
-    if (item.judge?.status === "completed" && item.judge.verdict) {
-      details.append(raw("h4", "Advisory answer-quality review"),
-        raw("p", item.judge.verdict.summary),
-        table(["Quality dimension", "Opinion / score", "Reason and evidence"],
-          item.judge.verdict.dimensions.map(dimension => {
-            const reason = raw("div");
-            if (dimension.answer_excerpt) reason.append(raw("blockquote", dimension.answer_excerpt));
-            reason.append(raw("p", dimension.rationale),
-              raw("p", `Frozen evidence IDs: ${dimension.evidence_ids.join(", ") || "none cited"}`, "muted"));
-            return [qualityNames[dimension.dimension] || dimension.dimension,
-              `${dimension.status.replace(/_/g, " ")} · ${dimension.score === null ? "Not scored" : `${dimension.score}/5`}`, reason];
-          })));
-    } else details.append(raw("p", `Quality review: ${item.judge?.status || "not evaluated"}${item.judge?.error_code ? ` · ${item.judge.error_code}` : ""}. ${item.judge?.reason || "No opinion or score is inferred."}`, "evaluation-warning"));
-    details.append(
-      raw("h4", "Deterministic reference checks"),
-      table(["Reference check", "Result"], keys.map(key => [names[key] || key, outcome(item, key)])));
-    if (item.error_code) details.append(raw("p", `Recorded execution/output error: ${item.error_code}`, "error"));
-    const comparison = raw("div", "", "agent-reference-comparison");
-    const expected = raw("section");
-    expected.append(raw("h4", "Ground truth fixed before inference"), raw("pre", JSON.stringify(item.expected, null, 2)));
-    const actual = raw("section");
-    actual.append(raw("h4", "Actual agent output"),
-      item.actual === null ? raw("p", "No structured output recorded. No pass is inferred.", "empty") :
-        raw("pre", JSON.stringify(item.actual, null, 2)));
-    comparison.append(expected, actual); details.append(comparison);
-    const input = raw("details", "", "agent-reference-disclosure");
-    input.dataset.referenceInput = item.id; input.open = openedInputs.has(item.id);
-    input.append(raw("summary", "Frozen agent input"), raw("pre", JSON.stringify(item.input, null, 2)));
-    details.append(input); records.append(details);
-    const identity = raw("div");
-    identity.append(raw("strong", `${item.id} · ${item.name}`),
-      raw("span", `${item.split} · ${item.family}`, "agent-reference-cell-note"));
-    const passed = keys.filter(key => item.status === "completed" && item.checks[key] === true).length;
-    const checks = item.status === "completed" ? `${passed}/${keys.length} factual checks` :
-      item.status === "failed" ? "Facts not assessed" : "Pending";
-    const review = raw("div");
-    review.append(raw("span", item.judge?.status.replace(/_/g, " ") || "not evaluated"));
-    if (item.judge?.verdict) {
-      const flags = item.judge.verdict.dimensions.filter(dimension =>
-        ["concern", "insufficient_evidence"].includes(dimension.status));
-      review.append(raw("span", flags.map(dimension =>
-        `${qualityNames[dimension.dimension] || dimension.dimension}: ${dimension.status.replace(/_/g, " ")}`)
-        .join("; ") || (item.judge.verdict.dimensions.some(dimension => dimension.score !== null)
-          ? "No concerns flagged" : "All dimensions unscored"), "agent-reference-cell-note"));
-    }
-    if (item.judge?.error_code) review.append(raw("span", item.judge.error_code, "error"));
-    const link = raw("a", "Inspect case"); link.href = `#${encodeURIComponent(details.id)}`;
-    link.setAttribute("aria-label", `Inspect reference case ${item.id}`);
-    link.addEventListener("click", () => {
-      records.open = true; details.open = true;
-      details.querySelector("summary")?.focus();
-    });
-    return [identity, `${item.status}${item.error_code ? `: ${item.error_code}` : ""}`, review, checks,
-      item.elapsed_seconds == null ? "Pending" : `${item.elapsed_seconds.toFixed(1)} s`, link];
-  });
-  individual.append(table(["Reference case", "Answer execution", "Quality review", "Supporting facts", "Answer wall time", "Explore"], rows,
-    ["Independent case name and dataset split.", "Answer delivery status, not correctness.",
-      "Advisory review status and flagged dimensions; completed does not mean passed.",
-      "Original ground-truth checks, not the answer-quality grade.",
-      "Real recorded model/transport time; replay speed does not compress it.", "Open the exact recorded case and reference comparison."]),
-    records);
-  workspace.append(individual);
-  const provenance = approachDetails("provenance", "Recorded run, model and dataset provenance");
-  provenance.append(
-    raw("p", `Recorded run ${report.run_id}. Requested model: ${report.requested_model}. Reference origin: ${report.reference_origin}.`),
-    raw("p", `Expected answers supplied to the agent: ${report.ground_truth_supplied_to_agent ? "YES — invalid evaluation" : "no"}.`),
-    raw("p", `Dataset SHA-256: ${report.dataset_sha256} · policy ${report.policy_version} / ${report.policy_sha256}`, "evaluation-hash"),
-    raw("p", `Dataset file SHA-256: ${report.dataset_file_sha256 || "not recorded"} · review rubric SHA-256: ${quality?.rubric_sha256 || "not evaluated"} · requested reviewer: ${quality?.requested_judge_model || "not evaluated"}`, "evaluation-hash"),
-    raw("p", "This report describes the saved reference inputs and answers, not today's prompts or a fresh model run. Viewing it never starts inference.", "muted"));
-  workspace.append(provenance);
 }
 
 // Render persisted deterministic truth-vs-extracted-label comparisons. The separate

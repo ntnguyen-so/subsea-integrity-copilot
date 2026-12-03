@@ -1,0 +1,211 @@
+{
+  "schema_version": "s7-trace-documentation-audit-v1",
+  "trace_id": "f96023e059e6586f6f9e136bf65cc8ba",
+  "local_url": "http://127.0.0.1:3001/project/subsea-copilot/traces/f96023e059e6586f6f9e136bf65cc8ba",
+  "provenance": {
+    "langfuse_read": "Authenticated loopback GET /api/public/v2/observations; fields core,basic,time,io,metadata,model,usage; one page of 67 observations; no next cursor.",
+    "application_read": "Scoped subsea_tools_ro database reads of existing root/specialist tasks, snapshot, replay, and executed tool receipts.",
+    "new_model_inference": false,
+    "runtime_or_task_mutations": false,
+    "raw_capture_location": "Session artifacts only; this file is a selected documentation audit, not a full trace or task export.",
+    "map_extraction_verification": "Not established by the supplied investigation trace; separate extraction was not audited."
+  },
+  "scope": {
+    "scenario": "S7",
+    "seed": 2026,
+    "mode": "live",
+    "source_version": "pressure-v3",
+    "window_start": "2026-01-01T00:01:00Z",
+    "window_end": "2026-01-01T00:02:00Z",
+    "source_clock_seconds": 125.0,
+    "input_hash": "ec4ffee81a413d9a78368b137bf29328b35704c34d76bb96a377dd4fe0177e00",
+    "decision_policy": "llm-diagnosis-v1",
+    "response_protocol": "engineer-v2",
+    "review_protocol": "semantic-grounding-v2",
+    "same_measurements_as_archived_example": "docs/evidence/diagnosis-first-v2-S7-120.json",
+    "archived_example_root_task_id": "95178929-c75b-5f84-9507-d9195a336311",
+    "same_report_as_archived_example": false
+  },
+  "observed_counts": {
+    "observations": 67,
+    "by_type": {
+      "AGENT": 5,
+      "GENERATION": 10,
+      "TOOL": 45,
+      "GUARDRAIL": 7
+    },
+    "error_level_observations": 0,
+    "non_null_inputs": 0,
+    "non_null_outputs": 0,
+    "tool_receipt_errors": 0,
+    "required_intake_calls": 36,
+    "model_selected_followup_calls": 9,
+    "origin_verification": "Required IDs equal uuid5(NAMESPACE_URL, json.dumps([task.id, task.snapshot_id, receipt.name, receipt.arguments, 'required-intake-v1'], sort_keys=True)); all 45 trace call IDs resolve to the saved task receipts. dispatch_origin is absent from this trace."
+  },
+  "ui_alignment": {
+    "direct_ui_check": "Existing Chrome tab at the exact supplied trace ID, selected observation 36be85ef81b602df.",
+    "selected_plan_local_timestamp": "2026-11-10 06:52:32.121",
+    "selected_plan_utc_timestamp": "2026-11-09T23:52:32.121Z",
+    "display_timezone": "UTC+07:00",
+    "trace_header_duration": "3m 19s",
+    "observation_extent_seconds": 199.748,
+    "database_root_created_to_updated_seconds": 202.05111,
+    "log_view_start_column": "Elapsed since trace start, not simulation seconds.",
+    "selected_plan_preview_input": "undefined",
+    "selected_plan_preview_output": "undefined",
+    "simulation_target_seconds": 120,
+    "snapshot_source_clock_seconds": 125,
+    "source_distinction": "Trace UI exposes observation identities, structure and timing. Document bodies, accepted report text and semantic-review details are from the same linked database execution."
+  },
+  "direct_child_counts": [
+    {
+      "observation_id": "c9b2d4bf9b01ab6a",
+      "name": "agent.investigation",
+      "items": 5,
+      "by_type": {"AGENT": 3, "GENERATION": 1, "GUARDRAIL": 1}
+    },
+    {
+      "observation_id": "cc022cee34c5f28f",
+      "name": "agent.sensor_quality",
+      "items": 8,
+      "by_type": {"TOOL": 6, "GENERATION": 1, "GUARDRAIL": 1}
+    },
+    {
+      "observation_id": "96827b2a6745ed0f",
+      "name": "agent.operator_response",
+      "items": 1,
+      "by_type": {"AGENT": 1}
+    },
+    {
+      "observation_id": "b44770982cfc011b",
+      "name": "agent.event_diagnosis",
+      "items": 29,
+      "by_type": {"TOOL": 24, "GENERATION": 4, "GUARDRAIL": 1}
+    },
+    {
+      "observation_id": "49b2c9ebc03971a3",
+      "name": "agent.operator_response",
+      "items": 23,
+      "by_type": {"TOOL": 15, "GENERATION": 4, "GUARDRAIL": 4}
+    }
+  ],
+  "tasks": [
+    {
+      "id": "8801bed8-10f2-53c1-9c08-9e8ad1dcdc2e",
+      "role": "operator_response",
+      "state": "SUCCEEDED",
+      "error_code": null,
+      "model_calls": 5,
+      "tool_calls": 15,
+      "required_intake_calls": 15,
+      "model_selected_followup_calls": 0,
+      "created_at": "2026-11-09T23:52:29.268773Z",
+      "updated_at": "2026-11-09T23:55:51.319883Z"
+    },
+    {
+      "id": "ebcd628b-3a96-52ef-bd93-5aa5642f396d",
+      "role": "sensor_quality",
+      "state": "SUCCEEDED",
+      "error_code": null,
+      "model_calls": 1,
+      "tool_calls": 6,
+      "required_intake_calls": 6,
+      "model_selected_followup_calls": 0
+    },
+    {
+      "id": "76aec3ef-0dd2-5c30-ad8d-81efda5858dc",
+      "role": "event_diagnosis",
+      "state": "SUCCEEDED",
+      "error_code": null,
+      "model_calls": 4,
+      "tool_calls": 24,
+      "required_intake_calls": 15,
+      "model_selected_followup_calls": 9
+    }
+  ],
+  "selected_observations": {
+    "initial_root_attempt": {
+      "id": "c9b2d4bf9b01ab6a",
+      "name": "agent.investigation",
+      "start_time": "2026-11-09T23:52:31.645Z",
+      "end_time": "2026-11-09T23:52:39.240Z",
+      "outcome": "WAITING_ON_CHILD",
+      "interpretation": "Initial attempt only, not the final database task state or full wall duration."
+    },
+    "history_search": {
+      "id": "7e29346487b54537",
+      "name": "tool.history.search",
+      "task_id": "76aec3ef-0dd2-5c30-ad8d-81efda5858dc",
+      "call_id": "0ef2d423-7161-5dcf-8e57-1ffc6201265d",
+      "outcome": "completed"
+    },
+    "history_read": {
+      "id": "755c3152fe34f0e6",
+      "name": "tool.history.read",
+      "task_id": "76aec3ef-0dd2-5c30-ad8d-81efda5858dc",
+      "call_id": "b8ebbf80-979a-57fa-84e2-d9bf11f979db",
+      "outcome": "completed",
+      "document_ids_in_saved_receipt": [
+        "OP-P2-EXTENDED-001",
+        "MAINT-P7-GW-002",
+        "LOG-EXTENDED-COVERAGE-001",
+        "PROC-EXTENDED-001",
+        "DRAFT-P5-EXTENDED-001",
+        "MAINT-P7-GW-001"
+      ]
+    },
+    "model_selected_comparison": {
+      "id": "61ac6d3a1c4c4def",
+      "name": "tool.history.compare",
+      "call_id": "subsea_8a7431c8ddd045a68718544a94950bb5",
+      "start_seconds": 80,
+      "split_seconds": 100,
+      "end_seconds": 120,
+      "sensor_count": 24,
+      "paired_only": true,
+      "intent": "test_instrumentation",
+      "check_question": "Does P6-ST8-B become constant while its partner and alternate-gateway references vary, and do finer paired profiles distinguish isolated drift and intermittent excursions?"
+    },
+    "first_critic_guardrail": {
+      "id": "1ef6bbfa3762b751",
+      "name": "Response Coordinator / critic-0 check: passed",
+      "interpretation": "Valid review response; not proof that its candidate report was accepted."
+    },
+    "final_coordinator_attempt": {
+      "id": "49b2c9ebc03971a3",
+      "name": "agent.operator_response",
+      "start_time": "2026-11-09T23:54:10.611Z",
+      "end_time": "2026-11-09T23:55:51.393Z",
+      "outcome": "SUCCEEDED"
+    }
+  },
+  "initial_comparison_batches": {
+    "sensor_counts": [24, 24, 24, 24, 16],
+    "start_seconds": 0,
+    "split_seconds": 60,
+    "end_seconds": 120,
+    "paired_only": true
+  },
+  "semantic_review": {
+    "decisions_in_order": ["revise", "accept"],
+    "first_review_unsupported_unit": "answer",
+    "unsupported_excerpt": "some archived comparison bodies were unavailable",
+    "review_reason": "The claim that archived comparison bodies were unavailable is not established by the supplied evidence.",
+    "correction_instruction": "Remove this unsupported availability claim. Retain the evidenced synthetic-data, partial-health-review and incomplete-operating-log limitations.",
+    "unsupported_excerpt_absent_from_final_main_answer": true,
+    "all_guardrail_checks_named_passed": true,
+    "private_model_reasoning_available": false
+  },
+  "accepted_main_answer": {
+    "inspection_priority_segment": "P5",
+    "inspection_priority_start_m": 700,
+    "inspection_priority_end_m": 900,
+    "verbatim_excerpt": "First prioritize engineering inspection planning on P5 between ST4 and ST5, chainage 700\u2013900 m. This is a pressure-peak focus, not a proven physical leak bracket.",
+    "comparison_context_start_m": 500,
+    "comparison_context_end_m": 1100,
+    "physical_leak_confirmed": false,
+    "archived_example_priority_start_m": 600,
+    "archived_example_priority_end_m": 1000,
+    "midpoint_rule_observed_in_this_trace_answer": false
+  }
+}

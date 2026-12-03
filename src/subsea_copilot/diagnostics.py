@@ -184,7 +184,9 @@ def analyze_window(
         # >=0.85. It is considered only when the paired instrument disagrees.
         trend = False
         if (
-            not screening_only and model and len(times) >= pack.persistence_seconds
+            not screening_only
+            and model
+            and len(times) >= pack.persistence_seconds
             and len(set(times)) > 1
         ):
             ordered = sorted(zip(times, readings, strict=True))
@@ -306,9 +308,10 @@ def analyze_window(
         while index < len(components):
             previous, previous_common = components[index]
             overlap = common & previous_common
-            if set(merged).intersection(sensor.id for sensor in previous) and _duration(
-                sorted(overlap), pack.sample_seconds
-            ) >= pack.persistence_seconds:
+            if (
+                set(merged).intersection(sensor.id for sensor in previous)
+                and _duration(sorted(overlap), pack.sample_seconds) >= pack.persistence_seconds
+            ):
                 merged.update((sensor.id, sensor) for sensor in previous)
                 common = overlap
                 components.pop(index)
@@ -332,7 +335,7 @@ def analyze_window(
     broad = len(sustained_changes) >= max(pack.min_observers, len(pack.sensors) // 2)
     multiple_regions = len(components) > 1
     transient = False
-    for anchor in ([] if screening_only else pack.sensors):
+    for anchor in [] if screening_only else pack.sensors:
         for timestamp in stats[anchor.id]["excursions"]:
             group = [
                 sensor
@@ -397,9 +400,8 @@ def analyze_window(
     for finding in findings:
         value = finding.model_dump(
             mode="json",
-            exclude={"evidence_ids"} | (
-                {"drift_suspected", "peer_disagreement"} if screening_only else set()
-            ),
+            exclude={"evidence_ids"}
+            | ({"drift_suspected", "peer_disagreement"} if screening_only else set()),
         )
         finding.evidence_ids = [
             ledger("sensor_health", value, "sensor_health", finding.sensor_id),
@@ -423,21 +425,26 @@ def analyze_window(
                 recent_period_seconds=[end_seconds - 20, end_seconds],
             )
             final_values = [
-                row.value for row in groups[finding.sensor_id]
-                if row.validity == "usable" and row.value is not None
+                row.value
+                for row in groups[finding.sensor_id]
+                if row.validity == "usable"
+                and row.value is not None
                 and end - timedelta(seconds=5) <= row.observed_at < end
             ]
             window_values = [
-                row.value for row in groups[finding.sensor_id]
+                row.value
+                for row in groups[finding.sensor_id]
                 if row.validity == "usable" and row.value is not None
             ]
             periods.update(
                 recent_5s_pressure_drop_bar=reference - float(np.median(final_values))
-                if reference is not None and final_values else None,
+                if reference is not None and final_values
+                else None,
                 recent_5s_period_seconds=[end_seconds - 5, end_seconds],
                 recent_5s_usable_samples=len(final_values),
                 usable_pressure_range_bar=float(max(window_values) - min(window_values))
-                if window_values else None,
+                if window_values
+                else None,
             )
             for direction, key in (("drop", "drops"), ("rise", "rises")):
                 run = _longest_run(stats[finding.sensor_id][key], pack.sample_seconds)
@@ -473,7 +480,8 @@ def analyze_window(
         else (
             "COVERAGE_LOST"
             if coverage < pack.min_coverage
-            or not screening_only and len(domains) < pack.min_failure_domains
+            or not screening_only
+            and len(domains) < pack.min_failure_domains
             else ("DEGRADED" if degraded else "NORMAL")
         ),
         expected_samples=expected,
@@ -506,25 +514,31 @@ def analyze_window(
         set.intersection(*(stats[sensor.id]["drops"] for sensor in support)) if support else set()
     )
     persistence = _duration(sorted(joint), pack.sample_seconds)
-    event_id = None if screening_only else ledger(
-        "event_criteria",
-        {
-            "hypothesis": hypothesis,
-            "supporting_sensor_ids": support_ids,
-            "failure_domain_count": failure_domain_count,
-            "station_count": len({sensor.station_id for sensor in support}),
-            "persistence_seconds": persistence,
-            "detector": "pressure-median-mad-v2",
-            "criteria": "pressure-investigation-v2",
-            "operating_context": (
-                "No valve/compressor records supplied; operator verification required"
-            ),
-        },
-        "hypothesis",
+    event_id = (
+        None
+        if screening_only
+        else ledger(
+            "event_criteria",
+            {
+                "hypothesis": hypothesis,
+                "supporting_sensor_ids": support_ids,
+                "failure_domain_count": failure_domain_count,
+                "station_count": len({sensor.station_id for sensor in support}),
+                "persistence_seconds": persistence,
+                "detector": "pressure-median-mad-v2",
+                "criteria": "pressure-investigation-v2",
+                "operating_context": (
+                    "No valve/compressor records supplied; operator verification required"
+                ),
+            },
+            "hypothesis",
+        )
     )
     event = EventAssessment(
         hypothesis=hypothesis,
-        eligible_hypotheses=[] if screening_only else [hypothesis, "insufficient_evidence"]
+        eligible_hypotheses=[]
+        if screening_only
+        else [hypothesis, "insufficient_evidence"]
         if hypothesis != "insufficient_evidence"
         else [hypothesis],
         supporting_sensor_ids=support_ids,
@@ -535,7 +549,8 @@ def analyze_window(
         counterevidence=limitations[1:],
         eligible_location=hypothesis == "suspected_leak",
         criteria_id="measurement-only-no-domain-decision"
-        if screening_only else "pressure-investigation-v2",
+        if screening_only
+        else "pressure-investigation-v2",
     )
     location = None
     if event.eligible_location:
@@ -560,12 +575,19 @@ def analyze_window(
                 sensor_id: reference - float(np.median(values))
                 for sensor_id, measurement in healthy.items()
                 if (reference := measurement["median"]) is not None
-                and len(values := [
-                    row.value for row in groups[sensor_id]
-                    if row.validity == "usable" and row.value is not None
-                    and end - timedelta(seconds=5) <= row.observed_at < end
-                ]) >= math.ceil(5 / pack.sample_seconds)
-            } if len(pack.sensors) > 32 else None,
+                and len(
+                    values := [
+                        row.value
+                        for row in groups[sensor_id]
+                        if row.validity == "usable"
+                        and row.value is not None
+                        and end - timedelta(seconds=5) <= row.observed_at < end
+                    ]
+                )
+                >= math.ceil(5 / pack.sample_seconds)
+            }
+            if len(pack.sensors) > 32
+            else None,
         )
         ledger(
             "location_fit",

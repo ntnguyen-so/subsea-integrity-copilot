@@ -1,0 +1,51 @@
+{
+  "schema_version": "subsea-historical-mapper-compatibility-v1",
+  "generated_at": "2026-12-01T16:41:31.364445+00:00",
+  "baseline_commit": "221f7b9ea3f29160635fdd97ad16dff80fdf8fda",
+  "new_inference": false,
+  "mapping_schemas_identical": true,
+  "saved_mapping_loading_and_reuse_ast_identical": true,
+  "original_and_extracted_prompt_requests_identical": [
+    {
+      "case_id": "S6-2026-135",
+      "report": "archived",
+      "identical_request": true,
+      "request_sha256": "e7d767122765dfca1c613d7023f71faa01978818cf7f2ffaf668a0c88200c311"
+    },
+    {
+      "case_id": "S6-2026-135",
+      "report": "new",
+      "identical_request": true,
+      "request_sha256": "6946a21c71b7c6ddbcee47132e1b7287097927fa325ebb6bc303109e66d86b05"
+    },
+    {
+      "case_id": "S7-2026-100",
+      "report": "archived",
+      "identical_request": true,
+      "request_sha256": "3838e79b0d33ae64f0f9ebd73123137ae9362dac4d2e16115d2d21d8fc4e9efe"
+    },
+    {
+      "case_id": "S7-2026-100",
+      "report": "new",
+      "identical_request": true,
+      "request_sha256": "0ba90d62b362c673f4c9f90c4de926c6be28b3de857c4c705d768023e116714f"
+    },
+    {
+      "case_id": "S7-2026-105",
+      "report": "archived",
+      "identical_request": true,
+      "request_sha256": "525247d2aff18741f8329b6e7abf81ae6e1cc992eaa70bacef53e7bb1a831a9d"
+    },
+    {
+      "case_id": "S7-2026-105",
+      "report": "new",
+      "identical_request": true,
+      "request_sha256": "87bb422e6127937e316cd1f6be43fef93463a11754ddad57cab6f88f0226facf"
+    }
+  ],
+  "limitations": [
+    "Checks old/current mapper implementations on the same supplied public report, not equality between different generated reports.",
+    "Catalog is an identity-only example, not a sensor diagnosis or a ground-truth input.",
+    "Identical model requests do not guarantee deterministic fresh model responses."
+  ]
+}

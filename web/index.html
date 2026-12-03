@@ -34,7 +34,7 @@
     <div class="playback"><button id="play" type="button" disabled>Play</button><button id="step-back" type="button" disabled>Back 5s</button><button id="step" type="button" disabled>Forward 5s</button><label for="speed">Speed</label><select id="speed"><option value="5" selected>5×</option><option value="10">10×</option><option value="20">20×</option><option value="30">30×</option></select></div>
   </section>
   <section class="clock-strip" aria-label="Monitoring clocks and confirmed evidence">
-    <div><small>SIMULATED TIME / UTC</small><strong id="source-clock">Not reported</strong><span id="simulation-policy" class="muted"></span></div>
+    <div><small id="source-clock-label">SIMULATED TIME / UTC</small><strong id="source-clock">Not reported</strong><span id="simulation-policy" class="muted"></span></div>
   </section>
   <div class="shell">
     <nav class="rail" aria-label="Workspaces">
@@ -64,25 +64,14 @@
           </div><div id="event-summary" class="summary">No event assessment yet. Missing data is not physical leak evidence.</div><div id="location-summary" class="muted"></div><details class="map-notes"><summary>How to read the map</summary><p class="muted">Markers can combine pressure anomalies and missing values; neither proves a leak or faulty sensor. A blue ring selects the instrument shown in the trend. Grey fill means not assessed, never healthy. Agent overlay keys appear only when a matching reviewed pattern or inspection area is displayed.</p><p class="muted" id="deployment-summary">Pipe-mounted pressure instruments, not free-water pressure sensors. Wall offsets are enlarged for display.</p></details></section>
           <section class="panel channels-panel manual-panel" aria-label="Manual sensor analysis">
             <div class="panel-heading"><h2 id="sensor-title">Sensor pressure trend</h2><span id="sensor-meta" class="muted">Select a station or alarm</span></div>
-            <p id="trend-basis" class="muted">Live trends follow received windows. Raw inspection and comparisons pin the evidence.</p>
+            <p id="trend-basis" class="muted">Live trends follow received windows. Sensor comparisons pin the selected window.</p>
             <p class="analysis-cue"><strong>Manual analysis</strong> Align sensor histories · separate data faults from pressure events · reconcile operating records.</p>
             <div id="channel-charts" class="charts"><p class="empty">Waiting for received sensor measurements.</p></div>
-            <div class="chart-foot"><span>Gaps are unknown; dashed lines are detector thresholds.</span><button id="inspect-raw" type="button">Inspect this sensor →</button></div>
+            <div class="chart-foot"><span>Gaps are unknown; dashed lines are detector thresholds.</span></div>
             <div class="panel-heading subheading"><h3>Sensors</h3><span id="sensor-list-basis" class="muted">Same window as the map and trend</span></div>
-            <div id="sensor-list" class="sensor-list table-wrap" role="region" aria-label="Sensor conditions and comparison selection" tabindex="0"><p class="empty">Awaiting instrument data</p></div>
+            <div id="sensor-list" class="sensor-list table-wrap" role="region" aria-label="Sensor conditions and comparison selection" title="Drag the bottom-right corner to resize vertically" tabindex="0"><p class="empty">Awaiting instrument data</p></div>
             <div class="comparison-controls"><button id="compare-sensors" type="button">Compare sensor histories</button><button id="clear-comparison" type="button">Clear selection</button></div>
             <section id="comparison-panel" class="sensor-comparison" aria-labelledby="comparison-title" hidden><div class="panel-heading subheading"><h3 id="comparison-title" tabindex="-1">Sensor comparison</h3></div><p id="comparison-basis" class="muted">Pins the visible window. Up to four histories share UTC time and a common pressure scale.</p><div id="comparison-charts" class="comparison-grid"></div></section>
-            <section id="panel-evidence" class="sensor-inspection" aria-labelledby="sensor-inspection-title" hidden>
-              <div class="panel-heading subheading"><h3 id="sensor-inspection-title" tabindex="-1">Sensor inspection</h3><span id="inspection-mode-label" class="eyebrow">READINGS FIRST / AGENT FINDINGS ALONGSIDE</span></div>
-              <p id="inspection-intro" class="inspection-intro">Choose a sensor and measurement window, compare its pressure with another instrument, then check the agent's explanation against those readings. Orange alerts identify unusual readings, not their cause. Missing data is unknown, never zero.</p>
-              <div class="inspection-controls">
-                <div class="control"><label for="inspection-pipeline">1 · Pipeline</label><select id="inspection-pipeline"><option value="">All pipelines</option></select></div>
-                <div class="control"><label for="inspection-sensor">Sensor to inspect</label><select id="inspection-sensor" disabled><option value="">Choose a received run first</option></select></div>
-                <div class="control"><label for="inspection-peer">2 · Compare with</label><select id="inspection-peer" disabled><option value="">No comparison</option></select></div>
-              </div>
-              <div id="sensor-inspection-workspace"><p class="empty">Choose a recorded run or start monitoring. No sensor readings are invented.</p></div>
-              <details id="source-audit" class="inspection-audit"><summary>4 · Original records and calculation details (optional)</summary><p class="muted">For tracing a displayed value to its original record. Internal reference IDs and raw transformations are kept here, not required for the reading-by-reading investigation.</p><div id="evidence-detail" class="summary">Select a calculation reference to inspect its recorded source.</div><div id="evidence-chips" class="chips"></div><div id="raw-table" class="table-wrap"><p class="empty">Choose a sensor to inspect its original records.</p></div></details>
-            </section>
           </section>
         </div>
         <!-- Tasks/events supply progress; accepted reports and saved quoted mappings
@@ -95,7 +84,7 @@
             <div><small>ESTIMATED OPENAI API COST · USD</small><strong id="execution-cost"></strong><span id="execution-cost-reason"></span><span id="execution-cost-detail" class="muted"></span></div>
             <details><summary>How this estimate is calculated</summary><div id="execution-pricing"></div></details>
           </section>
-          <p class="analysis-cue"><strong>How agents work</strong> Coordinator assigns checks → Sensor Quality reviews readings → Event Diagnosis compares sensors and records → Coordinator drafts findings → Grounding Reviewer checks the wording → Accepted report → Report-to-map Mapper → Map updates. The mapper is an LLM presentation step, triggered by the backend after acceptance, outside the coordinator workflow. It extracts quoted findings, not a new diagnosis.</p>
+          <p class="analysis-cue"><strong>How agents work</strong> Code starts the fixed checks → Sensor Quality reviews readings → Event Diagnosis compares sensors and records → Coordinator drafts the report and map findings → Grounding Reviewer checks both → Reviewed report and findings → Map updates. New reports need no separate extraction call. Older reports retain their original mapping artifacts.</p>
           <p id="automatic-conclusion" class="automatic-conclusion">New pressure anomalies start investigations automatically. Missing values alone do not start agents.</p>
           <div class="investigation-presentation">
             <section id="agent-investigation-map" class="spatial-map-pane pipeline-map" aria-label="Investigation map"><p class="empty">Awaiting investigation evidence.</p></section>
@@ -103,7 +92,7 @@
           </div>
           <div id="agent-findings" class="agent-findings"></div>
           <div id="automatic-actions" class="automatic-actions"></div>
-          <details id="investigation-technical" class="agent-diagnostics"><summary>Execution details</summary><div id="automatic-timeline" class="automatic-timeline"></div><p class="muted">Both modes share the same sensor evidence and detector warnings. Map interpretation and inspection overlays appear only for a reviewed agent report matching the displayed window. The report-to-map mapper copies inspection intervals explicitly stated in the accepted incident report; it does not calculate an exact leak coordinate. Sensor timestamps use simulated source UTC; agent timestamps use real processing time. No automatic actuation or correctness guarantee.</p>
+          <details id="investigation-technical" class="agent-diagnostics"><summary>Execution details</summary><div id="automatic-timeline" class="automatic-timeline"></div><p class="muted">Both modes share the same sensor evidence and detector warnings. Map interpretation and inspection overlays appear only for a reviewed agent report matching the displayed window. New reports supply reviewed map findings directly; older reports retain separate extraction artifacts. Inspection intervals describe the report's recommendation, not an exact leak coordinate. Sensor timestamps use simulated source UTC; agent timestamps use real processing time. No automatic actuation or correctness guarantee.</p>
             <div id="investigation-workspace"><div class="panel-heading"><h2>Investigation history and receipts</h2><button id="view-langfuse" type="button" disabled>View Langfuse run</button><span class="eyebrow">RECORDED EXECUTION / READ-ONLY</span></div><p class="muted">Inspect preserved handoffs, specialist execution and traces. No private reasoning is shown.</p><div id="answer-preview" class="answer-preview">No accepted answer loaded.</div><div id="trace-view" aria-live="polite"><p class="muted">Select an investigation to view its Langfuse run.</p></div><div id="execution-details"><div id="task-tree" class="list empty">No agent tasks loaded.</div><div id="task-detail"></div></div></div>
           </details>
         </section>

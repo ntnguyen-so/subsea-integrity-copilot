@@ -46,14 +46,21 @@ def main() -> None:
                         continue
                     case.setdefault("previous_extractions", []).append(case["extraction"])
                 network = networks[case["network_id"]]
-                catalog = [{
-                    "id": sensor["id"], "station_id": sensor["station_id"],
-                    "segment_id": sensor["segment_id"],
-                } for sensor in network["pack"]["sensors"]]
+                catalog = [
+                    {
+                        "id": sensor["id"],
+                        "station_id": sensor["station_id"],
+                        "segment_id": sensor["segment_id"],
+                    }
+                    for sensor in network["pack"]["sensors"]
+                ]
                 # Only visible interpretation plus the network sensor catalog enters
                 # extraction: detector diagnoses and ground truth are not supplied.
                 case["extraction"] = run_mapping(
-                    model, case["interpretation"], catalog, telemetry,
+                    model,
+                    case["interpretation"],
+                    catalog,
+                    telemetry,
                     tenant_id=cohort.get("tenant_id", "archived-evaluation"),
                     generation_id=case.get("generation_id", case["root_id"]),
                 )

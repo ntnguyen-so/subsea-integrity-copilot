@@ -205,12 +205,24 @@ BEGIN
        (SELECT 1 FROM subsea.episodes WHERE tenant_id=NEW.tenant_id
         AND site_id=NEW.site_id AND id=NEW.episode_id AND generation_id=NEW.generation_id)
     THEN RAISE EXCEPTION 'scope_error'; END IF;
+    IF NEW.payload ? 'strategy' AND jsonb_typeof(NEW.payload->'strategy') <> 'string'
+    THEN RAISE EXCEPTION 'scope_error'; END IF;
+    IF coalesce(NEW.payload->>'strategy','specialists-v1')
+        NOT IN ('specialists-v1','investigator-v1')
+    THEN RAISE EXCEPTION 'scope_error'; END IF;
+    IF NEW.payload->>'strategy'='investigator-v1' AND (
+        NEW.role <> 'operator_response' OR NEW.parent_id IS NOT NULL OR NEW.automatic
+        OR NEW.payload->>'decision_policy' IS DISTINCT FROM 'llm-diagnosis-v1'
+        OR NEW.payload->>'response_protocol' IS DISTINCT FROM 'engineer-v2'
+    ) THEN RAISE EXCEPTION 'scope_error'; END IF;
     limit_model := CASE
+        WHEN NEW.payload->>'strategy'='investigator-v1' THEN 30
         WHEN NEW.role='operator_response' AND NEW.payload->>'response_protocol'='engineer-v2'
             THEN 18
         WHEN NEW.role='event_diagnosis' THEN 12
         ELSE 9 END;
-    limit_tool := CASE NEW.role WHEN 'event_diagnosis' THEN 24 ELSE 15 END;
+    limit_tool := CASE WHEN NEW.payload->>'strategy'='investigator-v1' THEN 54
+        WHEN NEW.role='event_diagnosis' THEN 24 ELSE 15 END;
     IF TG_OP='INSERT' THEN
         IF NEW.state <> 'QUEUED' OR NEW.model_calls <> 0 OR NEW.tool_calls <> 0
            OR NEW.lease_token IS NOT NULL THEN RAISE EXCEPTION 'invalid_task'; END IF;
@@ -288,6 +300,9 @@ BEGIN
                 OR parent_row.episode_id IS DISTINCT FROM NEW.episode_id
                 OR parent_row.role = 'sensor_quality'
                 OR root_row.payload->>'purpose'='evaluate_single_agent_baseline'
+                OR root_row.payload->>'strategy'='investigator-v1'
+                OR coalesce(NEW.payload->>'strategy','specialists-v1')
+                    <> coalesce(parent_row.payload->>'strategy','specialists-v1')
                 OR NEW.role = 'operator_response'
                 OR (parent_row.role = 'event_diagnosis' AND NEW.role <> 'sensor_quality')
                 OR NEW.deadline <> root_row.deadline
@@ -304,6 +319,9 @@ BEGIN
             IF total >= 2 THEN RAISE EXCEPTION 'budget_blocked'; END IF;
         END IF;
     ELSE
+        IF coalesce(NEW.payload->>'strategy','specialists-v1')
+            IS DISTINCT FROM coalesce(OLD.payload->>'strategy','specialists-v1')
+        THEN RAISE EXCEPTION 'scope_error'; END IF;
         IF NEW.payload->>'response_protocol' IS DISTINCT FROM OLD.payload->>'response_protocol'
         THEN RAISE EXCEPTION 'scope_error'; END IF;
         IF (NEW.generation_id,NEW.root_id,NEW.parent_id,NEW.snapshot_id,NEW.episode_id,NEW.role,
@@ -312,6 +330,25 @@ BEGIN
            (OLD.generation_id,OLD.root_id,OLD.parent_id,OLD.snapshot_id,OLD.episode_id,OLD.role,
             OLD.deadline,OLD.automatic,OLD.operator_id,OLD.idempotency_key)
         THEN RAISE EXCEPTION 'scope_error'; END IF;
+        IF current_setting('subsea.action',true) = 'renew' THEN
+            IF OLD.state <> 'RUNNING' OR OLD.lease_token IS NULL
+                OR OLD.lease_token IS DISTINCT FROM
+                    nullif(current_setting('subsea.lease_token',true),'')
+                OR OLD.lease_expires_at IS NULL
+                OR OLD.lease_expires_at <= clock_timestamp()
+                OR OLD.deadline <= clock_timestamp()
+                OR NEW.lease_expires_at IS NULL
+                OR NEW.lease_expires_at < OLD.lease_expires_at
+                OR NEW.lease_expires_at > OLD.deadline
+                OR (to_jsonb(NEW) - ARRAY['payload','lease_expires_at'])
+                    IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['payload','lease_expires_at'])
+                OR (NEW.payload - 'lease_expires_at')
+                    IS DISTINCT FROM (OLD.payload - 'lease_expires_at')
+                OR (NEW.payload->>'lease_expires_at')::timestamptz
+                    IS DISTINCT FROM NEW.lease_expires_at
+            THEN RAISE EXCEPTION 'stale_lease'; END IF;
+            RETURN NEW;
+        END IF;
         IF NEW.version <> OLD.version+1 THEN RAISE EXCEPTION 'version_conflict'; END IF;
         IF OLD.state IN ('SUCCEEDED','ABSTAINED','FAILED','CANCELLED')
         THEN RAISE EXCEPTION 'terminal_task'; END IF;

@@ -1,0 +1,621 @@
+{
+  "schema_version": "agent-showcase-regression-v1",
+  "source_version": "pressure-v3",
+  "arms": [
+    "F0",
+    "A1",
+    "A2"
+  ],
+  "cases": [
+    {
+      "id": "development-S1-20261201-q1",
+      "split": "development",
+      "family": "S1",
+      "scenario": "S1",
+      "seed": 20261201,
+      "question_index": 1,
+      "question": "Leak or faulty sensors?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "development-S1-20261201-q2",
+      "split": "development",
+      "family": "S1",
+      "scenario": "S1",
+      "seed": 20261201,
+      "question_index": 2,
+      "question": "Where should we inspect, and why?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "development-S1-20261201-q3",
+      "split": "development",
+      "family": "S1",
+      "scenario": "S1",
+      "seed": 20261201,
+      "question_index": 3,
+      "question": "What evidence supports this, and what remains unknown?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "development-S1-20261202-q1",
+      "split": "development",
+      "family": "S1",
+      "scenario": "S1",
+      "seed": 20261202,
+      "question_index": 1,
+      "question": "Leak or faulty sensors?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "development-S1-20261202-q2",
+      "split": "development",
+      "family": "S1",
+      "scenario": "S1",
+      "seed": 20261202,
+      "question_index": 2,
+      "question": "Where should we inspect, and why?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "development-S1-20261202-q3",
+      "split": "development",
+      "family": "S1",
+      "scenario": "S1",
+      "seed": 20261202,
+      "question_index": 3,
+      "question": "What evidence supports this, and what remains unknown?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "development-S2-20261201-q1",
+      "split": "development",
+      "family": "S2",
+      "scenario": "S2",
+      "seed": 20261201,
+      "question_index": 1,
+      "question": "Leak or faulty sensors?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "development-S2-20261201-q2",
+      "split": "development",
+      "family": "S2",
+      "scenario": "S2",
+      "seed": 20261201,
+      "question_index": 2,
+      "question": "Where should we inspect, and why?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "development-S2-20261201-q3",
+      "split": "development",
+      "family": "S2",
+      "scenario": "S2",
+      "seed": 20261201,
+      "question_index": 3,
+      "question": "What evidence supports this, and what remains unknown?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "development-S2-20261202-q1",
+      "split": "development",
+      "family": "S2",
+      "scenario": "S2",
+      "seed": 20261202,
+      "question_index": 1,
+      "question": "Leak or faulty sensors?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "development-S2-20261202-q2",
+      "split": "development",
+      "family": "S2",
+      "scenario": "S2",
+      "seed": 20261202,
+      "question_index": 2,
+      "question": "Where should we inspect, and why?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "development-S2-20261202-q3",
+      "split": "development",
+      "family": "S2",
+      "scenario": "S2",
+      "seed": 20261202,
+      "question_index": 3,
+      "question": "What evidence supports this, and what remains unknown?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S3-20261211-q1",
+      "split": "held_out",
+      "family": "S3",
+      "scenario": "S3",
+      "seed": 20261211,
+      "question_index": 1,
+      "question": "Leak or faulty sensors?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S3-20261211-q2",
+      "split": "held_out",
+      "family": "S3",
+      "scenario": "S3",
+      "seed": 20261211,
+      "question_index": 2,
+      "question": "Where should we inspect, and why?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S3-20261211-q3",
+      "split": "held_out",
+      "family": "S3",
+      "scenario": "S3",
+      "seed": 20261211,
+      "question_index": 3,
+      "question": "What evidence supports this, and what remains unknown?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S3-20261212-q1",
+      "split": "held_out",
+      "family": "S3",
+      "scenario": "S3",
+      "seed": 20261212,
+      "question_index": 1,
+      "question": "Leak or faulty sensors?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S3-20261212-q2",
+      "split": "held_out",
+      "family": "S3",
+      "scenario": "S3",
+      "seed": 20261212,
+      "question_index": 2,
+      "question": "Where should we inspect, and why?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S3-20261212-q3",
+      "split": "held_out",
+      "family": "S3",
+      "scenario": "S3",
+      "seed": 20261212,
+      "question_index": 3,
+      "question": "What evidence supports this, and what remains unknown?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S4-20261211-q1",
+      "split": "held_out",
+      "family": "S4",
+      "scenario": "S4",
+      "seed": 20261211,
+      "question_index": 1,
+      "question": "Leak or faulty sensors?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S4-20261211-q2",
+      "split": "held_out",
+      "family": "S4",
+      "scenario": "S4",
+      "seed": 20261211,
+      "question_index": 2,
+      "question": "Where should we inspect, and why?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S4-20261211-q3",
+      "split": "held_out",
+      "family": "S4",
+      "scenario": "S4",
+      "seed": 20261211,
+      "question_index": 3,
+      "question": "What evidence supports this, and what remains unknown?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S4-20261212-q1",
+      "split": "held_out",
+      "family": "S4",
+      "scenario": "S4",
+      "seed": 20261212,
+      "question_index": 1,
+      "question": "Leak or faulty sensors?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S4-20261212-q2",
+      "split": "held_out",
+      "family": "S4",
+      "scenario": "S4",
+      "seed": 20261212,
+      "question_index": 2,
+      "question": "Where should we inspect, and why?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S4-20261212-q3",
+      "split": "held_out",
+      "family": "S4",
+      "scenario": "S4",
+      "seed": 20261212,
+      "question_index": 3,
+      "question": "What evidence supports this, and what remains unknown?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S5-20261211-q1",
+      "split": "held_out",
+      "family": "S5",
+      "scenario": "S5",
+      "seed": 20261211,
+      "question_index": 1,
+      "question": "Leak or faulty sensors?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S5-20261211-q2",
+      "split": "held_out",
+      "family": "S5",
+      "scenario": "S5",
+      "seed": 20261211,
+      "question_index": 2,
+      "question": "Where should we inspect, and why?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S5-20261211-q3",
+      "split": "held_out",
+      "family": "S5",
+      "scenario": "S5",
+      "seed": 20261211,
+      "question_index": 3,
+      "question": "What evidence supports this, and what remains unknown?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S5-20261212-q1",
+      "split": "held_out",
+      "family": "S5",
+      "scenario": "S5",
+      "seed": 20261212,
+      "question_index": 1,
+      "question": "Leak or faulty sensors?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S5-20261212-q2",
+      "split": "held_out",
+      "family": "S5",
+      "scenario": "S5",
+      "seed": 20261212,
+      "question_index": 2,
+      "question": "Where should we inspect, and why?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S5-20261212-q3",
+      "split": "held_out",
+      "family": "S5",
+      "scenario": "S5",
+      "seed": 20261212,
+      "question_index": 3,
+      "question": "What evidence supports this, and what remains unknown?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S6-20261211-q1",
+      "split": "held_out",
+      "family": "S6",
+      "scenario": "S6",
+      "seed": 20261211,
+      "question_index": 1,
+      "question": "Leak or faulty sensors?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S6-20261211-q2",
+      "split": "held_out",
+      "family": "S6",
+      "scenario": "S6",
+      "seed": 20261211,
+      "question_index": 2,
+      "question": "Where should we inspect, and why?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S6-20261211-q3",
+      "split": "held_out",
+      "family": "S6",
+      "scenario": "S6",
+      "seed": 20261211,
+      "question_index": 3,
+      "question": "What evidence supports this, and what remains unknown?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S6-20261212-q1",
+      "split": "held_out",
+      "family": "S6",
+      "scenario": "S6",
+      "seed": 20261212,
+      "question_index": 1,
+      "question": "Leak or faulty sensors?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S6-20261212-q2",
+      "split": "held_out",
+      "family": "S6",
+      "scenario": "S6",
+      "seed": 20261212,
+      "question_index": 2,
+      "question": "Where should we inspect, and why?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    },
+    {
+      "id": "held_out-S6-20261212-q3",
+      "split": "held_out",
+      "family": "S6",
+      "scenario": "S6",
+      "seed": 20261212,
+      "question_index": 3,
+      "question": "What evidence supports this, and what remains unknown?",
+      "end_seconds": 180,
+      "clock_seconds": 185
+    }
+  ],
+  "source_sha256": {
+    "__init__.py": "4f228999ae1c2918863f7a3d33da305bef28b8b4a231d63262d01bd297101710",
+    "agent_answer_quality.py": "300c21d00913adfd96a0d6a79ebee1e80e67bcc912a58558fee39e3ba7c32db2",
+    "agent_evidence.py": "78c50c5b1af98fe6cea159979c86f854c5b775a86d5ac9b470c170de5b4526da",
+    "agent_reference_evaluation.py": "5a6bf5ced9787a8a48d8e0688b544f0d0066686a931c39c0fb13f2c1698144d3",
+    "anomaly.py": "1205d54dee976d4c10504ad686ac2d3676728e54effd1df6e886cdc21974cb4d",
+    "api.py": "a7312106b84950437df826f9386af12dca05b924847c682616e390c87b744451",
+    "budgets.py": "bec673f428e0b8dcae214c44671ec28616812b29495b3193a33877930b098c30",
+    "casefile.py": "7faf4afa4a3ecafabbd5e2c6fadc8645798f80be5ed2983cde309a97b025981a",
+    "cli.py": "f03c1c33466fd84625dae916309a57ff97523fb0612448ddc77fa8434bec310a",
+    "config.py": "e0d451d5d9251acdcb14327c356ecfd6bd6327a8e7727bf2b3003756f08c04d3",
+    "contracts.py": "dc7b89b98464225e8255a7f4b9ad5afb1db007d327cbdef1adf2b7a36b5e377a",
+    "diagnostics.py": "a499a137c703a80b92398f333bbf129de51f9fe77e3e981b8c0185ccaee1456c",
+    "evaluation.py": "4af84c0d05158518975c2d5878bd4febd232ced45ca17beed61f6ac80573fe69",
+    "evaluation_history.py": "967311e0b9bba60cfc6b1bd768407aec8d74188843167feb1cd213d7604697a7",
+    "evaluation_mapping.py": "c57ad63f02ba9d29671fd475a7d163f03f570155631e2958190328bb32ae7e34",
+    "evaluation_metrics.py": "63228c2965f6aabdf8a835a863c502c1f2fd23e4382c1dceded5de918feb4ac3",
+    "execution_usage.py": "d4d8578e07a91d624361a99846a13616e87dc7b6344a4ffbd551c35d27ad6db3",
+    "golden_data.py": "0c55da90543e6352cbf47403fe278659d08bae4150556e167a87386fa48d3288",
+    "golden_evaluation.py": "7c2378013fdb3b6720b93360c78dc33989560e2fdb2be56362ea4f97e9d06f28",
+    "golden_evidence.py": "7d5ba1eddd114a9dbe9a2535807fa5c7002c80957776529e1a173d7ad4382dcf",
+    "golden_judge.py": "940782a0aa09cb2d9d5b2a483fb9591bf2e5944a6e0252c5c66e7cc89fd11bee",
+    "golden_publication.py": "eb741cd162b6b0b31025bd9ac0b5874727177fe0a8ab8b3074d9b057e13559e9",
+    "grounding.py": "e3dfd4a18a3eb04c9a9c68cfb2bb160b161c0b93145366ddddd03236e09a5fbb",
+    "history.py": "89cba1cd345ed64623754d90b8d70d22b0166e57bcdfaed794d61709855f06b9",
+    "history_data.py": "f2c1d16da38cf022a01626991bfa2ddce904d2b5da1603baf5910479c3bab866",
+    "history_evaluation.py": "bb21e64495de772f556689138a2ae6c6832763fae4f33e1f8d977bf33da6a3ff",
+    "ingest.py": "38841e3bc2c57ac1a13aa9f3a7f1d7cf020c551a81da6f6484aa8028314eab33",
+    "inspection_evaluation.py": "d8e1e2801b2bc32a0280544fccc7d7c50f72be52e4f3bca85b819bd4e61ad17d",
+    "interpretation.py": "7f988607215ea1d8541ffd93ae017b9d32bef3bbd323e428184a4c2be8e29436",
+    "investigation.py": "022a20c2973c0991294df729d5a22e3a241135d95e6d0170793e789035cb8e00",
+    "knowledge.py": "d00a1b18b75b2e638b49b9825a07c2e21ad290f0d37c2469e6935f3fb8559e16",
+    "knowledge_evaluation.py": "226b9df5418be5d44e17d9952eed3cfc77dc9f0189f7b74da7cf31d450c090db",
+    "llm/__init__.py": "a7cd39485412a1a8bead3472ef870eea72a9d489cea558a35cc5ff6f4bfb67d3",
+    "llm/copilot_cli.py": "b4592f8cd3b2ca6a606f69046faeffc6ff206b1d485337f53eb3fcc3fe1fa24c",
+    "llm/copilot_sdk.py": "825f4f5f0d249859f5d43fb1aadfe9f47a7b55476c2e5cb7506d9950bb7f8261",
+    "localization.py": "0d3249d125be44a98e342e5286b92296cc853c71c491f4be077eef167e4f1966",
+    "maintenance.py": "9e8b108b8155bfc48d72368b3febea8223ba9b5bd306af5a4686534321d1efc3",
+    "migrations/001_initial.sql": "773c8af2f1767552c58433a2d52844d992661c25953898216fc46254b28dcafb",
+    "migrations/002_history.sql": "c50df93f02066c41c09722f6d6d7c2817659e0c3800b3bb443d01b52627b619a",
+    "migrations/003_knowledge.sql": "63f56afc25202b503f31fc6072f23e8f37d8f1d29bf1054bb22ac18881a42228",
+    "monitoring.py": "229b3a500fe619ce190a3ce086067d34dfeede63d4dcca395fc1935005f09167",
+    "ontology.py": "994a0dd36c07d605e90afe1763422d4624a4a057872ce74f0d654b0ffbde73ae",
+    "operations_evaluation.py": "be18c95e38866f70cd3369c839cf4e9229aa15988c05f2a327e7078a41b5aa2b",
+    "playback.py": "2242e6fbbcf4b8d3c0c2353749418eae98529040893007863bb7664c5d50147e",
+    "profiles.py": "9a899c744d081bafcdad76ae7ddfcf6b4a3c242c9ef59921669d7179a7807627",
+    "prompts/__init__.py": "b7f77deba39235197f25639bc6ab18bffa6d92336aa827df6f4c69e015ea83b5",
+    "public_activity.py": "e083c4471d94449c56e24699726a39937f6f71127928e11cb02135105f73d499",
+    "qualification.py": "0c49e82be92f6975240690fa409324293394e354a620dfa469dee55e716243c3",
+    "recorded_console.py": "032f5731404436ea43ca2b5578d121a4aaded106de60075416c0e8d62ac9c2d3",
+    "redaction.py": "3ce6c5318c8dbf6656a903cc12de5238e05bb55ebb3d55a6ac071be78490311d",
+    "reference_evaluation.py": "076aa9bac227c1ef147a4117f295baaaab11158f6563c6324947c7e26f5078c8",
+    "replay.py": "127ef27002757a2f882cd2d6a7dfba4174562342c870467bf7d51dd81f7574f5",
+    "replay_sources.py": "3f4a67cce78164334cffa8bece724c7126ac39821bd18c07926d0505e5dce67e",
+    "report_mapping.py": "ee8cdc438e2945862fc24ecd62d6dc2d6c3964ae957557951a6dfa498568a933",
+    "retrieval_lab.py": "87123ddd3b640d5bf0e56c8d03077ad3355e5ed49a8ea09d46abd8877851b5f2",
+    "runtime/agent.py": "4e3e852fb84f6d18e94ae1abda10ed5ce4d5acca0fe0e189d4ab8a120d13e03d",
+    "runtime/baseline.py": "74ed32a1e0188142fe2fe35e2059648aa51e30a78574e6255a96929368be2f08",
+    "runtime/checkpointer.py": "a13e9da0a0a49fcf1b98e27788b084a92ee81526753df191bd79a62b2adeae79",
+    "runtime/context.py": "874b561c902cba9c737a7709ba26af8b8875f5cf174e150845991b6d40c4cae3",
+    "runtime/diagnostics.py": "b8e952756ebff0b62610ba0a2f4b8ddf6224a5711a661bfa4f09b3272d68e1ee",
+    "runtime/gateway.py": "5c558d7b993fc275d2ba01863ed8062878cdd44b35721cf1e15feaf9e67c5c87",
+    "runtime/provenance.py": "eeadfce68c5fb8ed6f1f3525c12daa01d34ad13c5f594c1d725d54d3ec25a0d7",
+    "runtime/registry.py": "1699ae347fa35a667f1b84a2c1603238065a8a07187664f37a68e9c98b6b4b52",
+    "runtime/scripted.py": "448a182adc52ae39416b5a5521ade5b49af90ec49e85ea49d3e2766f5b9c811e",
+    "runtime/workflow.py": "4b34913927fd6850dcd7708cf5c9efa66015022dab8f85ff62c03b15fa8e1fb9",
+    "security.py": "d5f71b1e1039dc4f9391428a3c5ce03db10bb66be597d3337f45cc2dc41e3fec",
+    "showcase_evaluation.py": "6b643b2d4dfcede397e3d12731ac4e28a8e902a30981e526f8c07befa3549f5b",
+    "spatial_data.py": "edbb19512e3e0797d1c2b0e83af790b57a4983df11441059e0d559c6dd65a107",
+    "spatial_evaluation.py": "2c04ff56079ae4dcce7daf439872d7ea6eb29a93e2fa3b6fa02c4f08bb1c96f4",
+    "store.py": "7b1d5801c3d1efe103a065eaed8dd0a0c19fcbc44f285946f1fce73eaf52cfc1",
+    "synthetic.py": "1b292825a5f966810f24fc4086e64b3c10d07b07cce734aae15f3e1df9ddcefb",
+    "telemetry.py": "f89184604d07910f008d7340f839e09aede5282113b55387a6f8908328cfc9d8",
+    "temporal_evaluation.py": "cf9a9447eeb457043b460b3d1f4f73b8aa11a836828c82e8fb30910efc7996dc",
+    "validation.py": "11dc23d6e78c2c5ebcaab44be4a6f173690bbac40ced2e12962ea0b2b04a1b72",
+    "warning.py": "4f3acc76af660fba78d14976094bb3aaabc4560dc2de6903ae17b93099e1d31d"
+  },
+  "fixture_sha256": {
+    "fixtures/golden/cases-v1.json": "e4d53cb9cc1164851b91c9fca328ec6f2577276de5797c830a9bc39af12f829f",
+    "fixtures/golden/judge-rubric-v1.json": "c6b570bf6f5ffa69f4a15494002ed779a7f7fbf5d61b5dd1795ec75c00707c22",
+    "fixtures/knowledge/pressure-investigation.json": "691c5d866bb129e3be09f7189a1e6cf8801fac7791412f5b3e9e4bbbd684349e",
+    "fixtures/synthetic/agent-reliability-cases.json": "86ea8f22d8ecd1b5d807abe6b76e6eeae42c8270f18e7d01164cd768011b1553",
+    "fixtures/synthetic/brief-evidence.json": "957f02736ec67f92cde29e1ef7a759b124cd71683a3df4be9fc002d3cdd33453",
+    "fixtures/synthetic/evaluation-manifest.json": "58d0fe1599f041db6c59da626d4f6b54500107640e9a45baf095d2d8e3d518a4",
+    "fixtures/synthetic/evaluation-results-acoustic-legacy.json": "16ae51fc5bb79f972fd2bfee28034c2c01f2a1b731d65197ce5f56cdff3f3435",
+    "fixtures/synthetic/evaluation-results-pressure-v2.json": "1f419908992339ded48f5ea49e94dc0f660f4a94b0f1db712fdb2d1c85999c69",
+    "fixtures/synthetic/evaluation-results.json": "7d366a64400b8e28d234db39c2d0b0a55e8d984052a8012b338c6edc954fbe27",
+    "fixtures/synthetic/extended-operational-history.json": "b5dc2d91343e3ce529b46c72f132988d10bf853998a4639f01eb63c0ee6f56b8",
+    "fixtures/synthetic/localization-context-cases.json": "79bac6c244ec83571f2013b9e6163b156a159b78fe265d8f6cfbb145669527fd",
+    "fixtures/synthetic/normal-arrivals.jsonl": "7bf26b5ff37b81a999f04b0df5b0bb8fbdf7c96340fe6c39a42004fccf4434c4",
+    "fixtures/synthetic/normal-preroll.jsonl": "cd47948fe48cb9d888500c9bb91feb6a50df1544ee68f2267fcbf701434a75a6",
+    "fixtures/synthetic/operational-history.json": "27576bbb84d90eaf065a42ffa48c0a17879c45eb0b0e3a0d2e4e1cdb57937f1a",
+    "fixtures/synthetic/retrieval-questions.json": "0907a3d4d4c65acdc0589cc8868ecdb469ad8b83ed931c32a3ab95e065101e85",
+    "fixtures/synthetic/S1-arrivals.jsonl": "aaf200229fab1f84fc9834012ccf8d6100329b5a3fefdb028a91485aa987e275",
+    "fixtures/synthetic/S2-arrivals.jsonl": "557e1537dc2dcbc2634c514260fde321d36bb31ed595da60da023673421815a6",
+    "fixtures/synthetic/S3-arrivals.jsonl": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "fixtures/synthetic/S4-arrivals.jsonl": "d8a2e2447b70a21d0545a0049a509f63d9b6544cfcabac7231f15aebb5df0de0",
+    "fixtures/synthetic/S5-arrivals.jsonl": "3c29c6e267599911c1088c7c4b3f7575319f9d65ee10b9c459a95ba6a1b576a1",
+    "fixtures/synthetic/S6-arrivals.jsonl": "7d5436b7d5ce763e924ae9eff67859d4f91567e3b6040b0380b1417af1c7c6a5"
+  },
+  "history_sha256": "27576bbb84d90eaf065a42ffa48c0a17879c45eb0b0e3a0d2e4e1cdb57937f1a",
+  "lock_sha256": "642ea4b6c4b9e5a2378d6c5fa279e635bcb4300a82e63ca8cb5affa860d493e1",
+  "prompt_catalog": {
+    "baseline": {
+      "prompt_id": "subsea.baseline",
+      "version": "1.1.0",
+      "sha256": "641c71c7b01895ed4624a4429d342df6725255cfca650776b7a0b116dec1a6bd"
+    },
+    "batch": {
+      "prompt_id": "subsea.batch",
+      "version": "1.0.0",
+      "sha256": "8c647e181a78b6499a1358a589c248338c7d96dac36abf5a443bb8aad426c74b"
+    },
+    "context-view": {
+      "prompt_id": "subsea.context-view",
+      "version": "1.0.0",
+      "sha256": "22973b21501e3f15d803f8e279378782d9d7643df0361d1c61cf06ec4ce0a676"
+    },
+    "critic": {
+      "prompt_id": "subsea.agent.critic",
+      "version": "1.0.0",
+      "sha256": "b29d8ea9185266826552f1cbf06ce79a2487804a55e663e820c09f26722d021e"
+    },
+    "diagnosis": {
+      "prompt_id": "subsea.agent.diagnosis",
+      "version": "1.3.0",
+      "sha256": "2857629dbf24583a07546c91325c9f04b4d581d05e4ac561d03c3650cacd1369"
+    },
+    "llm-critic": {
+      "prompt_id": "subsea.agent.llm-critic",
+      "version": "2.3.0",
+      "sha256": "15ca9ee627517f941b9300016a70e42455fcfcc7d64dffbed8830aa218b16528"
+    },
+    "llm-diagnosis": {
+      "prompt_id": "subsea.agent.llm-diagnosis",
+      "version": "1.9.0",
+      "sha256": "a42f77f8fecbbf28c31ef00110a91ccaf5343513d1eb5863a9b79ca33d90f22e"
+    },
+    "llm-investigator": {
+      "prompt_id": "subsea.agent.llm-investigator",
+      "version": "1.0.0",
+      "sha256": "1502cfef6247a65c9cd2604d9bbe1010343897a40f23f99c165d9c4f3626b360"
+    },
+    "llm-quality": {
+      "prompt_id": "subsea.agent.llm-quality",
+      "version": "1.5.0",
+      "sha256": "5d4d81f140fd9515e6fcb24bd6743dcfcfa9cbcde61e503bfdc9d2c1edbb3e7f"
+    },
+    "llm-response": {
+      "prompt_id": "subsea.agent.llm-response",
+      "version": "1.9.0",
+      "sha256": "ccff5d0a05bab419738c6e9f60c89af6115fec10b4cdbd63198e4c8aeae904ff"
+    },
+    "pressure-summary": {
+      "prompt_id": "subsea.pressure-summary",
+      "version": "1.0.0",
+      "sha256": "3f06fa3a62bf42c57048483e38ab994bc59d1a8bbce4e9084d18dcb51a56756b"
+    },
+    "quality": {
+      "prompt_id": "subsea.agent.quality",
+      "version": "1.1.0",
+      "sha256": "c2f5dc69f10952dcbe31a4423f374c66b3afa976f5eea0a7bfbc80bfe63d5bc6"
+    },
+    "reflection": {
+      "prompt_id": "subsea.reflection",
+      "version": "1.4.0",
+      "sha256": "afece84ab6e3c5d33ba0f9a87f19369266a4066ca2818f0c8515240243344b89"
+    },
+    "report-mapping-repair": {
+      "prompt_id": "subsea.report-mapping-repair",
+      "version": "1.0.0",
+      "sha256": "d90c4d2994ecc57e15f45b750805eb1997083fae4f41f02780d43ce4171fb480"
+    },
+    "report-mapping": {
+      "prompt_id": "subsea.report-mapping",
+      "version": "1.0.0",
+      "sha256": "062351deb9fe284e78d03babaa1e48c6f68b44913393a20667ef3ed6ba6860be"
+    },
+    "response": {
+      "prompt_id": "subsea.agent.response",
+      "version": "1.3.0",
+      "sha256": "221a033edf7316bfa3942c0cdf4d040cac3042c3e1c4ba0fec2b60b1190e161d"
+    },
+    "schema-repair": {
+      "prompt_id": "subsea.schema-repair",
+      "version": "1.0.0",
+      "sha256": "bf1e1e1ce5e7800c033ddfe9440703e4fd1d1563856683321bd782196faafe55"
+    },
+    "transport": {
+      "prompt_id": "subsea.transport",
+      "version": "2.1.0",
+      "sha256": "ab006bb817efc1dd9f893e3e9b63f49c1b930fcd43ff7efa787d60a3ae2362ce"
+    }
+  },
+  "prompt_catalog_sha256": "4d448820c2f9801a815bd310a4777a7ee4478223b225c02ae7ec71db9464fb1d",
+  "root_limits": {
+    "model_calls": 30,
+    "tool_calls": 54,
+    "deadline_seconds": 900
+  },
+  "rubric": {
+    "accepted": "Runtime acceptance, including grounding; not independent correctness.",
+    "structured_label_agreement": "Agreement of structured hypothesis with authored scenario expectation; not a semantic score of the stand-alone report or a physical safety claim. Unscored when the measurement-only policy intentionally emits no such label.",
+    "scripted": "Contract/failure testing only; no model-quality score."
+  },
+  "limitations": [
+    "Author-created, previously inspected synthetic scenario families.",
+    "Family-separated regression, not developer-blind or independent validation.",
+    "Seeds and questions within a family are correlated.",
+    "All unsuccessful and unattempted arms stay in the planned denominator.",
+    "A3 and changed retrieval are excluded from this matched comparison.",
+    "No architecture winner is established by scripted acceptance."
+  ],
+  "contract_sha256": "7071f8d345102472bd7fee27e7eec209902bc9d5b51db73691189bcdf752420c"
+}

@@ -67,12 +67,17 @@ def test_broad_pressure_peak_has_a_bounded_focus_without_unaffected_end_stations
     profile = [0.3, 0.7, 1.2, 1.8, 1.8, 1.2, 0.7, 0.3]
     deficits = {
         sensor.id: profile[int((sensor.chainage_m - 100) / 200)]
-        for sensor in network.pack.sensors if sensor.segment_id == "P5"
+        for sensor in network.pack.sensors
+        if sensor.segment_id == "P5"
     }
     scales = dict.fromkeys(deficits, 0.04)
     assert locate(network.pack, deficits, scales, ["P5"]).status == "withheld"
     focus = locate(
-        network.pack, deficits, scales, ["P5"], focus_deficits=deficits,
+        network.pack,
+        deficits,
+        scales,
+        ["P5"],
+        focus_deficits=deficits,
     )
     assert focus.status == "located"
     assert focus.method == "pressure-peak-focus-v1"
@@ -84,9 +89,12 @@ def test_first_call_profiles_cover_anomalies_and_actual_comparison_partners(
     network: ReplayDataset,
 ) -> None:
     snapshot = analyze_window(
-        network.pack, normalize_records(network.baseline, network.pack),
+        network.pack,
+        normalize_records(network.baseline, network.pack),
         normalize_records(network.records, network.pack),
-        generation_id="paired-intake-test", end_seconds=360, clock_seconds=365,
+        generation_id="paired-intake-test",
+        end_seconds=360,
+        clock_seconds=365,
         epoch=network.epoch,
     )
     groups = AgentService._initial_pressure_comparisons(snapshot, measurements_only=True)
@@ -104,12 +112,15 @@ def test_first_call_profiles_cover_anomalies_and_actual_comparison_partners(
         for sensor in network.pack.sensors:
             if sensor.id in ids:
                 assert {
-                    other.id for other in network.pack.sensors
+                    other.id
+                    for other in network.pack.sensors
                     if other.segment_id == sensor.segment_id
                     and other.station_id == sensor.station_id
                 } <= ids
         assert (group["start_seconds"], group["split_seconds"], group["end_seconds"]) == (
-            0, 180, 360,
+            0,
+            180,
+            360,
         )
 
 
@@ -120,9 +131,12 @@ def test_quality_review_keeps_material_gaps_ahead_of_large_pressure_footprints(
     from subsea_copilot.runtime.gateway import ranked_findings
 
     snapshot = analyze_window(
-        network.pack, normalize_records(network.baseline, network.pack),
+        network.pack,
+        normalize_records(network.baseline, network.pack),
         normalize_records(network.records, network.pack),
-        generation_id="quality-priority-test", end_seconds=360, clock_seconds=365,
+        generation_id="quality-priority-test",
+        end_seconds=360,
+        clock_seconds=365,
         epoch=network.epoch,
     )
     reviewed = {finding.sensor_id for finding in ranked_findings(snapshot)[:HEALTH_PAGE_SIZE]}
@@ -131,7 +145,8 @@ def test_quality_review_keeps_material_gaps_ahead_of_large_pressure_footprints(
 
 @pytest.mark.parametrize("case_index,flatline", [(0, "P6-ST8-B"), (1, "P5-ST8-B")])
 def test_new_instrument_signals_get_an_early_followup_with_recent_flatline_pairs(
-    case_index: int, flatline: str,
+    case_index: int,
+    flatline: str,
 ) -> None:
     dataset = spatial_dataset(spatial_cases()[case_index], 20261109, "northsea")
     baseline = normalize_records(dataset.baseline, dataset.pack)
@@ -139,8 +154,13 @@ def test_new_instrument_signals_get_an_early_followup_with_recent_flatline_pairs
 
     def window(end: int) -> WindowSnapshot:
         return analyze_window(
-            dataset.pack, baseline, records, generation_id="instrument-followup",
-            end_seconds=end, clock_seconds=end + 5, epoch=dataset.epoch,
+            dataset.pack,
+            baseline,
+            records,
+            generation_id="instrument-followup",
+            end_seconds=end,
+            clock_seconds=end + 5,
+            epoch=dataset.epoch,
         )
 
     reviews = InstrumentReviews()
@@ -158,7 +178,8 @@ def test_new_instrument_signals_get_an_early_followup_with_recent_flatline_pairs
     assert ("P4-ST8-A", "invalid") in signals
     assert {kind for _, kind in signals} <= {"anomaly", "missing", "invalid"}
     summary = next(
-        item.value for item in snapshot.evidence.values()
+        item.value
+        for item in snapshot.evidence.values()
         if item.kind == "channel_summary" and item.sensor_id == flatline
     )
     assert summary["usable_pressure_range_bar"] > 0
@@ -166,8 +187,14 @@ def test_new_instrument_signals_get_an_early_followup_with_recent_flatline_pairs
     groups = AgentService._initial_pressure_comparisons(snapshot, measurements_only=True)
     selected = {identifier for group in groups for identifier in group["sensor_ids"]}
     assert {
-        "P1-ST6-A", "P3-ST7-A", "P4-ST7-B", "P4-ST8-A",
-        "P1-ST7-B", "P3-ST5-B", flatline, flatline[:-1] + "A",
+        "P1-ST6-A",
+        "P3-ST7-A",
+        "P4-ST7-B",
+        "P4-ST8-A",
+        "P1-ST7-B",
+        "P3-ST5-B",
+        flatline,
+        flatline[:-1] + "A",
     } <= selected
 
 
@@ -175,50 +202,78 @@ def test_missing_only_reviews_admit_immediately_without_a_pressure_or_fault_verd
     network: ReplayDataset,
 ) -> None:
     snapshot = analyze_window(
-        network.pack, normalize_records(network.baseline, network.pack),
+        network.pack,
+        normalize_records(network.baseline, network.pack),
         normalize_records(network.records, network.pack),
-        generation_id="quality-only", end_seconds=210, clock_seconds=215, epoch=network.epoch,
+        generation_id="quality-only",
+        end_seconds=210,
+        clock_seconds=215,
+        epoch=network.epoch,
     )
     findings = [
-        finding.model_copy(update={
-            "anomaly_count": 0, "spike_count": 0, "peer_disagreement": False,
-            "drift_suspected": False, "hard_excluded": 0,
-            "missing": 20 if finding.sensor_id == "P1-ST7-B" else 0,
-        }) for finding in snapshot.quality.findings
+        finding.model_copy(
+            update={
+                "anomaly_count": 0,
+                "spike_count": 0,
+                "peer_disagreement": False,
+                "drift_suspected": False,
+                "hard_excluded": 0,
+                "missing": 20 if finding.sensor_id == "P1-ST7-B" else 0,
+            }
+        )
+        for finding in snapshot.quality.findings
     ]
-    snapshot = snapshot.model_copy(update={
-        "quality": snapshot.quality.model_copy(update={"findings": findings}),
-        "evidence": {
-            key: item for key, item in snapshot.evidence.items() if item.kind != "channel_summary"
-        },
-    })
+    snapshot = snapshot.model_copy(
+        update={
+            "quality": snapshot.quality.model_copy(update={"findings": findings}),
+            "evidence": {
+                key: item
+                for key, item in snapshot.evidence.items()
+                if item.kind != "channel_summary"
+            },
+        }
+    )
     reviews = InstrumentReviews()
     assert reviews.due(snapshot, network.pack) == "automatic_instrument_context"
     reviews.reviewed(snapshot, network.pack)
     assert reviews.due(snapshot.model_copy(update={"end_seconds": 265}), network.pack) is None
-    assert reviews.due(
-        snapshot.model_copy(update={"end_seconds": 270}), network.pack,
-    ) == "periodic_instrument_review"
+    assert (
+        reviews.due(
+            snapshot.model_copy(update={"end_seconds": 270}),
+            network.pack,
+        )
+        == "periodic_instrument_review"
+    )
 
 
 def test_quality_only_reports_are_scored_as_required_reviews_not_no_agent_controls() -> None:
     row = {
-        "case_id": "quality-only", "status": "completed", "root_count": 1, "accepted_report": True,
+        "case_id": "quality-only",
+        "status": "completed",
+        "root_count": 1,
+        "accepted_report": True,
         "truth": {
-            "leak_source": None, "instrumentation_concern": True,
-            "pressure_trigger": False, "review_required": True,
-            "pressure_anomaly_sensors": [], "missing_value_sensors": ["bad", "gap"],
+            "leak_source": None,
+            "instrumentation_concern": True,
+            "pressure_trigger": False,
+            "review_required": True,
+            "pressure_anomaly_sensors": [],
+            "missing_value_sensors": ["bad", "gap"],
             "sensor_issues": [
-                {"sensor_id": "bad", "kind": "invalid"}, {"sensor_id": "gap", "kind": "missing"},
+                {"sensor_id": "bad", "kind": "invalid"},
+                {"sensor_id": "gap", "kind": "missing"},
             ],
         },
-        "extraction": {"mapping": {
-            "leaks": [], "instrumentation_concern": True,
-            "sensor_issues": [
-                {"sensor_id": "bad", "kind": "invalid", "assertion": "suspected"},
-                {"sensor_id": "gap", "kind": "missing", "assertion": "suspected"},
-            ],
-        }},
+        "extraction": {
+            "mapping": {
+                "leaks": [],
+                "instrumentation_concern": True,
+                "sensor_issues": [
+                    {"sensor_id": "bad", "kind": "invalid", "assertion": "suspected"},
+                    {"sensor_id": "gap", "kind": "missing", "assertion": "suspected"},
+                ],
+            }
+        },
     }
     metrics = spatial_metrics({"cases": [row], "planned_cases": 1})
     assert metrics["groups"]["agent_sensor_concerns"]["tp"] == 1
@@ -235,21 +290,31 @@ def test_pressure_peak_public_explanation_does_not_call_weaker_neighbors_unaffec
     network: ReplayDataset,
 ) -> None:
     snapshot = analyze_window(
-        network.pack, normalize_records(network.baseline, network.pack),
+        network.pack,
+        normalize_records(network.baseline, network.pack),
         normalize_records(network.records, network.pack),
-        generation_id="render-focus-test", end_seconds=150, clock_seconds=155,
+        generation_id="render-focus-test",
+        end_seconds=150,
+        clock_seconds=155,
         epoch=network.epoch,
     )
     refs = [claim.id for claim in snapshot.claims.values() if claim.kind == "location"]
     task = AgentTask(
-        id="render-focus", root_id="render-focus", generation_id=snapshot.generation_id,
-        snapshot_id=snapshot.id, role="operator_response",
-        site_id=snapshot.site_id, mode="scripted",
-        purpose=REGISTRY["operator_response"].purpose, question="Where is the focus?",
+        id="render-focus",
+        root_id="render-focus",
+        generation_id=snapshot.generation_id,
+        snapshot_id=snapshot.id,
+        role="operator_response",
+        site_id=snapshot.site_id,
+        mode="scripted",
+        purpose=REGISTRY["operator_response"].purpose,
+        question="Where is the focus?",
         deadline=utc_now() + timedelta(seconds=300),
     )
     text = render_result(
-        AgentResult(outcome="supported", claim_refs=refs, limitations=[]), task, snapshot,
+        AgentResult(outcome="supported", claim_refs=refs, limitations=[]),
+        task,
+        snapshot,
     )
     assert "weaker neighboring stations at 500/1100 m" in text
     assert "unaffected stations" not in text
@@ -260,14 +325,19 @@ def test_pressure_peak_public_explanation_does_not_call_weaker_neighbors_unaffec
     [[1.0] * 8, [0.3, 0.7, 1.8, 1.1, 1.1, 1.8, 0.7, 0.3]],
 )
 def test_uniform_or_disconnected_pressure_peaks_do_not_release_a_focus(
-    network: ReplayDataset, profile: list[float],
+    network: ReplayDataset,
+    profile: list[float],
 ) -> None:
     deficits = {
         sensor.id: profile[int((sensor.chainage_m - 100) / 200)]
-        for sensor in network.pack.sensors if sensor.segment_id == "P5"
+        for sensor in network.pack.sensors
+        if sensor.segment_id == "P5"
     }
     result = locate(
-        network.pack, deficits, dict.fromkeys(deficits, 0.04), ["P5"],
+        network.pack,
+        deficits,
+        dict.fromkeys(deficits, 0.04),
+        ["P5"],
         focus_deficits=deficits,
     )
     assert result.status != "located"
@@ -280,13 +350,17 @@ def test_pressure_focus_cannot_skip_a_missing_immediate_comparison(
     profile = [0.3, 0.7, 1.2, 1.8, 1.8, 1.2, 0.7, 0.3]
     deficits = {
         sensor.id: profile[int((sensor.chainage_m - 100) / 200)]
-        for sensor in network.pack.sensors if sensor.segment_id == "P5"
+        for sensor in network.pack.sensors
+        if sensor.segment_id == "P5"
     }
     focus_values = {
         key: value for key, value in deficits.items() if key not in {"P5-ST3-A", "P5-ST3-B"}
     }
     result = locate(
-        network.pack, deficits, dict.fromkeys(deficits, 0.04), ["P5"],
+        network.pack,
+        deficits,
+        dict.fromkeys(deficits, 0.04),
+        ["P5"],
         focus_deficits=focus_values,
     )
     assert result.status == "withheld"
@@ -297,17 +371,27 @@ def test_pressure_focus_requires_independence_in_its_local_comparisons(
     network: ReplayDataset,
 ) -> None:
     profile = [0.3, 0.7, 1.2, 1.8, 1.8, 1.2, 0.7, 0.3]
-    pack = network.pack.model_copy(update={"sensors": [
-        sensor.model_copy(update={"failure_domain_id": "shared-core"})
-        if sensor.segment_id == "P5" and 500 <= sensor.chainage_m <= 1100 else sensor
-        for sensor in network.pack.sensors
-    ]})
+    pack = network.pack.model_copy(
+        update={
+            "sensors": [
+                sensor.model_copy(update={"failure_domain_id": "shared-core"})
+                if sensor.segment_id == "P5" and 500 <= sensor.chainage_m <= 1100
+                else sensor
+                for sensor in network.pack.sensors
+            ]
+        }
+    )
     deficits = {
         sensor.id: profile[int((sensor.chainage_m - 100) / 200)]
-        for sensor in pack.sensors if sensor.segment_id == "P5"
+        for sensor in pack.sensors
+        if sensor.segment_id == "P5"
     }
     result = locate(
-        pack, deficits, dict.fromkeys(deficits, 0.04), ["P5"], focus_deficits=deficits,
+        pack,
+        deficits,
+        dict.fromkeys(deficits, 0.04),
+        ["P5"],
+        focus_deficits=deficits,
     )
     assert result.status == "withheld"
     assert "comparisons lack independent" in result.reason
@@ -401,11 +485,17 @@ def test_short_onset_and_stuck_readings_have_direct_measured_summaries(
     baseline = normalize_records(network.baseline, network.pack)
     observations = normalize_records(network.records, network.pack)
     early = analyze_window(
-        network.pack, baseline, observations, generation_id="onset",
-        end_seconds=95, clock_seconds=100, epoch=network.epoch,
+        network.pack,
+        baseline,
+        observations,
+        generation_id="onset",
+        end_seconds=95,
+        clock_seconds=100,
+        epoch=network.epoch,
     )
     summary = next(
-        evidence.value for evidence in early.evidence.values()
+        evidence.value
+        for evidence in early.evidence.values()
         if evidence.kind == "channel_summary" and evidence.sensor_id == "P5-ST4-A"
     )
     assert summary["recent_5s_period_seconds"] == [90, 95]
@@ -413,11 +503,17 @@ def test_short_onset_and_stuck_readings_have_direct_measured_summaries(
     assert summary["recent_5s_pressure_drop_bar"] > summary["recent_pressure_drop_bar"] + 0.3
     assert early.event.persistence_seconds < network.pack.persistence_seconds
     late = analyze_window(
-        network.pack, baseline, observations, generation_id="flatline",
-        end_seconds=360, clock_seconds=365, epoch=network.epoch,
+        network.pack,
+        baseline,
+        observations,
+        generation_id="flatline",
+        end_seconds=360,
+        clock_seconds=365,
+        epoch=network.epoch,
     )
     summaries = {
-        evidence.sensor_id: evidence.value for evidence in late.evidence.values()
+        evidence.sensor_id: evidence.value
+        for evidence in late.evidence.values()
         if evidence.kind == "channel_summary"
     }
     assert summaries["P6-ST8-B"]["usable_pressure_range_bar"] == 0
@@ -427,7 +523,8 @@ def test_short_onset_and_stuck_readings_have_direct_measured_summaries(
 @pytest.mark.parametrize("case_index", [0, 1, 2])
 @pytest.mark.parametrize("seed", [20261109, 20261110])
 def test_first_pressure_review_uses_arrived_data_and_does_not_wait_for_location(
-    case_index: int, seed: int,
+    case_index: int,
+    seed: int,
 ) -> None:
     data = spatial_dataset(spatial_cases()[case_index], seed, "northsea")
     baseline = normalize_records(data.baseline, data.pack)
@@ -435,8 +532,12 @@ def test_first_pressure_review_uses_arrived_data_and_does_not_wait_for_location(
     ready = []
     for end in range(90, 116, data.pack.hop_seconds):
         snapshot = analyze_window(
-            data.pack, baseline, normalize_records(arrived_records(data, end + 5), data.pack),
-            generation_id="causal-onset", end_seconds=end, clock_seconds=end + 5,
+            data.pack,
+            baseline,
+            normalize_records(arrived_records(data, end + 5), data.pack),
+            generation_id="causal-onset",
+            end_seconds=end,
+            clock_seconds=end + 5,
             epoch=data.epoch,
         )
         if any(finding.anomaly_count for finding in snapshot.quality.findings):
@@ -453,33 +554,62 @@ def test_first_pressure_review_uses_arrived_data_and_does_not_wait_for_location(
 def test_timing_distinguishes_onset_alert_admission_and_correct_branch_model_time() -> None:
     source = {"segment_id": "P6", "chainage_m": 1000, "start_seconds": 90}
     frames = [
-        {"source_seconds": end, "truth": {"leak_source": source},
-         "review_case_id": f"N2@{end}", "snapshot_id": f"snapshot-{end}",
-         "input_hash": f"input-{end}",
-         "detector": {"pressure_anomaly_sensors": sensors}}
+        {
+            "source_seconds": end,
+            "truth": {"leak_source": source},
+            "review_case_id": f"N2@{end}",
+            "snapshot_id": f"snapshot-{end}",
+            "input_hash": f"input-{end}",
+            "detector": {"pressure_anomaly_sensors": sensors},
+        }
         for end, sensors in [
-            (95, ["P7-ST1-A"]), (100, ["P6-ST5-A"]), (110, ["P6-ST5-A"]), (150, ["P6-ST5-A"]),
+            (95, ["P7-ST1-A"]),
+            (100, ["P6-ST5-A"]),
+            (110, ["P6-ST5-A"]),
+            (150, ["P6-ST5-A"]),
         ]
     ]
     rows = [
-        {"case_id": "N2@110", "network_id": "N2", "source_seconds": 110, "root_count": 1,
-         "snapshot_id": "snapshot-110", "input_hash": "input-110",
-         "root_id": "root-110", "agent_started_at": "2026-01-01T00:00:00+00:00",
-         "agent_tasks": [{
-             "role": "event_diagnosis", "state": "SUCCEEDED", "root_id": "root-110",
-             "snapshot_id": "snapshot-110", "checked_finding": {
-                 "hypothesis": "suspected_leak", "segment_ids": ["P6"],
-                 "snapshot_id": "snapshot-110", "input_hash": "input-110",
-                 "available_at": "2026-01-01T00:00:35+00:00",
-                 "final_report": False,
-             },
-         }],
-         "accepted_report": True, "agent_elapsed_seconds": 400,
-         "extraction": {"status": "completed", "mapping": {"leaks": [{"segment_id": "P7"}]}}},
-        {"case_id": "N2@150", "network_id": "N2", "source_seconds": 150, "root_count": 1,
-         "snapshot_id": "snapshot-150", "input_hash": "input-150",
-         "accepted_report": True, "agent_elapsed_seconds": 420,
-         "extraction": {"status": "completed", "mapping": {"leaks": [{"segment_id": "P6"}]}}},
+        {
+            "case_id": "N2@110",
+            "network_id": "N2",
+            "source_seconds": 110,
+            "root_count": 1,
+            "snapshot_id": "snapshot-110",
+            "input_hash": "input-110",
+            "root_id": "root-110",
+            "agent_started_at": "2026-01-01T00:00:00+00:00",
+            "agent_tasks": [
+                {
+                    "role": "event_diagnosis",
+                    "state": "SUCCEEDED",
+                    "root_id": "root-110",
+                    "snapshot_id": "snapshot-110",
+                    "checked_finding": {
+                        "hypothesis": "suspected_leak",
+                        "segment_ids": ["P6"],
+                        "snapshot_id": "snapshot-110",
+                        "input_hash": "input-110",
+                        "available_at": "2026-01-01T00:00:35+00:00",
+                        "final_report": False,
+                    },
+                }
+            ],
+            "accepted_report": True,
+            "agent_elapsed_seconds": 400,
+            "extraction": {"status": "completed", "mapping": {"leaks": [{"segment_id": "P7"}]}},
+        },
+        {
+            "case_id": "N2@150",
+            "network_id": "N2",
+            "source_seconds": 150,
+            "root_count": 1,
+            "snapshot_id": "snapshot-150",
+            "input_hash": "input-150",
+            "accepted_report": True,
+            "agent_elapsed_seconds": 420,
+            "extraction": {"status": "completed", "mapping": {"leaks": [{"segment_id": "P6"}]}},
+        },
     ]
     report = {"networks": [{"id": "N2", "frames": frames}], "cases": rows}
     result = spatial_timing(report)[0]
@@ -508,19 +638,31 @@ def test_only_a_succeeded_checked_diagnosis_releases_a_preliminary_warning(
     network: ReplayDataset,
 ) -> None:
     snapshot = analyze_window(
-        network.pack, normalize_records(network.baseline, network.pack),
+        network.pack,
+        normalize_records(network.baseline, network.pack),
         normalize_records(network.records, network.pack),
-        generation_id="early-warning", end_seconds=110, clock_seconds=115,
+        generation_id="early-warning",
+        end_seconds=110,
+        clock_seconds=115,
         epoch=network.epoch,
     )
     task = AgentTask(
-        id="diagnosis", root_id="root", parent_id="root",
-        generation_id=snapshot.generation_id, snapshot_id=snapshot.id,
-        role="event_diagnosis", site_id=snapshot.site_id, mode="scripted",
-        state="SUCCEEDED", purpose=REGISTRY["event_diagnosis"].purpose,
-        question="Leak or instrumentation?", deadline=utc_now() + timedelta(seconds=300),
+        id="diagnosis",
+        root_id="root",
+        parent_id="root",
+        generation_id=snapshot.generation_id,
+        snapshot_id=snapshot.id,
+        role="event_diagnosis",
+        site_id=snapshot.site_id,
+        mode="scripted",
+        state="SUCCEEDED",
+        purpose=REGISTRY["event_diagnosis"].purpose,
+        question="Leak or instrumentation?",
+        deadline=utc_now() + timedelta(seconds=300),
         result=AgentResult(
-            outcome="supported", hypothesis="suspected_leak", limitations=[],
+            outcome="supported",
+            hypothesis="suspected_leak",
+            limitations=[],
             claim_refs=[
                 claim.id for claim in snapshot.claims.values() if claim.kind == "hypothesis"
             ],
@@ -540,7 +682,8 @@ def test_only_a_succeeded_checked_diagnosis_releases_a_preliminary_warning(
 
 
 def test_isolated_evaluation_starts_all_networks_without_overwriting_an_active_run(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
 ) -> None:
     import threading
     from types import SimpleNamespace
@@ -548,8 +691,11 @@ def test_isolated_evaluation_starts_all_networks_without_overwriting_an_active_r
     from subsea_copilot import spatial_evaluation as evaluation
 
     settings = SimpleNamespace(
-        runtime_dir=tmp_path, site_id="northsea",
-        database_dsn="fixture", tools_dsn="fixture", checkpoint_dsn="fixture",
+        runtime_dir=tmp_path,
+        site_id="northsea",
+        database_dsn="fixture",
+        tools_dsn="fixture",
+        checkpoint_dsn="fixture",
     )
     monkeypatch.setenv("SUBSEA_TRACE_CONTENT", "1")
     monkeypatch.setenv("SUBSEA_SYNTHETIC_ONLY", "1")
@@ -557,7 +703,9 @@ def test_isolated_evaluation_starts_all_networks_without_overwriting_an_active_r
     monkeypatch.setattr(evaluation, "read_evaluation", lambda: {"status": "running"})
     monkeypatch.setattr(evaluation, "Telemetry", lambda **kwargs: None)
     monkeypatch.setattr(
-        evaluation, "qualification_model_factory", lambda *args: lambda *args: None,
+        evaluation,
+        "qualification_model_factory",
+        lambda *args: lambda *args: None,
     )
     monkeypatch.setattr(evaluation, "mapping_controls", lambda: [])
     monkeypatch.setattr(evaluation, "calibration_packets", lambda *args: [])
@@ -591,7 +739,10 @@ def test_isolated_evaluation_starts_all_networks_without_overwriting_an_active_r
 
     monkeypatch.setattr(evaluation, "Store", ConcurrentStore)
     report = evaluation.run_spatial_evaluation(
-        tmp_path / "isolated", seed=20261121, split="held_out", publish=False,
+        tmp_path / "isolated",
+        seed=20261121,
+        split="held_out",
+        publish=False,
     )
     assert maximum == 3
     assert report["status"] == "incomplete"
@@ -600,7 +751,9 @@ def test_isolated_evaluation_starts_all_networks_without_overwriting_an_active_r
 
 @pytest.mark.parametrize("failed_suite", [None, "recovery"])
 def test_parallel_suites_start_together_and_publish_from_one_writer(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Any, failed_suite: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+    failed_suite: str | None,
 ) -> None:
     import threading
 
@@ -609,8 +762,11 @@ def test_parallel_suites_start_together_and_publish_from_one_writer(
     barrier = threading.Barrier(3)
     publications = []
     caller = threading.get_ident()
-    cohorts = {"current": (24, "held_out"), "recovery": (9, "development"),
-               "non_leak": (9, "development")}
+    cohorts = {
+        "current": (24, "held_out"),
+        "recovery": (9, "development"),
+        "non_leak": (9, "development"),
+    }
 
     def run(output, *, suite, seed, split, publish, **kwargs):
         assert not publish
@@ -620,8 +776,11 @@ def test_parallel_suites_start_together_and_publish_from_one_writer(
         if suite == failed_suite:
             raise RuntimeError("Intentional fixture failure")
         return {
-            "suite": suite, "status": "completed", "run_id": suite,
-            "planned_cases": 1, "metrics": {"target_met": False},
+            "suite": suite,
+            "status": "completed",
+            "run_id": suite,
+            "planned_cases": 1,
+            "metrics": {"target_met": False},
             "implementation_unchanged": True,
         }
 
@@ -641,12 +800,21 @@ def test_parallel_suites_start_together_and_publish_from_one_writer(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("duration,suite,expired_root", [
-    (120, "current", False), (240, "current", False), (240, "recovery", False),
-    (120, "current", True),
-])
+@pytest.mark.parametrize(
+    "duration,suite,expired_root",
+    [
+        (120, "current", False),
+        (240, "current", False),
+        (240, "recovery", False),
+        (120, "current", True),
+    ],
+)
 def test_spatial_runner_records_an_early_root_before_the_fixed_checkpoint(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Any, duration: int, suite: str, expired_root: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+    duration: int,
+    suite: str,
+    expired_root: bool,
 ) -> None:
     import json
     import os
@@ -672,21 +840,30 @@ def test_spatial_runner_records_an_early_root_before_the_fixed_checkpoint(
     monkeypatch.setattr(evaluation, "CHECKPOINTS", (120,) if duration == 120 else (150, 240))
     monkeypatch.setattr(evaluation, "spatial_cases", lambda: [spatial_cases()[1]])
     monkeypatch.setattr(
-        evaluation, "temporal_cases", lambda _suite: [temporal_cases("recovery")[0]],
+        evaluation,
+        "temporal_cases",
+        lambda _suite: [temporal_cases("recovery")[0]],
     )
     monkeypatch.setattr(evaluation, "mapping_controls", lambda: [])
     monkeypatch.setattr(evaluation, "calibration_packets", lambda *_args: [])
     monkeypatch.setattr(
-        evaluation, "postgres_checkpointer", lambda _dsn: nullcontext(InMemorySaver()),
+        evaluation,
+        "postgres_checkpointer",
+        lambda _dsn: nullcontext(InMemorySaver()),
     )
     monkeypatch.setattr(
-        evaluation, "qualification_model_factory",
+        evaluation,
+        "qualification_model_factory",
         lambda *_args: lambda role, _mode: ScriptedChatModel(role=role),
     )
     monkeypatch.setattr(
-        evaluation, "install_golden_input",
+        evaluation,
+        "install_golden_input",
         lambda monitor, dataset, _mode, **kwargs: install_golden_input(
-            monitor, dataset, "scripted", **kwargs,
+            monitor,
+            dataset,
+            "scripted",
+            **kwargs,
         ),
     )
     if expired_root:
@@ -709,7 +886,8 @@ def test_spatial_runner_records_an_early_root_before_the_fixed_checkpoint(
             assert task is not None
             service.store.save_task(
                 task.model_copy(update={"state": "FAILED", "error_code": "deadline_exceeded"}),
-                expected_version=task.version, lease_token=task.lease_token,
+                expected_version=task.version,
+                lease_token=task.lease_token,
             )
             expired = True
             monkeypatch.setattr(evaluation, "ROOT_WATCHDOG_SECONDS", original_watchdog)
@@ -745,7 +923,9 @@ def test_spatial_runner_records_an_early_root_before_the_fixed_checkpoint(
     monkeypatch.setattr(evaluation, "run_mapping", mapping)
     monkeypatch.setattr(evaluation, "run_judge", judge)
     report = evaluation.run_spatial_evaluation(
-        tmp_path / "recording", seed=20261110, split="held_out",
+        tmp_path / "recording",
+        seed=20261110,
+        split="held_out",
         suite=suite,
     )
     early = next(row for row in report["cases"] if row["source_seconds"] == 95)
@@ -756,9 +936,10 @@ def test_spatial_runner_records_an_early_root_before_the_fixed_checkpoint(
         assert early["status"] == "failed"
         assert early["error_code"] == "deadline_exceeded"
         assert report["networks"][0]["status"] == "completed"
-        assert next(row for row in report["cases"] if row["source_seconds"] == 120)[
-            "status"
-        ] == "completed"
+        assert (
+            next(row for row in report["cases"] if row["source_seconds"] == 120)["status"]
+            == "completed"
+        )
         return
     if suite == "current":
         assert report["planned_cases"] == (3 if duration == 120 else 5)
@@ -766,7 +947,9 @@ def test_spatial_runner_records_an_early_root_before_the_fixed_checkpoint(
     assert [frame["source_seconds"] for frame in frames] == list(range(60, duration + 1, 5))
     frame = next(frame for frame in frames if frame["source_seconds"] == 95)
     assert (frame["review_case_id"], frame["snapshot_id"], frame["input_hash"]) == (
-        early["case_id"], early["snapshot_id"], early["input_hash"],
+        early["case_id"],
+        early["snapshot_id"],
+        early["input_hash"],
     )
     assert report["metrics"]["timing"][0]["first_agent_admission_seconds"] == 95
     assert ("mapping", 95) in held_stages and ("judge", 95) in held_stages

@@ -109,6 +109,10 @@ def _normalize_record(
     elif record.unit != canonical_unit:
         validity = "malformed"
         transformations.append(f"unknown or incompatible unit: {record.unit}")
+    if value is not None and not math.isfinite(value):
+        value = None
+        validity = "malformed"
+        transformations.append("malformed/nonfinite numeric payload")
     sensor = sensor_map.get(record.sensor_id)
     if sensor is None or record.channel not in sensor.channels:
         validity = "malformed"

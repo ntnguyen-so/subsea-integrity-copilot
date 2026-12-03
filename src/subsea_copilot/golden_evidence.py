@@ -37,10 +37,18 @@ def normalized_content(value: Any) -> Any:
 def _contains_hidden_truth(value: Any) -> bool:
     parsed = normalized_content(value)
     if isinstance(parsed, dict):
-        return bool({
-            "source_truth", "hidden_expected_outcomes", "golden_case_id", "source_probe",
-            "leak_source", "source_sensor_issue_labels", "truth",
-        } & parsed.keys()) or any(_contains_hidden_truth(item) for item in parsed.values())
+        return bool(
+            {
+                "source_truth",
+                "hidden_expected_outcomes",
+                "golden_case_id",
+                "source_probe",
+                "leak_source",
+                "source_sensor_issue_labels",
+                "truth",
+            }
+            & parsed.keys()
+        ) or any(_contains_hidden_truth(item) for item in parsed.values())
     if isinstance(parsed, list):
         return any(_contains_hidden_truth(item) for item in parsed)
     return False
@@ -56,18 +64,33 @@ def public_observation_metadata(value: Any) -> dict[str, Any]:
         metadata = {**metadata, **attributes}
     metadata = {key.removeprefix("attributes."): item for key, item in metadata.items()}
     return {
-        key: item for key, item in metadata.items()
-        if (key in {"error.code", "error.type", "judge.outcome"} or key.rsplit(".", 1)[-1] in {
-            "role", "phase", "requested_model", "observed_model",
-            "model_identity_source", "call_id", "task_id", "mode",
-        }) and isinstance(item, (str, int, float, bool))
+        key: item
+        for key, item in metadata.items()
+        if (
+            key in {"error.code", "error.type", "judge.outcome"}
+            or key.rsplit(".", 1)[-1]
+            in {
+                "role",
+                "phase",
+                "requested_model",
+                "observed_model",
+                "model_identity_source",
+                "call_id",
+                "task_id",
+                "mode",
+            }
+        )
+        and isinstance(item, (str, int, float, bool))
         and not re.search(r"secret|password|authorization|credential", key, re.I)
     }
 
 
 def content_evidence(
-    observations: list[dict[str, Any]], kind: str,
-    *, expected_input_hash: str | None = None, expected_output_hash: str | None = None,
+    observations: list[dict[str, Any]],
+    kind: str,
+    *,
+    expected_input_hash: str | None = None,
+    expected_output_hash: str | None = None,
 ) -> dict[str, Any]:
     """Require stored generation IO and, for runtime traces, tool IO as well.
 
@@ -76,8 +99,7 @@ def content_evidence(
     arbitrary prose cannot leak a label or that every model interaction was captured.
     """
     required = (
-        {"generation"} if kind in {"external_judge", "output_mapping"}
-        else {"generation", "tool"}
+        {"generation"} if kind in {"external_judge", "output_mapping"} else {"generation", "tool"}
     )
     checked = []
     for observation in observations:
@@ -90,8 +112,10 @@ def content_evidence(
             actual_output not in (None, "", {}, [])
         )
         entry = {
-            "observation_id": observation.get("id"), "name": observation.get("name"),
-            "type": observation_type, "stored_input_present": has_content,
+            "observation_id": observation.get("id"),
+            "name": observation.get("name"),
+            "type": observation_type,
+            "stored_input_present": has_content,
             "input_sha256": content_hash(actual_input) if actual_input is not None else None,
             "output_sha256": content_hash(actual_output) if actual_output is not None else None,
             "input_chars": len(json.dumps(actual_input)),
@@ -114,17 +138,21 @@ def content_evidence(
         checked.append(entry)
     observed_types = {entry["type"] for entry in checked}
     passed = (
-        required <= observed_types and all(entry["stored_input_present"] for entry in checked)
-        and all(
-            entry.get("hidden_truth_absent_from_stored_input", True) for entry in checked
+        required <= observed_types
+        and all(entry["stored_input_present"] for entry in checked)
+        and all(entry.get("hidden_truth_absent_from_stored_input", True) for entry in checked)
+        and (
+            kind not in {"external_judge", "output_mapping"}
+            or any(
+                entry["input_matches_submitted_judge_packet"]
+                and entry["output_matches_recorded_verdict"]
+                for entry in checked
+            )
         )
-        and (kind not in {"external_judge", "output_mapping"} or any(
-            entry["input_matches_submitted_judge_packet"]
-            and entry["output_matches_recorded_verdict"] for entry in checked
-        ))
     )
     return {
-        "passed": passed, "required_content_types": sorted(required),
+        "passed": passed,
+        "required_content_types": sorted(required),
         "observations": checked,
         "scope": (
             "Reads stored io fields. External judge input/verdict must match complete hashes. "
@@ -138,12 +166,17 @@ def fetch_stored_observations(trace_id: str) -> list[dict[str, Any]]:
     if not re.fullmatch(r"[0-9a-f]{32}", trace_id):
         raise ValueError("Invalid trace identifier")
     endpoint = os.environ.get(
-        "SUBSEA_LANGFUSE_OTLP_ENDPOINT", "http://127.0.0.1:3001/api/public/otel/v1/traces",
+        "SUBSEA_LANGFUSE_OTLP_ENDPOINT",
+        "http://127.0.0.1:3001/api/public/otel/v1/traces",
     )
     parts = urlsplit(endpoint)
     if (
-        parts.scheme != "http" or parts.hostname not in {"127.0.0.1", "::1", "localhost"}
-        or parts.username or parts.password or parts.query or parts.fragment
+        parts.scheme != "http"
+        or parts.hostname not in {"127.0.0.1", "::1", "localhost"}
+        or parts.username
+        or parts.password
+        or parts.query
+        or parts.fragment
     ):
         raise ValueError("Only the configured local Langfuse can be queried")
     public = os.environ.get("LANGFUSE_PUBLIC_KEY", "")
@@ -151,6 +184,7 @@ def fetch_stored_observations(trace_id: str) -> list[dict[str, Any]]:
     if not public or not secret:
         raise ValueError("Langfuse verification is not configured")
     authorization = base64.b64encode(f"{public}:{secret}".encode()).decode()
+
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *args: Any, **kwargs: Any) -> None:
             return None
@@ -161,7 +195,9 @@ def fetch_stored_observations(trace_id: str) -> list[dict[str, Any]]:
     captured_bytes = 0
     for _ in range(50):
         query = {
-            "traceId": trace_id, "fields": "core,basic,io,model,usage,metadata", "limit": "5",
+            "traceId": trace_id,
+            "fields": "core,basic,io,model,usage,metadata",
+            "limit": "5",
         }
         if cursor:
             query["cursor"] = cursor
@@ -176,8 +212,13 @@ def fetch_stored_observations(trace_id: str) -> list[dict[str, Any]]:
             raise ValueError("Stored trace responses exceed bounded aggregate capture")
         value = json.loads(raw)
         observations = value.get("data") if isinstance(value, dict) else None
-        if not isinstance(observations, list) or len(observations) > 5 or any(
-            not isinstance(item, dict) or item.get("traceId") != trace_id for item in observations
+        if (
+            not isinstance(observations, list)
+            or len(observations) > 5
+            or any(
+                not isinstance(item, dict) or item.get("traceId") != trace_id
+                for item in observations
+            )
         ):
             raise ValueError("Stored trace observations are absent or incorrectly scoped")
         all_observations.extend(observations)
@@ -193,31 +234,51 @@ def fetch_stored_observations(trace_id: str) -> list[dict[str, Any]]:
     # Select only synthetic public IO/model fields, never returned configuration/headers.
     selected = []
     for item in all_observations:
-        row = {key: item.get(key) for key in (
-            "id", "traceId", "name", "type", "parentObservationId", "sessionId",
-            "input", "output", "model", "usageDetails", "level", "statusMessage",
-        )}
+        row = {
+            key: item.get(key)
+            for key in (
+                "id",
+                "traceId",
+                "name",
+                "type",
+                "parentObservationId",
+                "sessionId",
+                "input",
+                "output",
+                "model",
+                "usageDetails",
+                "level",
+                "statusMessage",
+            )
+        }
         row["public_model_metadata"] = public_observation_metadata(item.get("metadata"))
         selected.append(row)
     return selected
 
 
 def verify_stored_content(
-    trace_id: str, kind: str, output: Path, *,
-    expected_input_hash: str | None = None, expected_output_hash: str | None = None,
+    trace_id: str,
+    kind: str,
+    output: Path,
+    *,
+    expected_input_hash: str | None = None,
+    expected_output_hash: str | None = None,
 ) -> dict[str, Any]:
     """Save selected stored observations; unavailable/invalid capture is a failed receipt."""
     try:
         observations = fetch_stored_observations(trace_id)
         evidence = content_evidence(
-            observations, kind, expected_input_hash=expected_input_hash,
+            observations,
+            kind,
+            expected_input_hash=expected_input_hash,
             expected_output_hash=expected_output_hash,
         )
         destination = output / "stored-observations"
         destination.mkdir(parents=True, exist_ok=True)
         artifact = destination / f"{trace_id}.json"
         artifact.write_text(
-            json.dumps(observations, indent=2, allow_nan=False), encoding="utf-8",
+            json.dumps(observations, indent=2, allow_nan=False),
+            encoding="utf-8",
         )
         evidence["artifact"] = str(artifact)
         return evidence

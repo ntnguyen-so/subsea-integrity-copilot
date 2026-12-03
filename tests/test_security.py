@@ -26,3 +26,14 @@ def test_session_requires_correct_credentials_and_csrf() -> None:
         sessions.check_csrf(principal, None)
     with pytest.raises(AuthenticationError):
         sessions.check_csrf(principal, "unrelated-token")
+
+
+def test_non_ascii_session_tokens_are_rejected_without_internal_errors() -> None:
+    sessions = SessionManager("synthetic-only-test-password")
+    cookie, principal = sessions.login("operator", "synthetic-only-test-password")
+    encoded, signature = cookie.split(".")
+    for malformed in (f"{encoded}.\u00e9", f"\u00e9.{signature}"):
+        with pytest.raises(AuthenticationError):
+            sessions.authenticate(malformed)
+    with pytest.raises(AuthenticationError):
+        sessions.check_csrf(principal, "\u00e9")

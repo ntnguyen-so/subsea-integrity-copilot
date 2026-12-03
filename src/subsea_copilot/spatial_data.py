@@ -25,40 +25,77 @@ CHECKPOINTS = (150, 360)
 
 def temporal_cases(suite: str) -> list[dict[str, Any]]:
     """Declare recovery/new-branch episodes or non-leak controls without model-derived truth."""
+
     def leak(segment: str, chainage: int, start: int, end: int | None) -> dict[str, Any]:
         return {
-            "segment_id": segment, "chainage_m": chainage, "start_seconds": start,
-            "end_seconds": end, "strength_bar": 1.8, "spread_m": 140,
+            "segment_id": segment,
+            "chainage_m": chainage,
+            "start_seconds": start,
+            "end_seconds": end,
+            "strength_bar": 1.8,
+            "spread_m": 140,
         }
 
     def case(identifier: str, name: str, **events: Any) -> dict[str, Any]:
         return {
-            "id": identifier, "name": name, "source": None, "issues": [],
-            "gateway_offset": None, "operating_change": None, **events,
+            "id": identifier,
+            "name": name,
+            "source": None,
+            "issues": [],
+            "gateway_offset": None,
+            "operating_change": None,
+            **events,
         }
 
     if suite == "recovery":
         return [
-            case("R1", "Leak stops and pressure recovers",
-                 source=leak("P5", 800, 90, 180)),
-            case("R2", "Leak clears, then a second leak starts on another branch",
-                 sources=[leak("P5", 800, 90, 150), leak("P6", 1000, 240, None)]),
+            case("R1", "Leak stops and pressure recovers", source=leak("P5", 800, 90, 180)),
+            case(
+                "R2",
+                "Leak clears, then a second leak starts on another branch",
+                sources=[leak("P5", 800, 90, 150), leak("P6", 1000, 240, None)],
+            ),
         ]
     if suite == "non_leak":
         return [
-            case("C1", "Paired operating shift without leakage", operating_change={
-                "segment_id": "P2", "start_seconds": 90, "end_seconds": 145, "rise_bar": 0.4,
-            }),
-            case("C2", "Shared gateway offset and restoration without leakage", gateway_offset={
-                "failure_domain_id": "gateway-P7-0", "start_seconds": 90,
-                "end_seconds": 210, "drop_bar": 0.75,
-            }),
-            case("C3", "Invalid values and telemetry gaps recover without leakage", issues=[
-                {"sensor_id": "P4-ST8-A", "kind": "invalid",
-                 "start_seconds": 90, "end_seconds": 210},
-                {"sensor_id": "P1-ST7-B", "kind": "missing",
-                 "start_seconds": 90, "end_seconds": 210},
-            ]),
+            case(
+                "C1",
+                "Paired operating shift without leakage",
+                operating_change={
+                    "segment_id": "P2",
+                    "start_seconds": 90,
+                    "end_seconds": 145,
+                    "rise_bar": 0.4,
+                },
+            ),
+            case(
+                "C2",
+                "Shared gateway offset and restoration without leakage",
+                gateway_offset={
+                    "failure_domain_id": "gateway-P7-0",
+                    "start_seconds": 90,
+                    "end_seconds": 210,
+                    "drop_bar": 0.75,
+                },
+            ),
+            case(
+                "C3",
+                "Invalid values and telemetry gaps recover without leakage",
+                issues=[
+                    {
+                        "sensor_id": "P4-ST8-A",
+                        "kind": "invalid",
+                        "start_seconds": 90,
+                        "end_seconds": 210,
+                    },
+                    {
+                        "sensor_id": "P1-ST7-B",
+                        "kind": "missing",
+                        "start_seconds": 90,
+                        "end_seconds": 210,
+                    },
+                ],
+            ),
         ]
     raise ValueError(f"Unknown temporal evaluation suite: {suite}")
 
@@ -212,13 +249,15 @@ def spatial_dataset(case: dict[str, Any], seed: int, site_id: str) -> ReplayData
                 value -= source["strength_bar"] * footprint * (1 - math.exp(-age / 6))
             offset = case["gateway_offset"]
             if (
-                offset and active_event(offset, second)
+                offset
+                and active_event(offset, second)
                 and sensor.failure_domain_id == offset["failure_domain_id"]
             ):
                 value -= offset["drop_bar"]
             operating = case["operating_change"]
             if (
-                operating and sensor.segment_id == operating["segment_id"]
+                operating
+                and sensor.segment_id == operating["segment_id"]
                 and operating["start_seconds"] <= second < operating["end_seconds"]
             ):
                 value += operating["rise_bar"]
@@ -245,10 +284,7 @@ def spatial_dataset(case: dict[str, Any], seed: int, site_id: str) -> ReplayData
             instant = epoch + timedelta(seconds=second)
             record_value: float | str = (
                 "not-a-pressure"
-                if issue
-                and issue["kind"] == "invalid"
-                and issue_active
-                and second % 4 == 0
+                if issue and issue["kind"] == "invalid" and issue_active and second % 4 == 0
                 else value
             )
             observed = instant.isoformat()
@@ -284,7 +320,8 @@ def spatial_truth(case: dict[str, Any], dataset: ReplayDataset, end_seconds: int
     start = max(0, end_seconds - dataset.pack.window_seconds)
     # Snapshots end exclusively: their latest possible observation is end - 1.
     active_source = next(
-        (source for source in leak_episodes(case) if active_event(source, end_seconds - 1)), None,
+        (source for source in leak_episodes(case) if active_event(source, end_seconds - 1)),
+        None,
     )
     issues = [
         {"sensor_id": item["sensor_id"], "kind": item["kind"]}
@@ -314,7 +351,8 @@ def spatial_truth(case: dict[str, Any], dataset: ReplayDataset, end_seconds: int
         ],
         "expected_inspection": None,
         "operating_change": operating
-        if operating and start < operating["end_seconds"]
+        if operating
+        and start < operating["end_seconds"]
         and end_seconds > operating["start_seconds"]
         else None,
     }

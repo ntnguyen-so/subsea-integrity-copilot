@@ -22,7 +22,7 @@ from uuid import uuid4
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from pydantic import Field, model_validator
+from pydantic import Field, JsonValue, model_validator
 
 from .agent_reference_evaluation import (
     DATASET_PATH,
@@ -426,12 +426,12 @@ def run_answer_quality_evaluation(
             with lock:
                 row["elapsed_seconds"] = round(time.monotonic() - started, 3)
                 save()
-        material = {
+        material: dict[str, JsonValue] = {
             "case_id": case.id,
             "input": case.input.model_dump(mode="json"),
             "original_ground_truth": case.expected.model_dump(mode="json"),
             "saved_answer": saved_answer,
-            "deterministic_checks": checks,
+            "deterministic_checks": {name: passed for name, passed in checks.items()},
         }
         judge_started = time.monotonic()
         with lock:

@@ -66,6 +66,9 @@ _VERSION_LOCK = threading.Lock()
 
 def _child_environment(source: Mapping[str, str]) -> dict[str, str]:
     """Preserve GitHub authentication, never application/exporter credentials."""
+    # Harness guide section 13: the inference child needs provider sign-in, not
+    # database or telemetry credentials. This narrows exposure but is not an
+    # operating-system sandbox or proof that arbitrary process access is safe.
     return {
         key: value
         for key, value in source.items()
@@ -178,6 +181,7 @@ class ProviderError(Exception):
 
 def _json(raw: str) -> Any:
     """Reject duplicate keys and nonfinite constants instead of accepting ambiguous JSON."""
+
     def object_hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         value: dict[str, Any] = {}
         for key, item in pairs:
@@ -492,6 +496,10 @@ def _final(events: list[dict[str, Any]]) -> str:
 
 def _decode(content: str, allowed: set[str]) -> AIMessage:
     """Decode a native final object or at most 24 allowlisted application-tool requests."""
+    # The outer transport envelope is distinct from the inner WorkPlan,
+    # AgentResult, critic or revision schema. Decode only request data here:
+    # native Copilot tools must never execute these application tool descriptions.
+    # ToolGateway and the phase validator still check authority/scope and results.
     stage = "outer_json"
     try:
         envelope = _json(content)
@@ -503,9 +511,14 @@ def _decode(content: str, allowed: set[str]) -> AIMessage:
             stage = "final_value_type"
             if not isinstance(value, dict):
                 raise ValueError
-            return AIMessage(content=json.dumps(
-                value, ensure_ascii=False, allow_nan=False, separators=(",", ":"),
-            ))
+            return AIMessage(
+                content=json.dumps(
+                    value,
+                    ensure_ascii=False,
+                    allow_nan=False,
+                    separators=(",", ":"),
+                )
+            )
         stage = "envelope_kind"
         if envelope["kind"] != "tool_calls":
             raise ValueError
@@ -516,6 +529,9 @@ def _decode(content: str, allowed: set[str]) -> AIMessage:
     calls = envelope["value"]
     if not isinstance(calls, list) or not 1 <= len(calls) <= 24:
         raise ProviderError("invalid_tool_call")
+    # Public decision/parameter summaries are declared motivations for audit.
+    # Their source references are not validated evidence citations and cannot
+    # authorize reads. Never describe these summaries as private chain of thought.
     decoded = []
     summaries = {}
     parameter_summaries = {}
@@ -523,8 +539,13 @@ def _decode(content: str, allowed: set[str]) -> AIMessage:
     for call in calls:
         if (
             not isinstance(call, dict)
-            or set(call) - {
-                "name", "arguments", "decision_summary", "parameter_summary", "source_references",
+            or set(call)
+            - {
+                "name",
+                "arguments",
+                "decision_summary",
+                "parameter_summary",
+                "source_references",
             }
             or not isinstance(call.get("name"), str)
             or call["name"] not in allowed
@@ -547,22 +568,28 @@ def _decode(content: str, allowed: set[str]) -> AIMessage:
         parameter_summaries[call_id] = call.get("parameter_summary", "")
         source_references[call_id] = call.get("source_references", [])
     return AIMessage(
-        content="", tool_calls=decoded, additional_kwargs={
-            "decision_summaries": summaries, "parameter_summaries": parameter_summaries,
+        content="",
+        tool_calls=decoded,
+        additional_kwargs={
+            "decision_summaries": summaries,
+            "parameter_summaries": parameter_summaries,
             "decision_source_references": source_references,
-        }
+        },
     )
 
 
 def _metadata(events: list[dict[str, Any]], requested: str | None) -> dict[str, Any]:
     """Sum reported usage only; unknown counters/model identity remain explicitly unknown."""
+    # A configured model name does not prove which model answered. Missing usage
+    # is unknown rather than zero; retain observed-vs-requested provenance so
+    # performance/cost comparisons cannot quietly substitute assumptions.
     observed = None
     source = "requested_only" if requested else "unknown"
     records = []
     version = None
     for event in events:
         data = event.get("data")
-        if not isinstance(data, dict) or event.get("agentId"):
+        if not isinstance(data, dict) or event.get("agentId") or data.get("agentId"):
             continue
         kind = event.get("type")
         if kind == "session.start":
@@ -615,6 +642,9 @@ PROMPT_INSTRUCTIONS = load_prompt("transport").content.removesuffix("\n")
 
 def render_prompt(messages: Sequence[BaseMessage], tools: Sequence[Any]) -> str:
     """Use the same wire envelope for context accounting, fingerprints and transport."""
+    # Context length checks and prompt_hash must describe the actual bytes sent,
+    # including schemas and the transport envelope, not only a template or the
+    # user's question. Structured intake bodies remain data inside that envelope.
     conversation = []
     for message in messages:
         if not isinstance(message.content, str):
@@ -625,7 +655,8 @@ def render_prompt(messages: Sequence[BaseMessage], tools: Sequence[Any]) -> str:
                 text, context = message.content.split("\nBOUND_CONTEXT\n", 1)
                 item.update(content=text, bound_context=_json(context))
             elif (
-                message.type == "tool" and message.content.startswith("{")
+                message.type == "tool"
+                and message.content.startswith("{")
                 or message.type == "human"
                 and message.content.startswith(('{"application_intake":', '{"repair":'))
             ):
@@ -657,6 +688,10 @@ def render_prompt(messages: Sequence[BaseMessage], tools: Sequence[Any]) -> str:
 class CopilotCLIChatModel(BaseChatModel):
     """Tool-disabled inference with owned process cleanup, not a general CLI execution API."""
 
+    # Guide section 13: the historical class name covers two explicit transports.
+    # SDK is the default warm-process path; selecting CLI is configuration, not
+    # a silent fallback after inference failure. Application tools remain gateway
+    # requests in both cases, never unrestricted shell/file/MCP capabilities.
     runtime_dir: Path
     model_id: str | None = None
     transport: Literal["cli", "sdk"] = Field(
@@ -682,7 +717,8 @@ class CopilotCLIChatModel(BaseChatModel):
     @property
     def _identifying_params(self) -> Mapping[str, Any]:
         return {
-            "model_id": self.model_id, "timeout_seconds": self.timeout_seconds,
+            "model_id": self.model_id,
+            "timeout_seconds": self.timeout_seconds,
             "transport": self.transport,
         }
 
@@ -697,6 +733,32 @@ class CopilotCLIChatModel(BaseChatModel):
             raise ProviderError("unsupported_request")
         return self.bind(tools=_schemas(tools))
 
+    def _prepare_request(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None,
+        kwargs: dict[str, Any],
+        *,
+        started: float,
+    ) -> tuple[float, list[dict[str, Any]], str]:
+        if stop or set(kwargs) - {"tools", "timeout"}:
+            raise ProviderError("unsupported_request")
+        timeout = kwargs.get("timeout", self.timeout_seconds)
+        if not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
+            raise ProviderError("timeout")
+        deadline = started + min(float(timeout), self.timeout_seconds)
+        tools = _schemas(kwargs.get("tools", []))
+        prompt = render_prompt(messages, tools)
+        if len(prompt) > self.max_prompt_chars:
+            failure = ProviderError("input_too_large")
+            failure.metadata = {
+                "prompt_chars": len(prompt),
+                "message_chars": [len(message.content) for message in messages],
+                "tool_schema_chars": len(json.dumps(tools, separators=(",", ":"))),
+            }
+            raise failure
+        return deadline, tools, prompt
+
     def _generate(
         self,
         messages: list[BaseMessage],
@@ -710,23 +772,8 @@ class CopilotCLIChatModel(BaseChatModel):
 
             return generate(self, messages, stop, kwargs)
         started = time.monotonic()
-        if stop or set(kwargs) - {"tools", "timeout"}:
-            raise ProviderError("unsupported_request")
-        timeout = kwargs.get("timeout", self.timeout_seconds)
-        if not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
-            raise ProviderError("timeout")
-        deadline = started + min(float(timeout), self.timeout_seconds)
-        tools = _schemas(kwargs.get("tools", []))
-        prompt = render_prompt(messages, tools)
+        deadline, tools, prompt = self._prepare_request(messages, stop, kwargs, started=started)
         prompt_bytes = prompt.encode("utf-8")
-        if len(prompt) > self.max_prompt_chars:
-            failure = ProviderError("input_too_large")
-            failure.metadata = {
-                "prompt_chars": len(prompt),
-                "message_chars": [len(message.content) for message in messages],
-                "tool_schema_chars": len(json.dumps(tools, separators=(",", ":"))),
-            }
-            raise failure
         request_id = str(uuid.uuid4())
         metadata: dict[str, Any] = {
             **_metadata([], self.model_id),
@@ -796,6 +843,11 @@ class CopilotCLIChatModel(BaseChatModel):
                 ):
                     raise ProviderError("proxy_auth")
                 raise ProviderError("proxy_error")
+            if any(
+                isinstance(event.get("type"), str) and event["type"].startswith("tool.execution")
+                for event in events
+            ):
+                raise ProviderError("invalid_tool_call")
             reported = _metadata(events, self.model_id)
             persisted = _metadata(
                 _owned_metadata_events(

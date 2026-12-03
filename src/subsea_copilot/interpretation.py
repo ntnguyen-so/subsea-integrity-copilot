@@ -8,7 +8,14 @@ Citation membership is checked here, while grounding.py reviews actual support.
 
 from typing import Any
 
-from subsea_copilot.contracts import AgentResult, AgentTask, EngineerInterpretation
+from subsea_copilot.contracts import (
+    AgentResult,
+    AgentTask,
+    EngineerInterpretation,
+    SitePack,
+    WindowSnapshot,
+)
+from subsea_copilot.mapping_contracts import public_texts, validate_mapping
 from subsea_copilot.profiles import comparison_sensors
 from subsea_copilot.validation import (
     ValidationError,
@@ -18,7 +25,10 @@ from subsea_copilot.validation import (
 
 
 def validate_interpretation(
-    result: AgentResult, task: AgentTask, receipts: list[dict[str, Any]] | None = None
+    result: AgentResult,
+    task: AgentTask,
+    receipts: list[dict[str, Any]] | None = None,
+    snapshot: WindowSnapshot | None = None,
 ) -> None:
     """Check protocol, citation/read scope, guidance application and bounded follow-up questions."""
     interpretation = result.interpretation
@@ -32,6 +42,16 @@ def validate_interpretation(
         return
     if not required:
         raise ValidationError("interpretation_authority", "Only the response role interprets RCA.")
+    if interpretation.map_findings is not None and (
+        task.report_schema is None or task.response_protocol != "engineer-v2"
+    ):
+        raise ValidationError(
+            "map_findings_protocol", "Typed findings require an admitted engineer-v2 report schema."
+        )
+    if task.report_schema is not None and interpretation.map_findings is None:
+        raise ValidationError(
+            "map_findings_required", "Author typed, cited map findings alongside the main answer."
+        )
     review = result.investigation
     allowed = set(result.claim_refs)
     read_evidence = read_pinned_evidence(receipts or [])
@@ -45,17 +65,19 @@ def validate_interpretation(
     evidence = set(allowed)
     # Keep case evidence separate before adding KN guidance: a card alone proves no case fact.
     guidance = (
-        {card.id for card in task.knowledge_packet.cards if task.role in card.roles}
+        {
+            card.id
+            for card in task.knowledge_packet.cards
+            if task.role in card.roles or task.strategy == "investigator-v1"
+        }
         if task.knowledge_packet
         else set()
     )
     allowed.update(guidance)
     paragraphs = interpretation.cited_paragraphs()
-    for paragraph in paragraphs:
-        invalid = set(paragraph.references) - allowed
-        duplicates = {
-            ref for ref in paragraph.references if paragraph.references.count(ref) > 1
-        }
+    for references in interpretation.reference_groups():
+        invalid = set(references) - allowed
+        duplicates = {ref for ref in references if references.count(ref) > 1}
         if invalid or duplicates:
             raise ValidationError(
                 "interpretation_citations",
@@ -63,10 +85,34 @@ def validate_interpretation(
                 f"Invalid references: {sorted(invalid)}. "
                 f"Duplicate references: {sorted(duplicates)}.",
             )
-        if set(paragraph.references) & guidance and not set(paragraph.references) & evidence:
+        if set(references) & guidance and not set(references) & evidence:
             raise ValidationError(
                 "knowledge_not_evidence", "Domain guidance must be applied to cited case evidence."
             )
+    if interpretation.map_findings is not None:
+        if any(
+            not set(references) & evidence
+            for references in interpretation.map_findings.citation_groups()
+        ):
+            raise ValidationError(
+                "map_findings_evidence",
+                "Map findings need cited case evidence, not guidance alone.",
+            )
+        if snapshot is None:
+            raise ValidationError(
+                "map_findings_scope", "Map findings require pinned asset geometry."
+            )
+        pack = None
+        if interpretation.map_findings.leaks or interpretation.map_findings.sensor_issues:
+            from subsea_copilot.synthetic import generate_pack
+
+            try:
+                pack = generate_pack(snapshot.site_id, version=snapshot.pack_version)
+            except ValueError as exc:
+                raise ValidationError(
+                    "map_findings_scope", "Identified assets require resolvable pinned geometry."
+                ) from exc
+        validate_map_findings(interpretation, pack)
     if guidance and not any(set(paragraph.references) & guidance for paragraph in paragraphs):
         raise ValidationError(
             "knowledge_not_applied",
@@ -148,3 +194,29 @@ def render_interpretation(value: EngineerInterpretation, task: AgentTask) -> str
     lines.append("QUESTIONS TO RESOLVE WITH THE ENGINEER")
     lines.extend(value.follow_up_questions)
     return "\n".join(lines)
+
+
+def validate_map_findings(value: EngineerInterpretation, pack: SitePack | None) -> None:
+    """Reject invalid authored map identities/anchors without extraction or label repair."""
+    findings = value.map_findings
+    if findings is None:
+        raise ValidationError("map_findings_required", "Structured map findings are missing.")
+    try:
+        validate_mapping(
+            findings.output_mapping(),
+            public_texts(value.model_dump(mode="json")),
+            [
+                {"id": sensor.id, "segment_id": sensor.segment_id}
+                for sensor in (pack.sensors if pack else [])
+            ],
+        )
+    except ValueError as exc:
+        raise ValidationError("map_findings_scope", str(exc)) from exc
+    segments = {segment.id: segment for segment in pack.segments} if pack else {}
+    for leak in findings.leaks:
+        if leak.segment_id not in segments or (
+            leak.interval is not None and leak.interval.end_m > segments[leak.segment_id].length_m
+        ):
+            raise ValidationError(
+                "map_findings_interval", "Map interval exceeds its pinned pipeline geometry."
+            )

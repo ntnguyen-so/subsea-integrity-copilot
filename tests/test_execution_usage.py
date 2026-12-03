@@ -14,9 +14,16 @@ from subsea_copilot.execution_usage import summarize_usage
 
 def task(calls=1):
     return AgentTask(
-        id="root", root_id="root", site_id="northsea", generation_id="generation",
-        snapshot_id="snapshot", role="operator_response", purpose="answer_question",
-        question="Review the pressure incident", mode="live", model_calls=calls,
+        id="root",
+        root_id="root",
+        site_id="northsea",
+        generation_id="generation",
+        snapshot_id="snapshot",
+        role="operator_response",
+        purpose="answer_question",
+        question="Review the pressure incident",
+        mode="live",
+        model_calls=calls,
         deadline=utc_now() + timedelta(seconds=900),
     )
 
@@ -25,8 +32,10 @@ def receipt(input_tokens=1000, output_tokens=100, read=0, write=0, model="gpt-6.
     return {
         "observed_model": model,
         "usage": {
-            "input_tokens": input_tokens, "output_tokens": output_tokens,
-            "cache_read_tokens": read, "cache_write_tokens": write,
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "cache_read_tokens": read,
+            "cache_write_tokens": write,
             "reasoning_tokens": 50,
         },
     }
@@ -50,11 +59,14 @@ def test_context_tier_applies_per_model_call(input_tokens, cost):
     assert metrics["cost_max_usd"] == pytest.approx(cost)
 
 
-@pytest.mark.parametrize("call", [
-    {"usage": None},
-    receipt(output_tokens=None),
-    receipt(input_tokens=-1),
-])
+@pytest.mark.parametrize(
+    "call",
+    [
+        {"usage": None},
+        receipt(output_tokens=None),
+        receipt(input_tokens=-1),
+    ],
+)
 def test_missing_or_invalid_counts_are_not_presented_as_zero_cost(call):
     metrics = summarize_usage([task()], [call])
     assert metrics["reported_calls"] == 0
@@ -62,9 +74,12 @@ def test_missing_or_invalid_counts_are_not_presented_as_zero_cost(call):
     assert metrics["cost_min_usd"] is None
 
 
-@pytest.mark.parametrize("call", [
-    receipt(model="unpublished-model"),
-])
+@pytest.mark.parametrize(
+    "call",
+    [
+        receipt(model="unpublished-model"),
+    ],
+)
 def test_unpriced_calls_retain_known_tokens_and_explicit_cost_coverage(call):
     metrics = summarize_usage([task()], [call])
     assert metrics["reported_calls"] == 1

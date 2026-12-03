@@ -1,0 +1,79 @@
+{
+  "schema_version": "agent-showcase-comparison-v1",
+  "contract_sha256": "26ecbff3d4e97e139d66be1b2aa9313fde81a785d1a022d34b9c903785a60b8d",
+  "mode": "scripted",
+  "split": "development",
+  "case_ids": [
+    "development-S1-20261201-q1",
+    "development-S1-20261201-q2",
+    "development-S1-20261201-q3",
+    "development-S1-20261202-q1",
+    "development-S1-20261202-q2",
+    "development-S1-20261202-q3",
+    "development-S2-20261201-q1",
+    "development-S2-20261201-q2",
+    "development-S2-20261201-q3",
+    "development-S2-20261202-q1",
+    "development-S2-20261202-q2",
+    "development-S2-20261202-q3"
+  ],
+  "tenant_id": "showcase-0e0da8bb32494aa7afb408ed0e04df38",
+  "requested_model": null,
+  "live_inference_attempted": false,
+  "independent_semantic_evaluation": false,
+  "diagnostic_accuracy_established": false,
+  "provider_blocked": null,
+  "run_status": "completed",
+  "summary": {
+    "F0": {
+      "planned": 12,
+      "attempted": 12,
+      "accepted": 12,
+      "failed_or_withheld": 0,
+      "not_attempted": 0,
+      "structured_label_agreement": 12,
+      "model_calls": 0,
+      "tool_calls": 36,
+      "all_attempt_latency_seconds": {
+        "p50": 0.5418900000513531,
+        "p95": 0.8061935550125782
+      }
+    },
+    "A1": {
+      "planned": 12,
+      "attempted": 12,
+      "accepted": 12,
+      "failed_or_withheld": 0,
+      "not_attempted": 0,
+      "structured_label_agreement": null,
+      "model_calls": 60,
+      "tool_calls": 120,
+      "all_attempt_latency_seconds": {
+        "p50": 2.9689999999827705,
+        "p95": 3.8355999999563206
+      }
+    },
+    "A2": {
+      "planned": 12,
+      "attempted": 12,
+      "accepted": 12,
+      "failed_or_withheld": 0,
+      "not_attempted": 0,
+      "structured_label_agreement": null,
+      "model_calls": 72,
+      "tool_calls": 240,
+      "all_attempt_latency_seconds": {
+        "p50": 5.3125,
+        "p95": 6.801950000063516
+      }
+    }
+  },
+  "limitations": [
+    "Author-created, previously inspected synthetic scenario families.",
+    "Family-separated regression, not developer-blind or independent validation.",
+    "Seeds and questions within a family are correlated.",
+    "All unsuccessful and unattempted arms stay in the planned denominator.",
+    "A3 and changed retrieval are excluded from this matched comparison.",
+    "No architecture winner is established by scripted acceptance."
+  ]
+}

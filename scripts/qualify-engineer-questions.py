@@ -61,13 +61,14 @@ def main() -> None:
             ) as store,
             postgres_checkpointer(settings.checkpoint_dsn) as saver,
         ):
-
             # Narrow test seam: leave production validation/critic intact so the
             # injected false paragraph must be revised before an answer is accepted.
             class QualificationService(AgentService):
-                def _graph(self, task, snapshot, phase, candidate=None, criticism=None):
-                    parsed, current = super()._graph(
-                        task, snapshot, phase, candidate=candidate, criticism=criticism
+                def _run_phase(
+                    self, task, snapshot, phase, candidate=None, criticism=None, **kwargs
+                ):
+                    parsed, current = super()._run_phase(
+                        task, snapshot, phase, candidate=candidate, criticism=criticism, **kwargs
                     )
                     if (
                         args.inject_unsupported_draft

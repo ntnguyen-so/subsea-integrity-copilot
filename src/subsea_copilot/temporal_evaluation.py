@@ -28,13 +28,19 @@ SUITE_NAMES = {
     "non_leak": "No-leak scenarios and false alarms",
 }
 
+
 def without_agent_audit_results(value: Any) -> Any:
     """Recursively remove process-audit fields without altering recorded detection scores."""
     if isinstance(value, dict):
         return {
-            key: without_agent_audit_results(item) for key, item in value.items()
-            if key not in {
-                "agent_process", "agent_process_audit", "agent_audit", "agent_audit_error",
+            key: without_agent_audit_results(item)
+            for key, item in value.items()
+            if key
+            not in {
+                "agent_process",
+                "agent_process_audit",
+                "agent_audit",
+                "agent_audit_error",
             }
         }
     if isinstance(value, list):
@@ -47,10 +53,17 @@ def publish_evaluation(report: dict[str, Any], path: Path) -> None:
     from .reference_evaluation import write_report
 
     suite = report.get("suite", "current")
-    existing = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {
-        "version": "spatial-evaluation-v1", "status": "not_run",
-        "cases": [], "networks": [], "metrics": None,
-    }
+    existing = (
+        json.loads(path.read_text(encoding="utf-8"))
+        if path.exists()
+        else {
+            "version": "spatial-evaluation-v1",
+            "status": "not_run",
+            "cases": [],
+            "networks": [],
+            "metrics": None,
+        }
+    )
     additions = existing.get("additional_evaluations", [])
     if suite == "current":
         projection = {**report, "additional_evaluations": additions}
@@ -60,7 +73,8 @@ def publish_evaluation(report: dict[str, Any], path: Path) -> None:
         projection = {
             **existing,
             "additional_evaluations": [
-                *[item for item in additions if item.get("suite") != suite], report,
+                *[item for item in additions if item.get("suite") != suite],
+                report,
             ],
         }
     write_report(path, without_agent_audit_results(projection))
@@ -83,16 +97,27 @@ def run_agent_evaluation(output: Path, *, suite: str = "current") -> dict[str, A
     if (output / "report.json").exists():
         raise ValueError("Use a fresh output directory; recorded audits are immutable")
     published = read_evaluation()
-    source = published if suite == "current" else next(
-        (item for item in published.get("additional_evaluations", [])
-         if item.get("suite") == suite), None,
+    source = (
+        published
+        if suite == "current"
+        else next(
+            (
+                item
+                for item in published.get("additional_evaluations", [])
+                if item.get("suite") == suite
+            ),
+            None,
+        )
     )
     if source is None or source["status"] == "not_run":
         raise ValueError("No recorded source evaluation is available")
     settings = Settings.from_env()
     result: dict[str, Any] = {
-        "version": "agent-process-evaluation-v1", "status": "completed",
-        "run_id": uuid4().hex, "source_run_id": source["run_id"], "source_suite": suite,
+        "version": "agent-process-evaluation-v1",
+        "status": "completed",
+        "run_id": uuid4().hex,
+        "source_run_id": source["run_id"],
+        "source_suite": suite,
         "created_at": utc_now().isoformat(),
         "validator_implementation_sha256": evaluation_implementation_hash(),
         "cases": deepcopy(source["cases"]),
@@ -103,8 +128,11 @@ def run_agent_evaluation(output: Path, *, suite: str = "current") -> dict[str, A
         row.pop("agent_audit", None)
         try:
             with Store(
-                settings.database_dsn, row["tenant_id"], settings.site_id,
-                settings.tools_dsn, qualification=True,
+                settings.database_dsn,
+                row["tenant_id"],
+                settings.site_id,
+                settings.tools_dsn,
+                qualification=True,
             ) as store:
                 root = store.get_task(row["root_id"])
                 snapshot = store.get_window(row["snapshot_id"])
@@ -112,7 +140,8 @@ def run_agent_evaluation(output: Path, *, suite: str = "current") -> dict[str, A
                     raise ScopeError("Archived snapshot provenance does not match")
                 audit = audit_operations(store, root, snapshot)
                 row["agent_audit"] = {
-                    "checks": audit["checks"], "validation_errors": audit["validation_errors"],
+                    "checks": audit["checks"],
+                    "validation_errors": audit["validation_errors"],
                     "critic_decisions": audit["critic_decisions"],
                 }
                 write_report(output / f"{row['case_id'].replace('@', '-')}-audit.json", audit)
@@ -129,7 +158,8 @@ def run_agent_evaluation(output: Path, *, suite: str = "current") -> dict[str, A
 
 
 def admitted_timeline(
-    report: dict[str, Any], network: dict[str, Any],
+    report: dict[str, Any],
+    network: dict[str, Any],
 ) -> list[tuple[dict[str, Any], dict[str, Any] | None]]:
     """Carry forward only completed, accepted, mapped, source/snapshot/hash-matched reports.
 
@@ -142,13 +172,18 @@ def admitted_timeline(
     for frame in sorted(network["frames"], key=lambda item: item["source_seconds"]):
         row = rows.get(frame.get("review_case_id"))
         matching = row is not None and all(
-            row.get(key) == value for key, value in {
-                "network_id": network["id"], "source_seconds": frame["source_seconds"],
-                "snapshot_id": frame["snapshot_id"], "input_hash": frame["input_hash"],
+            row.get(key) == value
+            for key, value in {
+                "network_id": network["id"],
+                "source_seconds": frame["source_seconds"],
+                "snapshot_id": frame["snapshot_id"],
+                "input_hash": frame["input_hash"],
             }.items()
         )
         if (
-            matching and row is not None and row.get("status") == "completed"
+            matching
+            and row is not None
+            and row.get("status") == "completed"
             and row.get("accepted_report")
             and (row.get("extraction") or {}).get("status") == "completed"
             and (row.get("extraction") or {}).get("mapping") is not None
@@ -179,67 +214,102 @@ def lifecycle_metrics(report: dict[str, Any]) -> dict[str, Any]:
         for index, source in enumerate(sources):
             onset, stop = source["start_seconds"], source.get("end_seconds")
             detected = next(
-                (row for frame, row in timeline
-                 if frame["source_seconds"] > onset and (stop is None
-                                                        or frame["source_seconds"] <= stop)
-                 and row is not None and row["source_seconds"] > onset
-                 and any(item["segment_id"] == source["segment_id"]
-                         for item in row["extraction"]["mapping"]["leaks"])),
+                (
+                    row
+                    for frame, row in timeline
+                    if frame["source_seconds"] > onset
+                    and (stop is None or frame["source_seconds"] <= stop)
+                    and row is not None
+                    and row["source_seconds"] > onset
+                    and any(
+                        item["segment_id"] == source["segment_id"]
+                        for item in row["extraction"]["mapping"]["leaks"]
+                    )
+                ),
                 None,
             )
             next_onset = sources[index + 1]["start_seconds"] if index + 1 < len(sources) else None
             clean_start = stop + network["pack"]["window_seconds"] if stop is not None else None
             clean = [
-                (frame, row) for frame, row in timeline if clean_start is not None
+                (frame, row)
+                for frame, row in timeline
+                if clean_start is not None
                 and frame["source_seconds"] >= clean_start
                 and (next_onset is None or frame["source_seconds"] <= next_onset)
             ]
             cleared = next(
-                (row for _, row in clean if row is not None and clean_start is not None
-                 and row["source_seconds"] >= clean_start
-                 and not row["extraction"]["mapping"]["leaks"]),
+                (
+                    row
+                    for _, row in clean
+                    if row is not None
+                    and clean_start is not None
+                    and row["source_seconds"] >= clean_start
+                    and not row["extraction"]["mapping"]["leaks"]
+                ),
                 None,
             )
-            active = [(frame, row) for frame, row in timeline if frame["source_seconds"] > onset
-                      and (stop is None or frame["source_seconds"] <= stop)]
+            active = [
+                (frame, row)
+                for frame, row in timeline
+                if frame["source_seconds"] > onset
+                and (stop is None or frame["source_seconds"] <= stop)
+            ]
             uncovered = sum(
-                row is None or not any(item["segment_id"] == source["segment_id"]
-                                       for item in row["extraction"]["mapping"]["leaks"])
+                row is None
+                or not any(
+                    item["segment_id"] == source["segment_id"]
+                    for item in row["extraction"]["mapping"]["leaks"]
+                )
                 for _, row in active
             )
-            episodes.append({
-                "network_id": network["id"], "episode": index + 1,
-                "segment_id": source["segment_id"], "onset_seconds": onset, "stop_seconds": stop,
-                "first_fresh_correct_review_seconds": (
-                    detected["source_seconds"] if detected else None
-                ),
-                "detection_delay_source_seconds": detected["source_seconds"] - onset
-                if detected else None,
-                "active_windows": len(active), "uncovered_active_windows": uncovered,
-                "clean_recovery_start_seconds": clean_start,
-                "first_clear_review_seconds": cleared["source_seconds"] if cleared else None,
-                "clearance_delay_source_seconds": cleared["source_seconds"] - stop
-                if cleared and stop is not None else None,
-                "clean_recovery_windows": len(clean),
-                "false_leak_recovery_windows": sum(
-                    row is not None and bool(row["extraction"]["mapping"]["leaks"])
-                    for _, row in clean
-                ),
-                "unassessed_recovery_windows": sum(row is None for _, row in clean),
-            })
+            episodes.append(
+                {
+                    "network_id": network["id"],
+                    "episode": index + 1,
+                    "segment_id": source["segment_id"],
+                    "onset_seconds": onset,
+                    "stop_seconds": stop,
+                    "first_fresh_correct_review_seconds": (
+                        detected["source_seconds"] if detected else None
+                    ),
+                    "detection_delay_source_seconds": detected["source_seconds"] - onset
+                    if detected
+                    else None,
+                    "active_windows": len(active),
+                    "uncovered_active_windows": uncovered,
+                    "clean_recovery_start_seconds": clean_start,
+                    "first_clear_review_seconds": cleared["source_seconds"] if cleared else None,
+                    "clearance_delay_source_seconds": cleared["source_seconds"] - stop
+                    if cleared and stop is not None
+                    else None,
+                    "clean_recovery_windows": len(clean),
+                    "false_leak_recovery_windows": sum(
+                        row is not None and bool(row["extraction"]["mapping"]["leaks"])
+                        for _, row in clean
+                    ),
+                    "unassessed_recovery_windows": sum(row is None for _, row in clean),
+                }
+            )
         if not sources:
             assessed = [(frame, row) for frame, row in timeline if row is not None]
-            controls.append({
-                "network_id": network["id"], "name": network["name"],
-                "windows": len(timeline), "assessed_windows": len(assessed),
-                "unassessed_windows": len(timeline) - len(assessed),
-                "false_leak_windows": sum(bool(row["extraction"]["mapping"]["leaks"])
-                                         for _, row in assessed),
-                "inspection_windows": sum(bool(row.get("authorized_inspection"))
-                                          for _, row in assessed),
-            })
+            controls.append(
+                {
+                    "network_id": network["id"],
+                    "name": network["name"],
+                    "windows": len(timeline),
+                    "assessed_windows": len(assessed),
+                    "unassessed_windows": len(timeline) - len(assessed),
+                    "false_leak_windows": sum(
+                        bool(row["extraction"]["mapping"]["leaks"]) for _, row in assessed
+                    ),
+                    "inspection_windows": sum(
+                        bool(row.get("authorized_inspection")) for _, row in assessed
+                    ),
+                }
+            )
     return {
-        "episodes": episodes, "controls": controls,
+        "episodes": episodes,
+        "controls": controls,
         "basis": "Fresh source-matched final reports for each episode; retained reports for "
         "temporal coverage. Recovery scoring starts after one full window without the leak. "
         "Absent/failed reviews never prove clearance. Counts are overlapping source windows.",
@@ -255,21 +325,34 @@ def agent_process_metrics(report: dict[str, Any]) -> dict[str, Any]:
     reference/handoff/budget checks, not independent semantic accuracy measurements.
     """
     attempts = [row for row in report["cases"] if row.get("root_count")]
-    planned = [row for row in report["cases"] if row.get("force_review") or row.get("root_count")
-               or row.get("truth", {}).get("review_required")]
-    tasks = {task["id"]: task for row in attempts for task in row.get("agent_tasks", [])
-             if task.get("root_id") == row.get("root_id")}
+    planned = [
+        row
+        for row in report["cases"]
+        if row.get("force_review")
+        or row.get("root_count")
+        or row.get("truth", {}).get("review_required")
+    ]
+    tasks = {
+        task["id"]: task
+        for row in attempts
+        for task in row.get("agent_tasks", [])
+        if task.get("root_id") == row.get("root_id")
+    }
     roles = []
     for role in ("sensor_quality", "event_diagnosis", "operator_response"):
         assigned = [task for task in tasks.values() if task["role"] == role]
-        roles.append({
-            "role": role, "assigned": len(assigned),
-            "succeeded": sum(task["state"] == "SUCCEEDED" for task in assigned),
-            "abstained": sum(task["state"] == "ABSTAINED" for task in assigned),
-            "failed": sum(task["state"] == "FAILED" for task in assigned),
-            "pending": sum(task["state"] not in {"SUCCEEDED", "ABSTAINED", "FAILED"}
-                           for task in assigned),
-        })
+        roles.append(
+            {
+                "role": role,
+                "assigned": len(assigned),
+                "succeeded": sum(task["state"] == "SUCCEEDED" for task in assigned),
+                "abstained": sum(task["state"] == "ABSTAINED" for task in assigned),
+                "failed": sum(task["state"] == "FAILED" for task in assigned),
+                "pending": sum(
+                    task["state"] not in {"SUCCEEDED", "ABSTAINED", "FAILED"} for task in assigned
+                ),
+            }
+        )
     checks = {}
     labels = {
         "persisted_results_revalidated": "Evidence-reference validation",
@@ -283,32 +366,46 @@ def agent_process_metrics(report: dict[str, Any]) -> dict[str, Any]:
     for key, label in labels.items():
         values = [(row.get("agent_audit") or {}).get("checks", {}).get(key) for row in attempts]
         checks[key] = {
-            "label": label, "passed": sum(value is True for value in values),
+            "label": label,
+            "passed": sum(value is True for value in values),
             "failed": sum(value is False for value in values),
-            "not_recorded": sum(value is None for value in values), "denominator": len(attempts),
+            "not_recorded": sum(value is None for value in values),
+            "denominator": len(attempts),
         }
-    elapsed = sorted(row["agent_elapsed_seconds"] for row in attempts
-                     if isinstance(row.get("agent_elapsed_seconds"), (int, float))
-                     and not isinstance(row["agent_elapsed_seconds"], bool)
-                     and math.isfinite(row["agent_elapsed_seconds"])
-                     and row["agent_elapsed_seconds"] >= 0)
+    elapsed = sorted(
+        row["agent_elapsed_seconds"]
+        for row in attempts
+        if isinstance(row.get("agent_elapsed_seconds"), (int, float))
+        and not isinstance(row["agent_elapsed_seconds"], bool)
+        and math.isfinite(row["agent_elapsed_seconds"])
+        and row["agent_elapsed_seconds"] >= 0
+    )
     return {
         "attempted_reviews": len(attempts),
         "planned_agent_reviews": len(planned),
         "not_attempted_reviews": sum(not row.get("root_count") for row in planned),
         "roles": roles,
-        "terminal_reviews": sum(row.get("state") in {"SUCCEEDED", "ABSTAINED", "FAILED"}
-                                for row in attempts),
+        "terminal_reviews": sum(
+            row.get("state") in {"SUCCEEDED", "ABSTAINED", "FAILED"} for row in attempts
+        ),
         "accepted_reports": sum(bool(row.get("accepted_report")) for row in attempts),
-        "mapped_reports": sum(bool(row.get("accepted_report"))
-                              and row.get("status") == "completed"
-                              and (row.get("extraction") or {}).get("status") == "completed"
-                              and (row.get("extraction") or {}).get("mapping") is not None
-                              for row in attempts),
+        "mapped_reports": sum(
+            bool(row.get("accepted_report"))
+            and row.get("status") == "completed"
+            and (row.get("extraction") or {}).get("status") == "completed"
+            and (row.get("extraction") or {}).get("mapping") is not None
+            for row in attempts
+        ),
         "failed_reviews": sum(row.get("status") == "failed" for row in attempts),
-        "timeouts": sum(row.get("error_code") in {
-            "deadline_exceeded", "spatial_root_watchdog", "model_timeout",
-        } for row in attempts),
+        "timeouts": sum(
+            row.get("error_code")
+            in {
+                "deadline_exceeded",
+                "spatial_root_watchdog",
+                "model_timeout",
+            }
+            for row in attempts
+        ),
         "model_calls": sum(row.get("agent_calls") or 0 for row in attempts),
         "model_calls_not_recorded": sum(row.get("agent_calls") is None for row in attempts),
         "latency_samples": len(elapsed),

@@ -1,0 +1,144 @@
+{
+  "version": "evaluation-deep-dive-snapshot-v1",
+  "captured_on": "2026-11-10",
+  "scope": "Read-only summary of existing synthetic recordings. No inference or evaluation was rerun for this guide. Local artifacts are not bundled full reports.",
+  "sources": {
+    "local_detection": {
+      "path": "runtime/evaluation-report.json",
+      "file_sha256": "9d3bb16b027eb5275af843f0cbb5dd51cad319d7d755db4b1ff9da0d6677e39f"
+    },
+    "local_answer_quality": {
+      "path": "runtime/agent-reference-report.json",
+      "file_sha256": "a607d047ca1ebb4ebc609895e849df7ed00a632498aac9c0902608555193028b"
+    },
+    "bundled_detection": {
+      "path": "docs/evidence/spatial-held-out-20261110-v1.json",
+      "file_sha256": "05e17b8a7f579529c498ee4b9ccf4863b83d1fe5f918e1145de51375def6bb5d"
+    }
+  },
+  "local_detection": {
+    "run_id": "51416adedff645a19c2dff416a8346e0",
+    "suite": "current",
+    "split": "held_out",
+    "seed": 20261124,
+    "planned_cases": 21,
+    "implementation_unchanged": false,
+    "groups": {
+      "leak_recognition": {"tp": 12, "fp": 0, "fn": 0},
+      "agent_pipeline_identification": {"tp": 12, "fp": 0, "fn": 0},
+      "instrumentation_recognition": {"tp": 18, "fp": 0, "fn": 0},
+      "agent_sensor_concerns": {"tp": 223, "fp": 3, "fn": 5},
+      "agent_issue_types": {"tp": 243, "fp": 11, "fn": 13}
+    },
+    "rates": {
+      "localization_containment": [12, 12],
+      "accepted_report_coverage": [18, 18],
+      "judge_pass_rate": [5, 18],
+      "correct_withholding": [9, 9],
+      "no_pressure_no_agent": [3, 3]
+    },
+    "external_judge": {"completed": 12, "passed": 5, "not_passed": 7, "failed_execution": 6},
+    "localization_mean_width_m": 200,
+    "localization_mean_midpoint_error_m": 0,
+    "agent_elapsed_seconds_range": [173.735, 394.187],
+    "target_met": false,
+    "field_reliability_claim_supported": false
+  },
+  "local_non_leak": {
+    "run_id": "315f55c1ce264829b429bc53b8efd33a",
+    "planned_cases": 18,
+    "implementation_unchanged": true,
+    "groups": {
+      "leak_recognition": {"tp": 0, "fp": 0, "fn": 0},
+      "instrumentation_recognition": {"tp": 6, "fp": 6, "fn": 0},
+      "agent_sensor_concerns": {"tp": 27, "fp": 26, "fn": 0},
+      "agent_issue_types": {"tp": 30, "fp": 28, "fn": 0}
+    },
+    "rates": {
+      "accepted_report_coverage": [13, 13],
+      "judge_pass_rate": [5, 13],
+      "correct_withholding": [18, 18],
+      "no_pressure_no_agent": [3, 5]
+    },
+    "controls": [
+      {"network_id": "C1", "windows": 61, "assessed_windows": 54, "unassessed_windows": 7, "false_leak_windows": 0, "inspection_windows": 0},
+      {"network_id": "C2", "windows": 61, "assessed_windows": 54, "unassessed_windows": 7, "false_leak_windows": 0, "inspection_windows": 0},
+      {"network_id": "C3", "windows": 61, "assessed_windows": 54, "unassessed_windows": 7, "false_leak_windows": 0, "inspection_windows": 0}
+    ],
+    "target_met": false
+  },
+  "local_recovery": {
+    "run_id": "9b031a3e9e5b4e9695dde4f0d8c0ec5e",
+    "planned_cases": 14,
+    "implementation_unchanged": false,
+    "groups": {
+      "leak_recognition": {"tp": 7, "fp": 5, "fn": 0},
+      "agent_pipeline_identification": {"tp": 7, "fp": 5, "fn": 0}
+    },
+    "rates": {
+      "localization_containment": [6, 7],
+      "accepted_report_coverage": [11, 11],
+      "judge_pass_rate": [0, 11],
+      "correct_withholding": [5, 7],
+      "no_pressure_no_agent": [2, 3]
+    },
+    "episodes": [
+      {"network_id": "R1", "episode": 1, "segment_id": "P5", "onset_seconds": 90, "stop_seconds": 180, "first_fresh_correct_review_seconds": 95, "clean_recovery_start_seconds": 240, "first_clear_review_seconds": null, "clean_recovery_windows": 25, "false_leak_recovery_windows": 25},
+      {"network_id": "R2", "episode": 1, "segment_id": "P5", "onset_seconds": 90, "stop_seconds": 150, "first_fresh_correct_review_seconds": 95, "clean_recovery_start_seconds": 210, "first_clear_review_seconds": null, "clean_recovery_windows": 7, "false_leak_recovery_windows": 7},
+      {"network_id": "R2", "episode": 2, "segment_id": "P6", "onset_seconds": 240, "stop_seconds": null, "first_fresh_correct_review_seconds": 245, "clean_recovery_start_seconds": null, "first_clear_review_seconds": null, "clean_recovery_windows": 0, "false_leak_recovery_windows": 0}
+    ],
+    "target_met": false
+  },
+  "local_answer_quality": {
+    "run_id": "d7a3ba1435134879a602a9b8ac647ce1",
+    "split": "all",
+    "development_cases": 2,
+    "held_out_cases": 6,
+    "requested_model": "gpt-6.1-sol",
+    "requested_judge_model": "gpt-6.1-sol",
+    "implementation_unchanged": true,
+    "dataset_unchanged": true,
+    "ground_truth_supplied_to_agent": false,
+    "planned": 8,
+    "completed": 8,
+    "all_checks_passed": 8,
+    "reviewed": 8,
+    "no_concerns": 8,
+    "review_execution_failures": 0,
+    "dimensions": {
+      "grounding": {"average": 5, "scored": 8},
+      "numeric_accuracy": {"average": 5, "scored": 8},
+      "causal_support": {"average": 5, "scored": 8},
+      "scope": {"average": 5, "scored": 8},
+      "uncertainty": {"average": 5, "scored": 8},
+      "usefulness": {"average": 5, "scored": 8}
+    },
+    "field_reliability_claim_supported": false
+  },
+  "bundled_detection": {
+    "run_id": "83ced3da77e14e05a212b1c8157e3f65",
+    "split": "held_out",
+    "seed": 20261110,
+    "planned_cases": 9,
+    "implementation_unchanged": true,
+    "groups": {
+      "leak_recognition": {"tp": 4, "fp": 0, "fn": 0},
+      "agent_pipeline_identification": {"tp": 4, "fp": 0, "fn": 0},
+      "instrumentation_recognition": {"tp": 6, "fp": 0, "fn": 0},
+      "agent_sensor_concerns": {"tp": 72, "fp": 0, "fn": 0},
+      "agent_issue_types": {"tp": 80, "fp": 0, "fn": 0}
+    },
+    "rates": {
+      "localization_containment": [4, 4],
+      "accepted_report_coverage": [6, 6],
+      "judge_pass_rate": [6, 6],
+      "correct_withholding": [5, 5],
+      "no_pressure_no_agent": [3, 3]
+    },
+    "localization_mean_width_m": 400,
+    "localization_mean_midpoint_error_m": 0,
+    "stored_io_trees": [36, 38],
+    "target_met": true,
+    "field_reliability_claim_supported": false
+  }
+}

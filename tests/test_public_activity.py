@@ -48,23 +48,39 @@ def test_failed_public_check_does_not_publish_success_or_unchecked_claims():
 
 
 def test_tool_selection_does_not_invent_model_reasons_or_mislabel_required_intake():
-    call = {"id": "call", "name": "history.compare", "args": {
-        "check_question": "Do independent neighbors change together?", "intent": "test_leak",
-    }}
+    call = {
+        "id": "call",
+        "name": "history.compare",
+        "args": {
+            "check_question": "Do independent neighbors change together?",
+            "intent": "test_leak",
+        },
+    }
     missing = tool_selection("event_diagnosis", call)
     assert missing["decision_summary"] is None
     assert missing["decision_provenance"] == "not_recorded"
     assert missing["check_question"] == call["args"]["check_question"]
-    public = tool_selection("event_diagnosis", {
-        **call, "decision_summary": "Compare the independent reference pair.",
-        "model_call_id": "turn", "model_span_id": "span", "model_turn_index": 2,
-    })
+    public = tool_selection(
+        "event_diagnosis",
+        {
+            **call,
+            "decision_summary": "Compare the independent reference pair.",
+            "model_call_id": "turn",
+            "model_span_id": "span",
+            "model_turn_index": 2,
+        },
+    )
     assert public["decision_provenance"] == "model_public"
     assert public["model_call_id"] == "turn"
-    required = tool_selection("event_diagnosis", {
-        **call, "origin": "application_required_intake",
-        "decision_summary": "Not a model decision.", "model_call_id": "not-applicable",
-    })
+    required = tool_selection(
+        "event_diagnosis",
+        {
+            **call,
+            "origin": "application_required_intake",
+            "decision_summary": "Not a model decision.",
+            "model_call_id": "not-applicable",
+        },
+    )
     assert required["decision_provenance"] == "application_required_intake"
     assert required["model_call_id"] is None
     assert "Not a model decision." not in required["decision_summary"]
@@ -73,12 +89,17 @@ def test_tool_selection_does_not_invent_model_reasons_or_mislabel_required_intak
 
 
 def test_selection_keeps_parameter_reasons_and_declared_sources_separate_from_authority():
-    selection = tool_selection("event_diagnosis", {
-        "id": "compare", "name": "history.compare", "args": {},
-        "decision_summary": "Resolve whether the late change is isolated.",
-        "parameter_summary": "Compare paired taps over [100,120), split at 110.",
-        "source_references": ["prior-profile"],
-    })
+    selection = tool_selection(
+        "event_diagnosis",
+        {
+            "id": "compare",
+            "name": "history.compare",
+            "args": {},
+            "decision_summary": "Resolve whether the late change is isolated.",
+            "parameter_summary": "Compare paired taps over [100,120), split at 110.",
+            "source_references": ["prior-profile"],
+        },
+    )
     assert selection["parameter_provenance"] == "model_public"
     assert selection["parameter_summary"] == "Compare paired taps over [100,120), split at 110."
     assert selection["declared_source_references"] == ["prior-profile"]

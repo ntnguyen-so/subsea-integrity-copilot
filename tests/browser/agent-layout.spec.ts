@@ -5,6 +5,7 @@
  */
 import { test, expect } from "@playwright/test";
 import { buildSync } from "esbuild";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { availableRecording, type SavedInvestigation } from "../../web/ts/investigation_playback";
 import { reportText } from "../../web/ts/presentation";
@@ -42,6 +43,8 @@ test("dashboard removes Audit and the rail note while preserving live updates an
   await expect(page.locator("#notice")).not.toContainText(/Malformed backend event|Event scope mismatch|Required console element missing/);
   await expect(page.locator(".rail [role=tab]")).toContainText(["Live", "Knowledge", "Evaluation"]);
   await expect(page.locator("#tab-audit, #panel-audit, #tab-agents, #panel-agents, #event-feed, .rail-note")).toHaveCount(0);
+  await expect(page.locator("#source-audit, #raw-table, #evidence-detail, #evidence-chips")).toHaveCount(0);
+  await expect(page.getByText("Original records and calculation details (optional)", { exact: true })).toHaveCount(0);
   await page.locator("#tab-evaluation").focus();
   await page.keyboard.press("Home");
   await expect(page.locator("#tab-live")).toHaveAttribute("aria-selected", "true");
@@ -57,8 +60,8 @@ test("question entry and Agents navigation are removed from every workspace", as
   page.on("pageerror", error => errors.push(error.message));
   await page.goto("/");
   await expect(page.locator("#tab-live")).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".agent-status-panel .analysis-cue")).toContainText("Accepted report → Report-to-map Mapper → Map updates");
-  for (const tab of ["live", "evidence", "evaluation"]) {
+  await expect(page.locator(".agent-status-panel .analysis-cue")).toContainText("Reviewed report and findings → Map updates");
+  for (const tab of ["live", "maintenance", "evaluation"]) {
     await page.locator(`#tab-${tab}`).click();
     await expect(page.locator("#tab-agents, #panel-agents, #question-tools, #question, #questions, #ask-form, #ask-submit")).toHaveCount(0);
   }
@@ -82,6 +85,132 @@ function agent(role: string, text: string): AgentTask {
       hypothesis: null, recommendation_ids: [], summary: "", investigation: null, interpretation: null },
   };
 }
+
+test("reviewed report map needs no separate model and historical extraction stays distinct", async ({ page }) => {
+  const root = agent("operator_response", "The available evidence does not establish a leak.");
+  root.report_schema = "structured-map-v1"; root.mode = "scripted";
+  root.result!.interpretation = {
+    focus: "inspection_rationale",
+    answer: { text: root.answer!, references: [] },
+    competing_causes: [], follow_up_questions: [],
+  };
+  const detail: TaskDetail = {
+    task: root, children: [], receipts: [], investigation_receipts: [], casefile: null,
+    output_mapping: { status: "completed", mapping: {
+      leaks: [], sensor_issues: [], instrumentation_concern: false,
+    } },
+  };
+  const bundle = buildSync({
+    stdin: { contents: 'export { renderAgentWork } from "./web/ts/agentwork";', resolveDir: process.cwd(), loader: "ts" },
+    bundle: true, write: false, format: "iife", globalName: "ReportMapFixture",
+  }).outputFiles[0].text;
+  await page.setContent('<main><div id="progress"></div><div id="findings"></div></main>');
+  await page.addScriptTag({ content: `${bundle}
+    window.reportMapDetail = ${JSON.stringify(detail)};
+    window.renderReportMap = () => ReportMapFixture.renderAgentWork(
+      document.getElementById("progress"), document.getElementById("findings"),
+      window.reportMapDetail.task, [window.reportMapDetail.task], window.reportMapDetail,
+      null, null, () => {}, []);
+    window.renderReportMap();` });
+  const map = page.locator('.agent-role[data-role="report_mapper"]');
+  const output = page.locator("#agent-output-panel-report_mapper");
+  await expect(map.locator("strong").first()).toHaveText("Reviewed report map");
+  await page.getByRole("tab", { name: "Reviewed report map output" }).click();
+  await expect(map).toContainText("Ready");
+  await expect(output).toContainText("No separate extraction inference");
+  await expect(output).not.toContainText("requires a successful live");
+  await page.evaluate(() => {
+    const fixture = window as typeof window & { reportMapDetail: TaskDetail; renderReportMap: () => void };
+    fixture.reportMapDetail.task.report_schema = null;
+    fixture.reportMapDetail.task.mode = "live";
+    fixture.renderReportMap();
+  });
+  await expect(map.locator("strong").first()).toHaveText("Report-to-map Mapper");
+  await page.getByRole("tab", { name: "Report-to-map Mapper output" }).click();
+  await expect(output).toContainText("LLM presentation step");
+});
+
+test("serialized recording retains reviewed-map readiness and the actual investigator role", async ({ page }) => {
+  const python = join(process.cwd(), ".venv", process.platform === "win32" ? "Scripts" : "bin",
+    process.platform === "win32" ? "python.exe" : "python");
+  const frame: { detail: TaskDetail } = JSON.parse(execFileSync(python, ["-c", `
+import json
+import sys
+sys.path.insert(0, "tests")
+from test_playback import recording
+from subsea_copilot.contracts import EngineerInterpretation
+from subsea_copilot.playback import Recording
+saved = recording.__wrapped__()
+reference = next(iter(saved.snapshot.evidence))
+interpretation = EngineerInterpretation.model_validate({
+    "focus": "inspection_rationale",
+    "answer": {"text": "The evidence does not establish a leak.", "references": [reference]},
+    "competing_causes": [{
+        "cause": "leak", "stance": "not_established",
+        "text": "The available measurements do not confirm a leak.", "references": [reference],
+    }],
+    "follow_up_questions": ["Which additional independent measurements are available?"],
+    "map_findings": {
+        "version": "structured-map-v1", "leaks": [], "sensor_issues": [],
+        "instrumentation_concern": False, "instrumentation_quote": None,
+        "references": [reference],
+    },
+})
+saved.task = saved.task.model_copy(update={
+    "strategy": "investigator-v1", "report_schema": "structured-map-v1",
+    "response_protocol": "engineer-v2",
+    "result": saved.task.result.model_copy(update={"interpretation": interpretation}),
+})
+saved.casefile = saved.casefile.model_copy(update={"interpretation": interpretation})
+print(json.dumps(Recording.model_validate_json(saved.model_dump_json()).public_detail()))
+  `], { encoding: "utf8" }));
+  frame.detail.output_mapping = { status: "completed", mapping: {
+    leaks: [], sensor_issues: [], instrumentation_concern: false,
+  } };
+  const bundle = buildSync({
+    stdin: { contents: 'export { renderAgentWork } from "./web/ts/agentwork";', resolveDir: process.cwd(), loader: "ts" },
+    bundle: true, write: false, format: "iife", globalName: "SerializedPlayback",
+  }).outputFiles[0].text;
+  await page.setContent('<main><div id="progress"></div><div id="findings"></div></main>');
+  await page.addScriptTag({ content: `${bundle}
+    const detail = ${JSON.stringify(frame.detail)};
+    SerializedPlayback.renderAgentWork(document.getElementById("progress"),
+      document.getElementById("findings"), detail.task, [detail.task], detail, null, null, () => {}, []);` });
+  await expect(page.locator('.agent-role[data-role="operator_response"] strong')).toHaveText("Investigator");
+  await expect(page.locator('.agent-role[data-role="sensor_quality"], .agent-role[data-role="event_diagnosis"]')).toHaveCount(0);
+  const mapper = page.locator('.agent-role[data-role="report_mapper"]');
+  await expect(mapper.locator("strong").first()).toHaveText("Reviewed report map");
+  await expect(mapper).toContainText("Ready");
+  await page.getByRole("tab", { name: "Reviewed report map output" }).click();
+  await expect(page.locator("#agent-output-panel-report_mapper")).toContainText("No separate extraction inference");
+});
+
+test("single investigator shows its actual role and withheld report without invented specialists", async ({ page }) => {
+  const root = agent("operator_response", "Evidence-linked investigator report.");
+  root.strategy = "investigator-v1"; root.automatic = false; root.plan = ["answer"];
+  const bundle = buildSync({
+    stdin: { contents: 'export { renderAgentWork } from "./web/ts/agentwork";', resolveDir: process.cwd(), loader: "ts" },
+    bundle: true, write: false, format: "iife", globalName: "InvestigatorFixture",
+  }).outputFiles[0].text;
+  await page.setContent('<main><div id="progress" class="agent-roles"></div><div id="findings"></div></main>');
+  await page.addScriptTag({ content: `${bundle}
+    window.investigatorRoot = ${JSON.stringify(root)};
+    window.renderInvestigator = () => InvestigatorFixture.renderAgentWork(
+      document.getElementById("progress"), document.getElementById("findings"),
+      window.investigatorRoot, [window.investigatorRoot], null, null, null, () => {}, []);
+    window.renderInvestigator();` });
+  await expect(page.locator('.agent-role[data-role="operator_response"] strong')).toHaveText("Investigator");
+  await expect(page.locator('.agent-role[data-role="sensor_quality"], .agent-role[data-role="event_diagnosis"]')).toHaveCount(0);
+  await page.locator(".agent-grounding-review > summary").click();
+  await expect(page.locator(".agent-grounding-review")).toContainText("same root budget");
+  await expect(page.getByRole("tab", { name: "Investigator output" })).toHaveCount(1);
+  await page.evaluate(`Object.assign(window.investigatorRoot, {
+    state: "FAILED", error_code: "grounding_rejected", answer: null, result: null
+  }); window.renderInvestigator();`);
+  await expect(page.locator(".agent-failure-summary")).toContainText("Report withheld at Grounding Reviewer");
+  await expect(page.locator(".agent-failure-summary")).toContainText("One investigator; no specialist delegation.");
+  await expect(page.getByRole("button", { name: "Open failed investigator receipts and trace" })).toHaveCount(1);
+});
 
 test("specialist outputs explain accepted findings, distinguish absent from unusable, and retain exact source scope", async ({ page }) => {
   const quality = agent("sensor_quality", "Accepted quality claim references.");
@@ -409,7 +538,7 @@ test("report mapper shows acceptance dependency, saved quoted labels and failure
   await page.locator(".agent-selector").screenshot({ path: test.info().outputPath("compact-agent-selector.png") });
   await expect(status).toHaveText("Waiting for accepted report");
   await expect(reader.locator(".agent-output-empty")).not.toContainText("interim messages appear below");
-  await page.getByRole("tab", { name: "Report-to-map Mapper output" }).click();
+  await page.getByRole("tab", { name: "Reviewed report map output" }).click();
   await expect(reader).toContainText("Provisional drafts do not populate the agent map");
   await page.evaluate(() => {
     const fixture = window as typeof window & { mapperRoot: AgentTask; renderMapper: () => void };

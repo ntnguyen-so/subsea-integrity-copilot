@@ -176,17 +176,23 @@ test("compatible recorded findings accompany reconstructed readings only with th
     await expect(page.locator(".inspection-agent")).toHaveAttribute("data-status", "unavailable");
     await expect(page.locator(".inspection-agent-quote")).toHaveCount(0);
   }
-  await page.evaluate(selected => {
-    const fixture = window as typeof window & { inspectionState: SensorInspection; renderInspection: () => void };
-    fixture.inspectionState.window = selected;
-    fixture.inspectionState.recordedReport!.detail.casefile!.input_hash = "invalid-original";
-    fixture.renderInspection();
-  }, displayed);
-  await expect(page.locator(".inspection-agent")).toHaveAttribute("data-status", "unavailable");
-  await expect(page.locator(".inspection-agent-quote")).toHaveCount(0);
+  const reportMismatches: Partial<InvestigationCase>[] = [
+    { input_hash: "invalid-original" }, { mode: "scripted" },
+    { window_start: "2025-01-01T00:00:00Z" }, { window_end: "2027-01-01T00:00:00Z" },
+  ];
+  for (const mismatch of reportMismatches) {
+    await page.evaluate(({ selected, file }) => {
+      const fixture = window as typeof window & { inspectionState: SensorInspection; renderInspection: () => void };
+      fixture.inspectionState.window = selected;
+      fixture.inspectionState.recordedReport!.detail.casefile = file;
+      fixture.renderInspection();
+    }, { selected: displayed, file: { ...file, ...mismatch } });
+    await expect(page.locator(".inspection-agent")).toHaveAttribute("data-status", "unavailable");
+    await expect(page.locator(".inspection-agent-quote")).toHaveCount(0);
+  }
 });
 
-test("a novice can choose a sensor, compare readings and inspect the report window without navigating internal IDs", async ({ page }) => {
+test("a novice can choose a sensor without the removed inspection and calculation workspaces", async ({ page }) => {
   test.skip(!process.env.SUBSEA_OPERATOR_PASSWORD || !process.env.SUBSEA_REPORT_UI_TASK_ID, "Requires an owned recorded report.");
   const errors: string[] = [], writes: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -198,31 +204,19 @@ test("a novice can choose a sensor, compare readings and inspect the report wind
   await page.goto("/");
   await page.goto("/?replay=" + encodeURIComponent(file.generation_id) + "&view=live");
   await expect(page.locator("#channel-charts svg")).not.toHaveCount(0);
-  await page.locator("#inspect-raw").click();
-  await expect(page.locator("#inspection-sensor")).toBeEnabled();
-  await expect(page.locator(".inspection-samples tbody tr")).not.toHaveCount(0);
-  await expect(page.locator("#source-audit")).not.toHaveAttribute("open");
-  await expect(page.locator("#evidence-chips")).toBeHidden();
-  await page.locator("#inspection-pipeline").selectOption("P5");
-  await page.locator("#inspection-sensor").selectOption("P5-ST4-A");
-  await expect(page.locator("#sensor-inspection-workspace")).toHaveAttribute("data-sensor", "P5-ST4-A");
-  await expect(page.locator(".inspection-trends svg")).toHaveCount(2);
-  await expect(page.locator("#inspection-peer")).toHaveValue("P5-ST4-B");
+  await expect(page.locator("#panel-evidence, #sensor-inspection-toggle")).toHaveCount(0);
+  await expect(page.locator("#source-audit, #evidence-chips, #raw-table")).toHaveCount(0);
+  await page.getByRole("button", { name: "Trend P5-ST4-A", exact: true }).click();
+  await expect(page.locator("#sensor-title")).toContainText("P5-ST4-A");
   await page.locator("#window-history").selectOption(file.snapshot_id);
-  await expect(page.locator(".inspection-agent")).toHaveAttribute("data-status", "matched");
-  await expect(page.locator(".inspection-agent")).toHaveAttribute("data-snapshot", file.snapshot_id);
-  await expect(page.locator(".inspection-agent")).toContainText("same window");
-  await page.locator("#source-audit > summary").click();
-  await expect(page.locator("#raw-table table")).toBeVisible();
-  await expect(page.locator("#evidence-chips button")).not.toHaveCount(0);
-  await page.locator("#source-audit > summary").click();
+  await expect(page.locator("#channel-charts svg")).not.toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   expect(errors).toEqual([]); expect(writes).toEqual([]);
 });
 
 for (const workflow of ["sensor_alerts", "agent_assisted"] as const) {
-test(`${workflow} inspection and comparison work on unflagged readings without agent assistance`, async ({ page }) => {
+test(`${workflow} comparison works without the removed inspection and calculation workspaces`, async ({ page }) => {
   const errors: string[] = [], unexpected: string[] = [], writes: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("request", request => { if (request.method() !== "GET") writes.push(request.url()); });
@@ -276,68 +270,49 @@ test(`${workflow} inspection and comparison work on unflagged readings without a
   await page.goto("/?replay=" + encodeURIComponent(window.generation_id) + "&view=live");
   await expect(page.locator(".rail [role=tab]")).toHaveCount(3);
   await expect(page.getByRole("button", { name: "Follow current", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Inspect this sensor", exact: false })).toHaveCount(0);
+  await expect(page.locator("#panel-evidence, #sensor-inspection-toggle, #sensor-inspection-workspace")).toHaveCount(0);
+  await expect(page.getByText("READINGS FIRST / AGENT FINDINGS ALONGSIDE", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Inspect", exact: true })).toHaveCount(0);
   await page.locator("#tab-live").focus();
-  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowUp");
   await expect(page.locator("#tab-evaluation")).toBeFocused();
   await page.keyboard.press("Home");
   await expect(page.locator("#tab-live")).toBeFocused();
   await expect(page.locator("#channel-charts svg")).not.toHaveCount(0);
+  const list = page.locator("#sensor-list");
+  await list.scrollIntoViewIfNeeded();
+  const original = (await list.boundingBox())!;
+  await page.mouse.move(original.x + original.width - 4, original.y + original.height - 4);
+  await page.mouse.down();
+  await page.mouse.move(original.x + original.width - 4, original.y + original.height + 146, { steps: 10 });
+  await page.mouse.up();
+  await expect.poll(async () => (await list.boundingBox())!.height).toBeGreaterThan(original.height + 100);
   await page.locator("#compare-sensors").click();
   await expect(page.locator("#comparison-charts article")).toHaveCount(3);
   await expect(page.locator("#comparison-charts svg")).toHaveCount(3);
   await expect(page.locator("#window-history")).toHaveValue(fixtureWindow.id);
-  await page.locator("#inspect-raw").click();
-  await expect(page.locator("#tab-live")).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".manual-panel #panel-evidence")).toBeVisible();
-  await expect(page.locator("#sensor-inspection-title")).toBeFocused();
-  await expect(page.locator(".inspection-samples tbody tr")).toHaveCount(4);
-  if (workflow === "agent_assisted") await expect(page.locator(".inspection-agent")).toHaveAttribute("data-status", "matched");
-  else await expect(page.locator(".inspection-agent")).toHaveCount(0);
-  await expect(page.locator("#source-audit")).not.toHaveAttribute("open");
-  await expect(page.locator(".inspection-trends svg")).toHaveCount(2);
-  await page.locator("#inspection-pipeline").selectOption("P2");
-  await expect(page.locator("#inspection-sensor")).toHaveValue(other.id);
-  await expect(page.locator("#sensor-inspection-workspace")).toHaveAttribute("data-sensor", other.id);
-  await page.locator("#inspection-pipeline").selectOption("P1");
-  await page.locator("#inspection-sensor").selectOption(peer.id);
-  await expect(page.locator("#inspection-sensor")).toHaveValue(peer.id);
-  await expect(page.locator("#inspection-peer")).toHaveValue(sensor.id);
-  await page.locator("#inspection-sensor").selectOption(sensor.id);
-  await page.locator("#inspection-peer").selectOption("");
-  await expect(page.locator(".inspection-trends svg")).toHaveCount(1);
-  await page.locator("#inspection-peer").selectOption(peer.id);
-  await expect(page.locator(".inspection-trends svg")).toHaveCount(2);
-  await expect(page.locator("#sensor-inspection-workspace")).toContainText("paired agreement is not independent verification");
+  await expect(page.locator("#source-audit, #raw-table, #evidence-chips")).toHaveCount(0);
+  await page.getByRole("button", { name: `Trend ${other.id}`, exact: true }).click();
+  await expect(page.locator("#sensor-title")).toContainText(other.id);
+  await page.getByRole("button", { name: `Trend ${sensor.id}`, exact: true }).click();
+  await expect(page.locator("#sensor-title")).toContainText(sensor.id);
   await page.getByRole("checkbox", { name: `Compare ${sensor.id}`, exact: true }).check();
   await page.getByRole("checkbox", { name: `Compare ${peer.id}`, exact: true }).check();
+  expect((await list.boundingBox())!.height).toBeGreaterThan(original.height + 100);
   await page.locator("#compare-sensors").click();
   await expect(page.locator("#tab-live")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".manual-panel #comparison-panel")).toBeVisible();
   await expect(page.locator("#comparison-title")).toBeFocused();
-  await expect(page.locator("#panel-evidence")).toBeHidden();
+  await expect(page.locator("#source-audit, #raw-table, #evidence-chips")).toHaveCount(0);
   await expect(page.locator("#comparison-charts article > h3")).toHaveText([
     `${sensor.id} / ${sensor.failure_domain_id}`, `${peer.id} / ${peer.failure_domain_id}`,
   ]);
   await expect(page.locator("#window-history")).toHaveValue(fixtureWindow.id);
-  await page.locator("#inspect-raw").click();
-  await expect(page.locator(".manual-panel #panel-evidence")).toBeVisible();
-  await expect(page.locator("#comparison-panel")).toBeHidden();
-  await expect(page.locator("#inspection-sensor")).toHaveValue(sensor.id);
-  await expect(page.locator(".inspection-trends svg")).toHaveCount(2);
-  await page.screenshot({ path: test.info().outputPath("sensor-inspection-desktop.png"), fullPage: true });
-  await page.locator("#source-audit > summary").click();
-  await expect(page.locator("#raw-table table")).toBeVisible();
-  await expect(page.locator("#raw-table")).toContainText("psi");
-  await page.locator("#evidence-chips button").first().click();
-  await expect(page.locator("#tab-live")).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".manual-panel #panel-evidence")).toBeVisible();
-  await expect(page.locator("#source-audit")).toHaveAttribute("open");
-  await expect(page.locator("#evidence-detail")).toContainText("pressure-source");
-  await page.locator("#source-audit > summary").click();
+  await expect(page.locator("#source-audit, #evidence-detail")).toHaveCount(0);
+  await expect(page.locator("#notice")).not.toContainText("No completed window to inspect");
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await page.screenshot({ path: test.info().outputPath("sensor-inspection-mobile.png"), fullPage: true });
   expect(errors).toEqual([]); expect(unexpected).toEqual([]); expect(writes).toEqual([]);
 });
 }

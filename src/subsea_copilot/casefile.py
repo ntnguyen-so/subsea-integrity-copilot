@@ -11,6 +11,7 @@ from .contracts import (
     Contract,
     EngineerInterpretation,
     InterpretationReview,
+    InvestigationStrategy,
     Mode,
     WindowSnapshot,
 )
@@ -60,6 +61,7 @@ class InvestigationCase(Contract):
     disposition: str
     hypothesis: str | None
     decision_policy: Literal["legacy-v1", "llm-diagnosis-v1"] = "legacy-v1"
+    strategy: InvestigationStrategy = "specialists-v1"
     inspection: InspectionInterval | None
     next_action: str
     interpretation: EngineerInterpretation | None
@@ -95,6 +97,10 @@ def build_casefile(
     This is a projection, not another model call. The newer diagnosis policy strips
     legacy domain decisions, so it cannot inherit a deterministic inspection area.
     """
+    # Harness guide section 19: do not confuse this factual audit/export packet
+    # with report_mapping's prose-to-UI extraction. A model-authored interval can
+    # appear in answer.text while structured inspection below remains None on the
+    # measurement-only path. Do not regex-fill that field or restore legacy fits.
     if task.decision_policy == "llm-diagnosis-v1":
         snapshot = measurement_snapshot(snapshot)
     if (
@@ -122,6 +128,9 @@ def build_casefile(
                 "grounding_required", "No accepted review for this exact interpretation."
             )
     inspection = None
+    # This field requires a checked numerical location claim AND its pinned fit,
+    # not mere mention of chainage in prose. Absence withholds a numerical
+    # interval; it does not assert that no leak exists or that the pipe is safe.
     claims = [snapshot.claims[ref] for ref in result.claim_refs]
     if (
         task.state == "SUCCEEDED"
@@ -152,7 +161,13 @@ def build_casefile(
     sources: dict[str, CaseSource] = {}
     comparisons = []
     steps = []
-    dependency_ids = {dependency.id for dependency in dependencies}
+    if task.strategy == "investigator-v1" and dependencies:
+        raise ValidationError("casefile_scope", "A single investigator cannot borrow specialists.")
+    dependency_ids = (
+        {task.id}
+        if task.strategy == "investigator-v1"
+        else {dependency.id for dependency in dependencies}
+    )
     for receipt in receipts:
         source_id = receipt.get("task_id")
         payload = receipt.get("result")
@@ -225,6 +240,7 @@ def build_casefile(
         disposition=disposition,
         hypothesis=result.hypothesis,
         decision_policy=task.decision_policy,
+        strategy=task.strategy,
         inspection=inspection,
         next_action=ACTION_LABELS[review.next_action]
         if review

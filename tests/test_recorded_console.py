@@ -35,9 +35,15 @@ def test_recorded_console_is_tenant_isolated_and_denies_inference_and_replay_wri
     factory = MagicMock(return_value=app)
     monkeypatch.setattr("subsea_copilot.api.create_app", factory)
     settings = Settings(
-        database_dsn="unused", tools_dsn="unused", checkpoint_dsn="unused", admin_dsn="unused",
-        app_password="unused", tools_password="unused", checkpoint_password="unused",
-        operator_password="unused", runtime_dir=Path("runtime"),
+        database_dsn="unused",
+        tools_dsn="unused",
+        checkpoint_dsn="unused",
+        admin_dsn="unused",
+        app_password="unused",
+        tools_password="unused",
+        checkpoint_password="unused",
+        operator_password="unused",
+        runtime_dir=Path("runtime"),
     )
     with TestClient(create_recorded_console(settings, "golden-eval-example")) as client:
         assert client.post("/api/login").status_code == 200

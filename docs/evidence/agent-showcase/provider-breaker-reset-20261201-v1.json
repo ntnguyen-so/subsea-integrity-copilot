@@ -1,0 +1,5 @@
+{
+  "previous_breaker": "proxy_quota",
+  "successful_probe": "live-provider-cli-check-20261201-v1.json",
+  "cleared_at": "2026-12-01T15:01:07.955662+00:00"
+}

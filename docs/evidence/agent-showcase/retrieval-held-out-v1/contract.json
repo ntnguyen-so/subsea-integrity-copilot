@@ -1,0 +1,43 @@
+{
+  "schema_version": "showcase-retrieval-contract-v1",
+  "questions_sha256": "0907a3d4d4c65acdc0589cc8868ecdb469ad8b83ed931c32a3ab95e065101e85",
+  "corpus_sha256": {
+    "operational-history.json": "27576bbb84d90eaf065a42ffa48c0a17879c45eb0b0e3a0d2e4e1cdb57937f1a",
+    "extended-operational-history.json": "b5dc2d91343e3ce529b46c72f132988d10bf853998a4639f01eb63c0ee6f56b8"
+  },
+  "code_sha256": "81b0ed97cf9471baa1dac1d047bef9672d15d5b2fef2d81cb6555c8c3ce7322d",
+  "store_sha256": "7b1d5801c3d1efe103a065eaed8dd0a0c19fcbc44f285946f1fce73eaf52cfc1",
+  "top_k": 5,
+  "candidate_k": 10,
+  "rrf_constant": 60,
+  "models": {
+    "fastembed_version": "0.9.1",
+    "embedding_model": "BAAI/bge-small-en-v1.5",
+    "embedding_license": "MIT",
+    "reranking_model": "Xenova/ms-marco-MiniLM-L-6-v2",
+    "reranking_license": "Apache-2.0",
+    "providers": [
+      "CPUExecutionProvider"
+    ],
+    "artifact_sha256": {
+      "models--Qdrant--bge-small-en-v1.5-onnx-Q\\files_metadata.json": "b7c49dae21a6abb256580b264f6bfe250f28674ebf98209014d25cf4dcab8f92",
+      "models--Qdrant--bge-small-en-v1.5-onnx-Q\\snapshots\\aa8f8b060edb00e03bfdd08813a2949946c8ba55\\config.json": "13582bcf2effc85b7bf3d3f5532e686bc1c9ce86bb009d10f0ec33cbe92299dd",
+      "models--Qdrant--bge-small-en-v1.5-onnx-Q\\snapshots\\aa8f8b060edb00e03bfdd08813a2949946c8ba55\\model_optimized.onnx": "51f1bd0addd6e859e42c2c8021a5e5461385bb676a649f4b269aa445449f2431",
+      "models--Qdrant--bge-small-en-v1.5-onnx-Q\\snapshots\\aa8f8b060edb00e03bfdd08813a2949946c8ba55\\special_tokens_map.json": "5d5b662e421ea9fac075174bb0688ee0d9431699900b90662acd44b2a350503a",
+      "models--Qdrant--bge-small-en-v1.5-onnx-Q\\snapshots\\aa8f8b060edb00e03bfdd08813a2949946c8ba55\\tokenizer.json": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+      "models--Qdrant--bge-small-en-v1.5-onnx-Q\\snapshots\\aa8f8b060edb00e03bfdd08813a2949946c8ba55\\tokenizer_config.json": "0b29c7bfc889e53b36d9dd3e686dd4300f6525110eaa98c76a5dafceb2029f53",
+      "models--Qdrant--bge-small-en-v1.5-onnx-Q\\trees\\aa8f8b060edb00e03bfdd08813a2949946c8ba55.json": "b36745b192ad9da9788cb4505f6eb753786ee077609b52283ba92e3aedc7f4ed",
+      "models--Xenova--ms-marco-MiniLM-L-6-v2\\files_metadata.json": "f9ba016116792d2d8bd0ad22f031ad601aaf97a9ac68a42e6ad5d69f87a5e609",
+      "models--Xenova--ms-marco-MiniLM-L-6-v2\\snapshots\\a09144355adeed5f58c8ed011d209bf8ee5a1fec\\config.json": "d827779a72d27ae68cf878a6fc2e954542663fe21ca515d9f4783fc96be2d37e",
+      "models--Xenova--ms-marco-MiniLM-L-6-v2\\snapshots\\a09144355adeed5f58c8ed011d209bf8ee5a1fec\\onnx\\model.onnx": "c623d0bcb99f4622beb413eaef00cfbe5db20df9f1dd982da4b4f26022881870",
+      "models--Xenova--ms-marco-MiniLM-L-6-v2\\snapshots\\a09144355adeed5f58c8ed011d209bf8ee5a1fec\\special_tokens_map.json": "b6d346be366a7d1d48332dbc9fdf3bf8960b5d879522b7799ddba59e76237ee3",
+      "models--Xenova--ms-marco-MiniLM-L-6-v2\\snapshots\\a09144355adeed5f58c8ed011d209bf8ee5a1fec\\tokenizer.json": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+      "models--Xenova--ms-marco-MiniLM-L-6-v2\\snapshots\\a09144355adeed5f58c8ed011d209bf8ee5a1fec\\tokenizer_config.json": "0b29c7bfc889e53b36d9dd3e686dd4300f6525110eaa98c76a5dafceb2029f53",
+      "models--Xenova--ms-marco-MiniLM-L-6-v2\\trees\\a09144355adeed5f58c8ed011d209bf8ee5a1fec.json": "ae19cd984debcd2179e15f2eda48e9f4c43f078fa4a3463a0c5fcc7089f598c7"
+    }
+  },
+  "split": "held_out",
+  "chunking": "One original short record; body offsets 0..len(body). Models truncate at 512 tokens.",
+  "labels": "Authored relevance, not independent review or causal truth.",
+  "contract_sha256": "b5fb02ff92b7bf5064f92a1ff01e67b8c98d195a9beb0e50b252ceb158813c21"
+}

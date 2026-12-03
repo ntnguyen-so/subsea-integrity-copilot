@@ -193,14 +193,15 @@ def write_report(path: Path, report: dict[str, Any]) -> None:
         try:
             temporary.replace(path)
             if path != PUBLIC_REPORT and report.get("status") in {
-                "completed", "incomplete", "failed",
+                "completed",
+                "incomplete",
+                "failed",
             }:
                 from .evaluation_history import ROOT as history_root
                 from .evaluation_history import VERSIONS, rebuild_history
 
-                if (
-                    report.get("version") in VERSIONS
-                    and path.resolve().is_relative_to(history_root)
+                if report.get("version") in VERSIONS and path.resolve().is_relative_to(
+                    history_root
                 ):
                     try:
                         with _HISTORY_LOCK:
@@ -215,7 +216,7 @@ def write_report(path: Path, report: dict[str, Any]) -> None:
             if getattr(exc, "winerror", None) not in {5, 32, 33} or attempt == 4:
                 raise
             logger.warning("Report replacement blocked by a Windows file handle; retrying")
-            time.sleep(0.05 * 2 ** attempt)
+            time.sleep(0.05 * 2**attempt)
 
 
 def read_evaluation() -> dict[str, Any]:
@@ -315,7 +316,9 @@ def mapping_controls() -> list[dict[str, Any]]:
                 "Neither instrument is prioritized as a suspect measurement path. "
                 "No concrete instrument problem has been identified."
             ),
-            "leaks": set(), "issues": set(), "instrumentation": False,
+            "leaks": set(),
+            "issues": set(),
+            "instrumentation": False,
         },
         {
             "name": "plain-language-offset-and-stuck-reading",

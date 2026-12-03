@@ -101,25 +101,45 @@ def revision_case():
     from subsea_copilot.contracts import AgentResult, GroundingAssessment
 
     result = AgentResult(
-        outcome="supported", claim_refs=["health"], evidence_ids=[], limitations=[],
+        outcome="supported",
+        claim_refs=["health"],
+        evidence_ids=[],
+        limitations=[],
         interpretation={
             "focus": "inspection_rationale",
             "answer": {"text": "Inspect the bounded 700-900 m interval.", "references": ["health"]},
-            "competing_causes": [{
-                "cause": "leak", "stance": "possible",
-                "text": "A paired loss supports a possible leak.", "references": ["health"],
-            }],
+            "competing_causes": [
+                {
+                    "cause": "leak",
+                    "stance": "possible",
+                    "text": "A paired loss supports a possible leak.",
+                    "references": ["health"],
+                }
+            ],
             "follow_up_questions": ["Can independent pressure measurements confirm the pattern?"],
         },
     )
     assessment = GroundingAssessment(
-        decision="revise", checks=[
-            {"paragraph_id": "answer", "verdict": "unsupported",
-             "reason": "No qualified interval is available.", "support": []},
-            {"paragraph_id": "cause:leak", "verdict": "supported", "reason": "Measured pattern.",
-             "support": [{"reference": "health", "quote": "original measured facts"}]},
-            {"paragraph_id": "question:0", "verdict": "supported", "reason": "Relevant request.",
-             "support": [{"reference": "health", "quote": "original measured facts"}]},
+        decision="revise",
+        checks=[
+            {
+                "paragraph_id": "answer",
+                "verdict": "unsupported",
+                "reason": "No qualified interval is available.",
+                "support": [],
+            },
+            {
+                "paragraph_id": "cause:leak",
+                "verdict": "supported",
+                "reason": "Measured pattern.",
+                "support": [{"reference": "health", "quote": "original measured facts"}],
+            },
+            {
+                "paragraph_id": "question:0",
+                "verdict": "supported",
+                "reason": "Relevant request.",
+                "support": [{"reference": "health", "quote": "original measured facts"}],
+            },
         ],
     )
     return result, assessment
@@ -132,17 +152,30 @@ def test_fresh_main_answer_does_not_require_duplicate_regional_metadata(snapshot
 
     result, _ = revision_case()
     result.investigation = HistoryInvestigation(
-        assessment="unresolved", document_ids=[], rejected_document_ids=[],
-        comparison_call_ids=["comparison"], next_action="human_review",
+        assessment="unresolved",
+        document_ids=[],
+        rejected_document_ids=[],
+        comparison_call_ids=["comparison"],
+        next_action="human_review",
     )
     task = AgentTask(
-        id="main-only", root_id="main-only", generation_id=snapshot.generation_id,
-        snapshot_id=snapshot.id, site_id=snapshot.site_id, role="operator_response",
-        purpose="answer_incident_question", question="Explain this measured pattern.",
-        mode="live", deadline=utc_now(), response_protocol="engineer-v2",
-        decision_policy="llm-diagnosis-v1", knowledge_packet=select_knowledge(
-            load_knowledge(), site_id=snapshot.site_id,
-            pack_version=snapshot.pack_version, as_of=utc_now(),
+        id="main-only",
+        root_id="main-only",
+        generation_id=snapshot.generation_id,
+        snapshot_id=snapshot.id,
+        site_id=snapshot.site_id,
+        role="operator_response",
+        purpose="answer_incident_question",
+        question="Explain this measured pattern.",
+        mode="live",
+        deadline=utc_now(),
+        response_protocol="engineer-v2",
+        decision_policy="llm-diagnosis-v1",
+        knowledge_packet=select_knowledge(
+            load_knowledge(),
+            site_id=snapshot.site_id,
+            pack_version=snapshot.pack_version,
+            as_of=utc_now(),
         ),
     )
     validate_interpretation(result, task)
@@ -173,49 +206,88 @@ def test_compact_semantic_review_is_complete_scope_bound_and_not_legacy_quote_ac
     snapshot = measurement_snapshot(snapshot)
     result, _ = revision_case()
     task = AgentTask(
-        id="semantic", root_id="semantic", generation_id=snapshot.generation_id,
-        snapshot_id=snapshot.id, site_id=snapshot.site_id, role="operator_response",
-        purpose="answer_incident_question", question="Explain the pressure pattern.",
-        mode="live", deadline=utc_now(), response_protocol="engineer-v2",
+        id="semantic",
+        root_id="semantic",
+        generation_id=snapshot.generation_id,
+        snapshot_id=snapshot.id,
+        site_id=snapshot.site_id,
+        role="operator_response",
+        purpose="answer_incident_question",
+        question="Explain the pressure pattern.",
+        mode="live",
+        deadline=utc_now(),
+        response_protocol="engineer-v2",
         decision_policy="llm-diagnosis-v1",
     )
     sources = source_texts(result, snapshot, [])
     assessment = GroundingAssessment(
-        decision="accept", checks=[{
-            "paragraph_id": identifier, "verdict": "supported",
-            "reason": "Semantics checked against original case evidence.", "support": [],
-        } for identifier in paragraphs(result)],
+        decision="accept",
+        checks=[
+            {
+                "paragraph_id": identifier,
+                "verdict": "supported",
+                "reason": "Semantics checked against original case evidence.",
+                "support": [],
+            }
+            for identifier in paragraphs(result)
+        ],
     )
     task.interpretation_review = InterpretationReview(
-        protocol="semantic-grounding-v2", source_hash=content_hash(sources),
-        rounds=[GroundingRound(
-            candidate_hash=candidate_hash(result), assessment=assessment,
-            material_hash=review_material_hash(task, result, sources),
-        )],
+        protocol="semantic-grounding-v2",
+        source_hash=content_hash(sources),
+        rounds=[
+            GroundingRound(
+                candidate_hash=candidate_hash(result),
+                assessment=assessment,
+                material_hash=review_material_hash(task, result, sources),
+            )
+        ],
     )
     validate_review(result, task, snapshot, [])
-    assert reusable_checks(
-        result, result, assessment, sources, sources, require_quotes=False,
-    ) == assessment.checks
+    assert (
+        reusable_checks(
+            result,
+            result,
+            assessment,
+            sources,
+            sources,
+            require_quotes=False,
+        )
+        == assessment.checks
+    )
     assert not reusable_checks(
-        result, result, assessment, sources, {**sources, "extra": "New contradicting record."},
+        result,
+        result,
+        assessment,
+        sources,
+        {**sources, "extra": "New contradicting record."},
         require_quotes=False,
     )
     changed = result.model_copy(deep=True)
     changed.interpretation.answer.text += " Changed conclusion."
     assert not reusable_checks(
-        result, changed, assessment, sources, sources, require_quotes=False,
+        result,
+        changed,
+        assessment,
+        sources,
+        sources,
+        require_quotes=False,
     )
     with pytest.raises(ValidationError, match="exact source anchors"):
         validate_assessment(assessment, result, sources)
     with pytest.raises(ValidationError, match="material or scope changed"):
         validate_review(
-            result, task.model_copy(update={"question": "A different customer question."}),
-            snapshot, [],
+            result,
+            task.model_copy(update={"question": "A different customer question."}),
+            snapshot,
+            [],
         )
     with pytest.raises(ValidationError, match="material or scope changed"):
         validate_review(
-            result, task.model_copy(update={"decision_policy": "legacy-v1"}), snapshot, [],
+            result,
+            task.model_copy(update={"decision_policy": "legacy-v1"}),
+            snapshot,
+            [],
         )
     incomplete = task.model_copy(deep=True)
     incomplete.interpretation_review.rounds[-1].assessment.checks.pop()
@@ -241,19 +313,30 @@ def test_fresh_review_withholds_after_three_revisions_and_fourth_rejection(snaps
         phases.append(phase)
         if phase.startswith("critic"):
             return {
-                "decision": "revise", "checks": [{
-                    "paragraph_id": identifier, "verdict": "unsupported",
-                    "reason": "The source does not support this assertion.", "support": [],
-                } for identifier in paragraphs(kwargs["candidate"])],
+                "decision": "revise",
+                "checks": [
+                    {
+                        "paragraph_id": identifier,
+                        "verdict": "unsupported",
+                        "reason": "The source does not support this assertion.",
+                        "support": [],
+                    }
+                    for identifier in paragraphs(kwargs["candidate"])
+                ],
             }, task
         return kwargs["candidate"].model_dump(mode="json"), task
 
-    monkeypatch.setattr(service, "_graph", graph)
+    monkeypatch.setattr(service, "_run_phase", graph)
     with pytest.raises(ValidationError, match="report withheld") as rejection:
         service._review_interpretation(task, snapshot, result)
     assert phases == [
-        "critic-0", "reflection", "critic-1", "reflection-1",
-        "critic-2", "reflection-2", "critic-3",
+        "critic-0",
+        "reflection",
+        "critic-1",
+        "reflection-1",
+        "critic-2",
+        "reflection-2",
+        "critic-3",
     ]
     assert task.interpretation_review is None
     assert rejection.value.details["phase"] == "critic-3"
@@ -280,15 +363,19 @@ def test_fresh_review_stops_as_soon_as_a_repair_is_accepted(snapshot, monkeypatc
             reviews += 1
             return {
                 "decision": "accept" if accepted else "revise",
-                "checks": [{
-                    "paragraph_id": identifier,
-                    "verdict": "supported" if accepted else "unsupported",
-                    "reason": "Checked original sources.", "support": [],
-                } for identifier in paragraphs(kwargs["candidate"])],
+                "checks": [
+                    {
+                        "paragraph_id": identifier,
+                        "verdict": "supported" if accepted else "unsupported",
+                        "reason": "Checked original sources.",
+                        "support": [],
+                    }
+                    for identifier in paragraphs(kwargs["candidate"])
+                ],
             }, task
         return kwargs["candidate"].model_dump(mode="json"), task
 
-    monkeypatch.setattr(service, "_graph", graph)
+    monkeypatch.setattr(service, "_run_phase", graph)
     checked, task = service._review_interpretation(task, snapshot, result)
     assert checked == result
     assert len(phases) == 1 + 2 * repairs
@@ -304,22 +391,37 @@ def test_reviewer_corrections_are_actionable_and_bound_to_report_and_sources():
     sources = {"health": "original measured facts; stations are a review focus, not boundaries"}
     with pytest.raises(ValidationError, match="actionable correction checklist"):
         validate_assessment(
-            assessment, result, sources, require_quotes=False, require_corrections=True,
+            assessment,
+            result,
+            sources,
+            require_quotes=False,
+            require_corrections=True,
         )
-    assessment.checks[0] = assessment.checks[0].model_copy(update={
-        "corrections": [GroundingCorrection(
-            excerpt="bounded 700-900 m interval",
-            instruction="Describe stations at 700 and 900 m as a review focus, not boundaries.",
-            source_references=["health"],
-        )],
-    })
+    assessment.checks[0] = assessment.checks[0].model_copy(
+        update={
+            "corrections": [
+                GroundingCorrection(
+                    excerpt="bounded 700-900 m interval",
+                    instruction=(
+                        "Describe stations at 700 and 900 m as a review focus, not boundaries."
+                    ),
+                    source_references=["health"],
+                )
+            ],
+        }
+    )
     validate_assessment(
-        assessment, result, sources, require_quotes=False, require_corrections=True,
+        assessment,
+        result,
+        sources,
+        require_quotes=False,
+        require_corrections=True,
     )
     revised = apply_revision(
         '{"revisions":[{"paragraph_id":"answer","text":"Stations at 700 and 900 m '
         'are a review focus, not interval boundaries.","references":["health"]}]}',
-        result, assessment,
+        result,
+        assessment,
     )
     assert revised.interpretation.competing_causes == result.interpretation.competing_causes
     assert "not interval boundaries" in revised.interpretation.answer.text
@@ -328,12 +430,20 @@ def test_reviewer_corrections_are_actionable_and_bound_to_report_and_sources():
         ({"source_references": ["invented-source"]}, "unavailable original source"),
     ]:
         changed = assessment.model_copy(deep=True)
-        changed.checks[0].corrections[0] = changed.checks[0].corrections[0].model_copy(
-            update=changes,
+        changed.checks[0].corrections[0] = (
+            changed.checks[0]
+            .corrections[0]
+            .model_copy(
+                update=changes,
+            )
         )
         with pytest.raises(ValidationError, match=message):
             validate_assessment(
-                changed, result, sources, require_quotes=False, require_corrections=True,
+                changed,
+                result,
+                sources,
+                require_quotes=False,
+                require_corrections=True,
             )
 
 
@@ -345,7 +455,8 @@ def test_revision_only_replaces_rejected_units_and_preserves_checked_result():
     revised = apply_revision(
         '{"revisions":[{"paragraph_id":"answer","text":"Stations at 700 and 900 m '
         'are a review focus, not interval boundaries.","references":["health"]}]}',
-        result, assessment,
+        result,
+        assessment,
     )
     assert revised.interpretation.answer.text != result.interpretation.answer.text
     assert revised.interpretation.competing_causes == result.interpretation.competing_causes
@@ -366,10 +477,18 @@ def test_revision_rejects_extra_supported_or_duplicate_targets(targets):
 
     result, assessment = revision_case()
     with pytest.raises(ValidationError, match="rejected unit"):
-        apply_revision(json.dumps({"revisions": [
-            {"paragraph_id": target, "text": "Replacement.", "references": ["health"]}
-            for target in targets
-        ]}), result, assessment)
+        apply_revision(
+            json.dumps(
+                {
+                    "revisions": [
+                        {"paragraph_id": target, "text": "Replacement.", "references": ["health"]}
+                        for target in targets
+                    ]
+                }
+            ),
+            result,
+            assessment,
+        )
 
 
 def test_grounding_reuse_requires_unchanged_unit_and_exact_source_bytes():
@@ -379,7 +498,9 @@ def test_grounding_reuse_requires_unchanged_unit_and_exact_source_bytes():
     sources = {"health": "original measured facts"}
     revised = apply_revision(
         '{"revisions":[{"paragraph_id":"answer","text":"No qualified interval.",'
-        '"references":["health"]}]}', result, assessment,
+        '"references":["health"]}]}',
+        result,
+        assessment,
     )
     retained = reusable_checks(result, revised, assessment, sources, sources)
     assert {check.paragraph_id for check in retained} == {"cause:leak", "question:0"}
@@ -387,9 +508,10 @@ def test_grounding_reuse_requires_unchanged_unit_and_exact_source_bytes():
         result, revised, assessment, sources, {"health": "changed original measured facts"}
     )
     revised.interpretation.competing_causes[0].text = "Different finding."
-    assert {check.paragraph_id for check in reusable_checks(
-        result, revised, assessment, sources, sources
-    )} == {"question:0"}
+    assert {
+        check.paragraph_id
+        for check in reusable_checks(result, revised, assessment, sources, sources)
+    } == {"question:0"}
 
 
 def test_baseline_citations_require_a_successful_read_and_reach_the_reviewer(snapshot):
@@ -455,38 +577,51 @@ def test_baseline_citations_require_a_successful_read_and_reach_the_reviewer(sna
     unread = baseline.model_copy(update={"id": "unread-baseline-e", "sensor_id": "unread"})
     snapshot.evidence.update({uncited.id: uncited, unread.id: unread})
     result.evidence_ids.extend([uncited.id, unread.id])
-    receipts = [{
-        **receipt, "result": {"evidence": {
-            baseline.id: baseline.model_dump(mode="json"),
-            uncited.id: uncited.model_dump(mode="json"),
-        }},
-    }]
-    audited = expanded_evidence(json.loads(
-        source_texts(result, snapshot, receipts)["audited_pressure_summaries"],
-    ))
+    receipts = [
+        {
+            **receipt,
+            "result": {
+                "evidence": {
+                    baseline.id: baseline.model_dump(mode="json"),
+                    uncited.id: uncited.model_dump(mode="json"),
+                }
+            },
+        }
+    ]
+    audited = expanded_evidence(
+        json.loads(
+            source_texts(result, snapshot, receipts)["audited_pressure_summaries"],
+        )
+    )
     assert audited["evidence"][uncited.id] == uncited.model_dump(mode="json")
     assert unread.id not in audited["evidence"]
     assert uncited.id not in sources
     paired_sources = [
-        baseline.model_copy(update={"id": f"paired-baseline-{index}"})
-        for index in range(8)
+        baseline.model_copy(update={"id": f"paired-baseline-{index}"}) for index in range(8)
     ]
     for item in paired_sources:
         snapshot.evidence[item.id] = item
     expanded_result = result.model_copy(deep=True)
     expanded_result.evidence_ids = [item.id for item in paired_sources]
-    expanded_result.interpretation = expanded_result.interpretation.model_copy(update={
-        "competing_causes": [
-            expanded_result.interpretation.competing_causes[0].model_copy(update={
-                "references": [item.id for item in paired_sources],
-            }),
-        ],
-    })
+    expanded_result.interpretation = expanded_result.interpretation.model_copy(
+        update={
+            "competing_causes": [
+                expanded_result.interpretation.competing_causes[0].model_copy(
+                    update={
+                        "references": [item.id for item in paired_sources],
+                    }
+                ),
+            ],
+        }
+    )
     expanded_result = AgentResult.model_validate(expanded_result.model_dump())
     complete_reads = {
-        **receipt, "result": {"evidence": {
-            item.id: item.model_dump(mode="json") for item in [baseline, *paired_sources]
-        }},
+        **receipt,
+        "result": {
+            "evidence": {
+                item.id: item.model_dump(mode="json") for item in [baseline, *paired_sources]
+            }
+        },
     }
     expanded_result.evidence_ids.append(baseline.id)
     validate_interpretation(expanded_result, task, [complete_reads])
@@ -508,35 +643,54 @@ def test_read_evidence_bundle_is_scoped_and_contains_only_successful_reads(snaps
     from subsea_copilot.validation import read_evidence_reference
 
     pressure = EvidenceItem(
-        id="pressure-bundle-e", kind="channel_summary", sensor_id="sensor",
+        id="pressure-bundle-e",
+        kind="channel_summary",
+        sensor_id="sensor",
         value={"recent_5s_pressure_drop_bar": 1.1, "recent_5s_period_seconds": [95, 100]},
     )
     unread = pressure.model_copy(update={"id": "unread-pressure-bundle-e"})
     snapshot.evidence.update({pressure.id: pressure, unread.id: unread})
-    receipts = [{
-        "name": "evidence.get", "result": {"evidence": {
-            pressure.id: pressure.model_dump(mode="json"),
-        }},
-    }]
+    receipts = [
+        {
+            "name": "evidence.get",
+            "result": {
+                "evidence": {
+                    pressure.id: pressure.model_dump(mode="json"),
+                }
+            },
+        }
+    ]
     task = AgentTask(
-        id="bundle", root_id="bundle", generation_id=snapshot.generation_id,
-        snapshot_id=snapshot.id, site_id=snapshot.site_id, role="operator_response",
-        purpose=REGISTRY["operator_response"].purpose, question="What changed?",
-        mode="live", deadline=utc_now(), response_protocol="engineer-v2",
+        id="bundle",
+        root_id="bundle",
+        generation_id=snapshot.generation_id,
+        snapshot_id=snapshot.id,
+        site_id=snapshot.site_id,
+        role="operator_response",
+        purpose=REGISTRY["operator_response"].purpose,
+        question="What changed?",
+        mode="live",
+        deadline=utc_now(),
+        response_protocol="engineer-v2",
     )
     reference = read_evidence_reference(snapshot.id, receipts)
     assert reference is not None
     result = AgentResult(
-        outcome="supported", claim_refs=["health"], evidence_ids=["health-e"], limitations=[],
+        outcome="supported",
+        claim_refs=["health"],
+        evidence_ids=["health-e"],
+        limitations=[],
         interpretation=EngineerInterpretation(
             focus="root_cause",
-            answer={"text": "The final five-second deficit is 1.1 bar.",
-                    "references": [reference]},
-            competing_causes=[{
-                "cause": "leak", "stance": "possible",
-                "text": "Pressure loss alone does not confirm a physical leak.",
-                "references": [reference],
-            }],
+            answer={"text": "The final five-second deficit is 1.1 bar.", "references": [reference]},
+            competing_causes=[
+                {
+                    "cause": "leak",
+                    "stance": "possible",
+                    "text": "Pressure loss alone does not confirm a physical leak.",
+                    "references": [reference],
+                }
+            ],
             follow_up_questions=["Is an independent pressure measurement available?"],
         ),
     )
@@ -628,30 +782,47 @@ def test_repair_projection_rejects_malformed_historical_repair_pair():
         repair_model_messages([repair, AIMessage(content="later final")])
 
 
+def test_previous_execution_checkpoint_requires_a_fresh_investigation_without_rewriting():
+    from langgraph.checkpoint.base import empty_checkpoint
+
+    from subsea_copilot.runtime.checkpointer import CheckpointError, ConversationCheckpoint
+
+    saver = InMemorySaver()
+    checkpoint = empty_checkpoint()
+    checkpoint["channel_values"] = {"messages": [AIMessage(content="historical draft")]}
+    checkpoint["channel_versions"] = {"messages": 1}
+    config = {"configurable": {"thread_id": "previous-execution", "checkpoint_ns": ""}}
+    saver.put(config, checkpoint, {"source": "update", "step": 0, "parents": {}}, {"messages": 1})
+    with pytest.raises(CheckpointError, match="fresh investigation") as rejected:
+        ConversationCheckpoint(saver, "previous-execution")
+    assert rejected.value.code == "checkpoint_version"
+    saved = saver.get_tuple(config)
+    assert saved.checkpoint["id"] == checkpoint["id"]
+    assert saved.checkpoint["channel_values"]["messages"][0].content == "historical draft"
+
+
 @pytest.mark.parametrize("detail", ["Use only fully reviewed current sources.", "x" * 1500])
 def test_reflection_receives_bounded_specific_criticism_and_cannot_retry_forever(detail):
     import json
 
-    from langgraph.types import Command
-
-    from subsea_copilot.runtime.agent import build_graph
+    from subsea_copilot.runtime.agent import validate_reply
 
     def reject(_value):
         raise ValidationError("interpretation_citations", detail)
 
-    graph = build_graph(validator=reject)
-    config = {"configurable": {"thread_id": uuid4().hex}}
-    graph.invoke({"messages": [], "phase": "answer", "repairs": 0}, config)
-    revised = graph.invoke(Command(resume=AIMessage(content="{}")), config)
-    feedback = json.loads(revised["__interrupt__"][0].value["messages"][-1].content)
+    state = {"messages": [AIMessage(content="{}")], "repairs": 0}
+    validate_reply(state, reject)
+    feedback = json.loads(state["messages"][-1].content)
     assert feedback["repair"] == "interpretation_citations"
     assert feedback["validator_feedback"] == detail[:1000]
     for _ in range(2):
-        repaired = graph.invoke(Command(resume=AIMessage(content="{}")), config)
-        assert not repaired.get("failure")
-    rejected = graph.invoke(Command(resume=AIMessage(content="{}")), config)
-    assert rejected["failure"] == "interpretation_citations"
-    assert not rejected.get("parsed")
+        state["messages"].append(AIMessage(content="{}"))
+        validate_reply(state, reject)
+        assert not state.get("failure")
+    state["messages"].append(AIMessage(content="{}"))
+    validate_reply(state, reject)
+    assert state["failure"] == "interpretation_citations"
+    assert not state.get("parsed")
 
 
 class FakeTelemetry:
@@ -743,11 +914,22 @@ class MemoryStore:
             raise ValidationError("stale_lease", "Lease changed.")
         return task
 
+    def renew_task_lease(self, identifier, token, ttl_seconds):
+        from subsea_copilot.store import Conflict
+
+        task = self._fence(identifier, token)
+        if task.state != "RUNNING" or task.deadline <= utc_now():
+            raise Conflict("stale_lease")
+        task.lease_expires_at = min(
+            task.deadline, max(task.lease_expires_at, utc_now() + timedelta(seconds=ttl_seconds))
+        )
+
     def save_task(self, task, expected_version=None, lease_token=None):
         previous = self._fence(task.id, lease_token)
         if previous.version != expected_version:
             raise ValidationError("stale_version", "Version changed.")
         task = task.model_copy(deep=True)
+        task.lease_expires_at = previous.lease_expires_at
         task.version += 1
         self.tasks[task.id] = task
         if task.state in {"SUCCEEDED", "ABSTAINED", "FAILED", "CANCELLED"} and task.parent_id:
@@ -800,7 +982,14 @@ class MemoryStore:
         return self._reserve(identifier, token, limit, "tool_calls", 18)
 
     def record_tool_call(
-        self, identifier, call_id, name, arguments, result, error=None, lease_token=None,
+        self,
+        identifier,
+        call_id,
+        name,
+        arguments,
+        result,
+        error=None,
+        lease_token=None,
         diagnostic=None,
     ):
         self._fence(identifier, lease_token)
@@ -958,23 +1147,37 @@ def test_llm_diagnosis_is_not_locked_to_the_numerical_hypothesis(snapshot, hypot
     snapshot.event.hypothesis = "no_event"
     snapshot.event.eligible_hypotheses = ["no_event"]
     common = dict(
-        root_id="root", parent_id="root", site_id=snapshot.site_id,
-        generation_id=snapshot.generation_id, snapshot_id=snapshot.id,
-        mode="live", deadline=utc_now(), decision_policy="llm-diagnosis-v1",
+        root_id="root",
+        parent_id="root",
+        site_id=snapshot.site_id,
+        generation_id=snapshot.generation_id,
+        snapshot_id=snapshot.id,
+        mode="live",
+        deadline=utc_now(),
+        decision_policy="llm-diagnosis-v1",
     )
     quality = AgentTask(
-        id="quality", role="sensor_quality", purpose="assess_sensor_health",
-        question="Check readings", state="SUCCEEDED",
+        id="quality",
+        role="sensor_quality",
+        purpose="assess_sensor_health",
+        question="Check readings",
+        state="SUCCEEDED",
         result=AgentResult(outcome="supported", claim_refs=["health"], limitations=[]),
         **common,
     )
     diagnosis = AgentTask(
-        id="diagnosis", role="event_diagnosis", purpose="assess_event_and_location",
-        question="Where is the leak or measurement problem?", **common,
+        id="diagnosis",
+        role="event_diagnosis",
+        purpose="assess_event_and_location",
+        question="Where is the leak or measurement problem?",
+        **common,
     )
     result = AgentResult(
-        outcome="supported", hypothesis=hypothesis, claim_refs=["coverage", "health"],
-        evidence_ids=["coverage-e", "health-e"], limitations=["synthetic_data"],
+        outcome="supported",
+        hypothesis=hypothesis,
+        claim_refs=["coverage", "health"],
+        evidence_ids=["coverage-e", "health-e"],
+        limitations=["synthetic_data"],
         summary="Review paired pressure before attributing these measurement concerns to a cause.",
     )
     receipts = [
@@ -991,25 +1194,40 @@ def test_llm_repair_identifies_missing_limits_and_bundle_is_not_a_claim(snapshot
     from subsea_copilot.validation import validate_result
 
     common = dict(
-        root_id="root", parent_id="root", site_id=snapshot.site_id,
-        generation_id=snapshot.generation_id, snapshot_id=snapshot.id,
-        mode="live", deadline=utc_now(), decision_policy="llm-diagnosis-v1",
+        root_id="root",
+        parent_id="root",
+        site_id=snapshot.site_id,
+        generation_id=snapshot.generation_id,
+        snapshot_id=snapshot.id,
+        mode="live",
+        deadline=utc_now(),
+        decision_policy="llm-diagnosis-v1",
     )
     limits = ["synthetic_data", "read_only", "partial_health_review", "insufficient_evidence"]
     quality = AgentTask(
-        id="quality", role="sensor_quality", purpose="assess_sensor_health",
-        question="Review readings", state="ABSTAINED",
+        id="quality",
+        role="sensor_quality",
+        purpose="assess_sensor_health",
+        question="Review readings",
+        state="ABSTAINED",
         result=AgentResult(
-            outcome="insufficient_evidence", claim_refs=["health"], limitations=limits,
+            outcome="insufficient_evidence",
+            claim_refs=["health"],
+            limitations=limits,
         ),
         **common,
     )
     diagnosis = AgentTask(
-        id="diagnosis", role="event_diagnosis", purpose="assess_event_and_location",
-        question="Assess causes", **common,
+        id="diagnosis",
+        role="event_diagnosis",
+        purpose="assess_event_and_location",
+        question="Assess causes",
+        **common,
     )
     result = AgentResult(
-        outcome="supported", hypothesis="suspected_leak", claim_refs=["coverage", "health"],
+        outcome="supported",
+        hypothesis="suspected_leak",
+        claim_refs=["coverage", "health"],
         evidence_ids=["coverage-e", "health-e"],
         limitations=[code for code in limits if code != "read_only"],
     )
@@ -1038,11 +1256,17 @@ def test_llm_context_has_no_forced_event_outcome_or_location_tools(snapshot):
 
     store, service = service_for(snapshot)
     root = service.submit_question(
-        ReplaySession(id="generation", scenario="unit"), snapshot, "Where is the leak?", "llm",
+        ReplaySession(id="generation", scenario="unit"),
+        snapshot,
+        "Where is the leak?",
+        "llm",
     )
-    task = root.model_copy(update={
-        "role": "event_diagnosis", "purpose": "assess_event_and_location",
-    })
+    task = root.model_copy(
+        update={
+            "role": "event_diagnosis",
+            "purpose": "assess_event_and_location",
+        }
+    )
     context = service._context(task, measurement_snapshot(snapshot), "answer")
     assert root.decision_policy == "llm-diagnosis-v1"
     assert "const" not in context["result_schema"]["properties"]["hypothesis"]
@@ -1064,7 +1288,10 @@ def test_coordinator_intake_reads_every_cited_comparison_through_bounded_pages(s
 
     _, service = service_for(snapshot)
     root = service.submit_question(
-        ReplaySession(id="generation", scenario="unit"), snapshot, "Review measurements", "pages",
+        ReplaySession(id="generation", scenario="unit"),
+        snapshot,
+        "Review measurements",
+        "pages",
     )
     identifiers = ["comparison-0", "comparison-1", "comparison-2", "comparison-3", "comparison-4"]
     calls = []
@@ -1080,13 +1307,19 @@ def test_coordinator_intake_reads_every_cited_comparison_through_bounded_pages(s
     context = {
         "required_tools": ["task.result"],
         "scope": {"site_id": snapshot.site_id, "snapshot_id": snapshot.id},
-        "compatible_tasks": [{
-            "id": "diagnosis", "role": "event_diagnosis",
-            "investigation": {"comparison_call_ids": identifiers},
-        }],
+        "compatible_tasks": [
+            {
+                "id": "diagnosis",
+                "role": "event_diagnosis",
+                "investigation": {"comparison_call_ids": identifiers},
+            }
+        ],
     }
     outputs, _ = service._required_intake(
-        root, snapshot, context, SimpleNamespace(task=root, dispatch=dispatch),
+        root,
+        snapshot,
+        context,
+        SimpleNamespace(task=root, dispatch=dispatch),
     )
     assert [call["args"]["comparison_offset"] for call in calls] == list(range(5))
     assert [
@@ -1106,7 +1339,10 @@ def test_fresh_quality_intake_reads_only_original_sources_of_actual_reviewed_cla
 
     _, service = service_for(snapshot)
     root = service.submit_question(
-        ReplaySession(id="generation", scenario="unit"), snapshot, "Review readings", "sources",
+        ReplaySession(id="generation", scenario="unit"),
+        snapshot,
+        "Review readings",
+        "sources",
     )
     task = root.model_copy(update={"role": "sensor_quality", "purpose": "assess_sensor_health"})
     calls = []
@@ -1116,20 +1352,36 @@ def test_fresh_quality_intake_reads_only_original_sources_of_actual_reviewed_cla
         if call["name"] == "quality.sensor_patterns":
             wrong = snapshot.claims["health"].model_dump(mode="json")
             wrong["value"] = "foreign claim body"
-            return {"error": None, "result": {"claims": {
-                "coverage": snapshot.claims["coverage"].model_dump(mode="json"),
-                "health": wrong, "foreign": snapshot.claims["limit"].model_dump(mode="json"),
-            }}}
-        return {"error": None, "result": {"evidence": {
-            ref: snapshot.evidence[ref].model_dump(mode="json") for ref in call["args"]["ids"]
-        }}}
+            return {
+                "error": None,
+                "result": {
+                    "claims": {
+                        "coverage": snapshot.claims["coverage"].model_dump(mode="json"),
+                        "health": wrong,
+                        "foreign": snapshot.claims["limit"].model_dump(mode="json"),
+                    }
+                },
+            }
+        return {
+            "error": None,
+            "result": {
+                "evidence": {
+                    ref: snapshot.evidence[ref].model_dump(mode="json")
+                    for ref in call["args"]["ids"]
+                }
+            },
+        }
 
     context = {
-        "required_tools": ["quality.sensor_patterns"], "compatible_tasks": [],
+        "required_tools": ["quality.sensor_patterns"],
+        "compatible_tasks": [],
         "scope": {"site_id": snapshot.site_id, "snapshot_id": snapshot.id},
     }
     outputs, _ = service._required_intake(
-        task, snapshot, context, SimpleNamespace(task=task, dispatch=dispatch),
+        task,
+        snapshot,
+        context,
+        SimpleNamespace(task=task, dispatch=dispatch),
     )
     assert [call["name"] for call in calls] == ["quality.sensor_patterns", "evidence.get"]
     assert calls[-1]["args"]["ids"] == ["coverage-e"]
@@ -1138,10 +1390,13 @@ def test_fresh_quality_intake_reads_only_original_sources_of_actual_reviewed_cla
     )
     selection = calls[-1]["intake_context"]
     assert selection["batch"]["total_referenced_ids"] == 1
-    assert selection["source_claims"] == [{
-        "claim_id": "coverage", "evidence_ids": ["coverage-e"],
-        "source_reads": [{"call_id": calls[0]["id"], "tool": "quality.sensor_patterns"}],
-    }]
+    assert selection["source_claims"] == [
+        {
+            "claim_id": "coverage",
+            "evidence_ids": ["coverage-e"],
+            "source_reads": [{"call_id": calls[0]["id"], "tool": "quality.sensor_patterns"}],
+        }
+    ]
 
 
 def test_fresh_diagnosis_intake_reads_quality_original_sources_not_just_summary(snapshot):
@@ -1149,20 +1404,30 @@ def test_fresh_diagnosis_intake_reads_quality_original_sources_not_just_summary(
 
     _, service = service_for(snapshot)
     root = service.submit_question(
-        ReplaySession(id="generation", scenario="unit"), snapshot,
-        "Review causes", "quality-sources",
+        ReplaySession(id="generation", scenario="unit"),
+        snapshot,
+        "Review causes",
+        "quality-sources",
     )
-    task = root.model_copy(update={
-        "role": "event_diagnosis", "purpose": "assess_event_and_location",
-    })
+    task = root.model_copy(
+        update={
+            "role": "event_diagnosis",
+            "purpose": "assess_event_and_location",
+        }
+    )
     calls = []
     context = {
-        "required_tools": [], "history_sensors": [],
+        "required_tools": [],
+        "history_sensors": [],
         "scope": {"site_id": snapshot.site_id, "snapshot_id": snapshot.id},
-        "compatible_tasks": [{
-            "id": "quality", "role": "sensor_quality", "evidence_ids": ["health-e"],
-            "summary": "Advisory, not an original source.",
-        }],
+        "compatible_tasks": [
+            {
+                "id": "quality",
+                "role": "sensor_quality",
+                "evidence_ids": ["health-e"],
+                "summary": "Advisory, not an original source.",
+            }
+        ],
     }
 
     def dispatch(call):
@@ -1170,7 +1435,10 @@ def test_fresh_diagnosis_intake_reads_quality_original_sources_not_just_summary(
         return {"error": None, "result": {"evidence": {"health-e": {}}}}
 
     service._required_intake(
-        task, snapshot, context, SimpleNamespace(task=task, dispatch=dispatch),
+        task,
+        snapshot,
+        context,
+        SimpleNamespace(task=task, dispatch=dispatch),
     )
     assert len(calls) == 1 and calls[0]["name"] == "evidence.get"
     assert calls[0]["args"]["ids"] == ["health-e"]
@@ -1181,42 +1449,65 @@ def test_fresh_diagnosis_intake_opens_original_search_hits_including_contradicti
 
     _, service = service_for(snapshot)
     root = submit(service, snapshot, "Inspect the measured pattern.", "original-records")
-    task = root.model_copy(update={
-        "role": "event_diagnosis", "purpose": "assess_event_and_location",
-    })
+    task = root.model_copy(
+        update={
+            "role": "event_diagnosis",
+            "purpose": "assess_event_and_location",
+        }
+    )
     calls = []
 
     def dispatch(call):
         calls.append(call)
         if call["name"] == "history.search":
-            return {"error": None, "result": {"documents": [
-                {"id": "approved", "admissible": True},
-                {"id": "superseded", "admissible": False},
-            ]}}
-        return {"error": None, "result": {"documents": [
-            {"id": identifier, "body": "Original recorded evidence."}
-            for identifier in call["args"]["document_ids"]
-        ]}}
+            return {
+                "error": None,
+                "result": {
+                    "documents": [
+                        {"id": "approved", "admissible": True},
+                        {"id": "superseded", "admissible": False},
+                    ]
+                },
+            }
+        return {
+            "error": None,
+            "result": {
+                "documents": [
+                    {"id": identifier, "body": "Original recorded evidence."}
+                    for identifier in call["args"]["document_ids"]
+                ]
+            },
+        }
 
     context = {
-        "required_tools": ["history.search"], "compatible_tasks": [],
+        "required_tools": ["history.search"],
+        "compatible_tasks": [],
         "scope": {"site_id": snapshot.site_id, "snapshot_id": snapshot.id},
         "initial_record_search": {
-            "query": "pressure", "asset_ids": ["northsea"], "knowledge_ids": ["KN-OBSERVE"],
-            "intent": "seek_counterevidence", "check_question": "What do actual records show?",
+            "query": "pressure",
+            "asset_ids": ["northsea"],
+            "knowledge_ids": ["KN-OBSERVE"],
+            "intent": "seek_counterevidence",
+            "check_question": "What do actual records show?",
         },
     }
     outputs, _ = service._required_intake(
-        task, snapshot, context, SimpleNamespace(task=task, dispatch=dispatch),
+        task,
+        snapshot,
+        context,
+        SimpleNamespace(task=task, dispatch=dispatch),
     )
     assert [call["name"] for call in calls] == ["history.search", "history.read"]
     assert calls[-1]["args"]["document_ids"] == ["approved", "superseded"]
     assert outputs[-1]["output"]["result"]["documents"][1]["body"] == "Original recorded evidence."
     selection = calls[-1]["intake_context"]
-    assert selection["source_reads"] == [{
-        "call_id": calls[0]["id"], "tool": "history.search",
-        "selected_document_ids": ["approved", "superseded"],
-    }]
+    assert selection["source_reads"] == [
+        {
+            "call_id": calls[0]["id"],
+            "tool": "history.search",
+            "selected_document_ids": ["approved", "superseded"],
+        }
+    ]
     assert "including" in selection["why_this_call"]
 
 
@@ -1228,16 +1519,26 @@ def test_all_registered_tools_have_scope_specific_intake_explanations(snapshot):
     reference = next(iter(snapshot.evidence))
     context = {
         "required_tools": [],
-        "compatible_tasks": [{
-            "id": "quality", "role": "sensor_quality", "evidence_ids": [reference],
-            "investigation": {"comparison_call_ids": ["comparison"]},
-        }],
+        "compatible_tasks": [
+            {
+                "id": "quality",
+                "role": "sensor_quality",
+                "evidence_ids": [reference],
+                "investigation": {"comparison_call_ids": ["comparison"]},
+            }
+        ],
         "initial_pressure_comparisons": [{"sensor_ids": ["A", "B"]}],
     }
     arguments = {
-        "task_id": "quality", "ids": [reference], "asset_ids": [snapshot.site_id],
-        "query": "pressure calibration gateway operating valve", "sensor_ids": ["A", "B"],
-        "start_seconds": 0, "split_seconds": 30, "end_seconds": 60, "paired_only": True,
+        "task_id": "quality",
+        "ids": [reference],
+        "asset_ids": [snapshot.site_id],
+        "query": "pressure calibration gateway operating valve",
+        "sensor_ids": ["A", "B"],
+        "start_seconds": 0,
+        "split_seconds": 30,
+        "end_seconds": 60,
+        "paired_only": True,
     }
     covered = set()
     for policy in ("legacy-v1", "llm-diagnosis-v1"):
@@ -1265,24 +1566,39 @@ def test_quality_source_batches_explain_distinct_ids_and_actual_source_call(snap
     task = root.model_copy(update={"role": "sensor_quality"})
     identifiers = [f"source-{i:02}" for i in range(26)]
     source = next(iter(snapshot.evidence.values()))
-    snapshot = snapshot.model_copy(update={
-        "evidence": {ref: source.model_copy(update={"id": ref}) for ref in identifiers},
-        "claims": {"coverage": snapshot.claims["coverage"].model_copy(
-            update={"evidence_ids": identifiers},
-        )},
-    })
+    snapshot = snapshot.model_copy(
+        update={
+            "evidence": {ref: source.model_copy(update={"id": ref}) for ref in identifiers},
+            "claims": {
+                "coverage": snapshot.claims["coverage"].model_copy(
+                    update={"evidence_ids": identifiers},
+                )
+            },
+        }
+    )
     calls = []
 
     def dispatch(call):
         calls.append(call)
-        return {"error": None, "result": {
-            "claims": {"coverage": snapshot.claims["coverage"].model_dump(mode="json")}
-            if call["name"] == "quality.coverage" else {},
-        }}
+        return {
+            "error": None,
+            "result": {
+                "claims": {"coverage": snapshot.claims["coverage"].model_dump(mode="json")}
+                if call["name"] == "quality.coverage"
+                else {},
+            },
+        }
 
-    service._required_intake(task, snapshot, {
-        "required_tools": ["quality.coverage"], "compatible_tasks": [], "scope": {},
-    }, SimpleNamespace(task=task, dispatch=dispatch))
+    service._required_intake(
+        task,
+        snapshot,
+        {
+            "required_tools": ["quality.coverage"],
+            "compatible_tasks": [],
+            "scope": {},
+        },
+        SimpleNamespace(task=task, dispatch=dispatch),
+    )
     assert [call["name"] for call in calls] == ["quality.coverage", "evidence.get", "evidence.get"]
     for number, call in enumerate(calls[1:], 1):
         selection = call["intake_context"]
@@ -1303,17 +1619,31 @@ def test_quality_source_batches_explain_distinct_ids_and_actual_source_call(snap
     ],
 )
 def test_handoff_selection_explains_actual_policy_specific_delivery(
-    snapshot, policy, protocol, expected, delivery,
+    snapshot,
+    policy,
+    protocol,
+    expected,
+    delivery,
 ):
     _, service = service_for(snapshot)
     root = submit(service, snapshot, "Review sources", "handoff-selection")
     task = root.model_copy(update={"decision_policy": policy, "response_protocol": protocol})
-    context = {"required_tools": ["task.result"], "compatible_tasks": [{
-        "id": "diagnosis", "role": "event_diagnosis",
-        "investigation": {"comparison_call_ids": ["compare-0", "compare-1"]},
-    }]}
+    context = {
+        "required_tools": ["task.result"],
+        "compatible_tasks": [
+            {
+                "id": "diagnosis",
+                "role": "event_diagnosis",
+                "investigation": {"comparison_call_ids": ["compare-0", "compare-1"]},
+            }
+        ],
+    }
     selected = service._intake_selection(
-        task, snapshot, "task.result", {"task_id": "diagnosis"}, context,
+        task,
+        snapshot,
+        "task.result",
+        {"task_id": "diagnosis"},
+        context,
     )
     assert selected["source_task"]["comparison_call_ids_on_page"] == expected
     assert selected["source_task"]["comparison_delivery"] == delivery
@@ -1333,7 +1663,9 @@ def test_fresh_specialists_bind_sources_and_audit_without_changing_model_finding
             return output
 
     store, service = service_for(
-        snapshot, lambda role, mode: NoSourceEcho(role=role), checkpointer=InMemorySaver(),
+        snapshot,
+        lambda role, mode: NoSourceEcho(role=role),
+        checkpointer=InMemorySaver(),
     )
     root = submit(service, snapshot, "What caused this leak?")
     drain(service)
@@ -1344,8 +1676,7 @@ def test_fresh_specialists_bind_sources_and_audit_without_changing_model_finding
     assert len(bindings) == 2
     assert all(binding["added_evidence_ids"] for binding in bindings)
     assert all(
-        binding["authored_result_sha256"] != binding["bound_result_sha256"]
-        for binding in bindings
+        binding["authored_result_sha256"] != binding["bound_result_sha256"] for binding in bindings
     )
 
 
@@ -1361,20 +1692,26 @@ def test_agent_screening_does_not_run_domain_classifier_or_localizer(monkeypatch
     monkeypatch.setattr(diagnostics, "pipeline_distances", forbidden)
     dataset = generate_scenario("S1", duration_seconds=120)
     result = diagnostics.analyze_window(
-        dataset.pack, normalize_records(dataset.baseline, dataset.pack),
-        normalize_records(dataset.records, dataset.pack), "screening-only",
-        120, 125, dataset.epoch, screening_only=True,
+        dataset.pack,
+        normalize_records(dataset.baseline, dataset.pack),
+        normalize_records(dataset.records, dataset.pack),
+        "screening-only",
+        120,
+        125,
+        dataset.epoch,
+        screening_only=True,
     )
     assert any(finding.anomaly_count for finding in result.quality.findings)
-    assert not any(finding.drift_suspected or finding.peer_disagreement
-                   for finding in result.quality.findings)
+    assert not any(
+        finding.drift_suspected or finding.peer_disagreement for finding in result.quality.findings
+    )
     assert result.location is None and result.event.eligible_hypotheses == []
     assert not any(claim.kind in {"hypothesis", "location"} for claim in result.claims.values())
 
 
-def submit(service, snapshot, question, key="first"):
+def submit(service, snapshot, question, key="first", *, strategy="specialists-v1"):
     return service.submit_question(
-        ReplaySession(id="generation", scenario="unit"), snapshot, question, key
+        ReplaySession(id="generation", scenario="unit"), snapshot, question, key, strategy=strategy
     )
 
 
@@ -1383,6 +1720,247 @@ def drain(service):
         if not service.run_once():
             return
     pytest.fail("Workflow did not reach an idle queue.")
+
+
+def test_investigator_is_a_distinct_idempotent_reviewed_root_without_children(snapshot):
+    store, service = service_for(snapshot, checkpointer=InMemorySaver())
+    session = ReplaySession(id="generation", scenario="unit")
+    default = service.submit_question(session, snapshot, "Investigate the readings.", "same")
+    investigator = service.submit_question(
+        session,
+        snapshot,
+        "Investigate the readings.",
+        "same",
+        strategy="investigator-v1",
+    )
+    assert investigator.id != default.id
+    assert investigator.idempotency_key != default.idempotency_key
+    assert investigator == service.submit_question(
+        session,
+        snapshot,
+        "Investigate the readings.",
+        "same",
+        strategy="investigator-v1",
+    )
+    drain(service)
+    result = store.get_task(investigator.id)
+    assert result.state == "SUCCEEDED", (result.error_code, result.error_message)
+    assert result.plan == ["answer"] and result.interpretation_review is not None
+    assert result.model_calls == 2  # One scripted author and the same grounding review.
+    assert not [task for task in store.tasks.values() if task.parent_id == result.id]
+    receipts = store.tool_receipts(result.id)
+    assert any(read["name"] == "ontology.neighbors" for read in receipts)
+    assert any(read["name"] == "evidence.get" for read in receipts)
+    assert not any(read["name"] == "task.result" for read in receipts)
+
+
+def test_investigator_has_measurement_only_authority_and_no_prefetched_history(snapshot):
+    _, service = service_for(snapshot)
+    task = service.submit_question(
+        ReplaySession(id="generation", scenario="unit"),
+        snapshot,
+        "Investigate the readings.",
+        "scope",
+        strategy="investigator-v1",
+    )
+    tools = {schema["function"]["name"] for schema in service._schemas(task)}
+    assert {"history.search", "history.read", "history.compare", "evidence.get"} <= tools
+    assert not tools & {"event.assess", "location.fit", "criteria.explain", "task.result"}
+    context = service._context(task, snapshot, "answer")
+    assert not context["initial_record_search"] and not context["initial_pressure_comparisons"]
+    assert "task.result" not in context["required_tools"]
+    assert service._model_limit(task) == 30
+
+
+def test_required_intake_replay_preserves_original_receipts_and_spent_budget(snapshot):
+    from subsea_copilot.agent_evidence import measurement_snapshot
+
+    store, service = service_for(snapshot)
+    root = service.submit_question(
+        ReplaySession(id="generation", scenario="unit"),
+        snapshot,
+        "Investigate the readings.",
+        "intake-replay",
+        strategy="investigator-v1",
+    )
+    task = store.claim_task(service.owner)
+    snapshot = measurement_snapshot(snapshot)
+    context = service._context(task, snapshot, "answer")
+    gateway = service._gateway(task, snapshot)
+    first, task = service._required_intake(task, snapshot, context, gateway)
+    receipt_ids = [receipt["call_id"] for receipt in store.tool_receipts(root.id)]
+    spent = task.tool_calls
+    context["scope"] = dict(reversed(list(context["scope"].items())))
+    repeated, task = service._required_intake(task, snapshot, context, gateway)
+    assert repeated == first
+    assert task.tool_calls == spent == len(first)
+    assert [receipt["call_id"] for receipt in store.tool_receipts(root.id)] == receipt_ids
+    assert all(item["origin"] == "application_required_intake" for item in repeated)
+
+
+@pytest.mark.parametrize("prior_calls", [9, 47])
+def test_investigator_can_request_and_execute_reads_after_specialist_tool_ceiling(
+    snapshot,
+    monkeypatch,
+    prior_calls,
+):
+    import json
+
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    observed = []
+
+    class AdditionalRead(ScriptedChatModel):
+        def _generate(self, messages, **kwargs):
+            policy = json.loads(
+                next(
+                    message.content.split("\n", 1)[1]
+                    for message in messages
+                    if isinstance(message, SystemMessage)
+                    and message.content.startswith("RUNTIME_REPLY_CONSTRAINTS\n")
+                )
+            )
+            observed.append(policy)
+            if len(observed) > 1:
+                raise RuntimeError("Stop after the additional authorized read")
+            context = json.loads(messages[0].content.split("\nBOUND_CONTEXT\n", 1)[1])
+            return ChatResult(
+                generations=[
+                    ChatGeneration(
+                        message=AIMessage(
+                            content="",
+                            tool_calls=[
+                                {
+                                    "id": "additional-investigator-read",
+                                    "name": "evidence.get",
+                                    "args": {**context["scope"], "ids": ["health-e"]},
+                                }
+                            ],
+                        )
+                    )
+                ]
+            )
+
+    store, service = service_for(snapshot, lambda role, mode: AdditionalRead(role=role))
+    root = service.submit_question(
+        ReplaySession(id="generation", scenario="unit"),
+        snapshot,
+        "Investigate the readings.",
+        "additional-read",
+        strategy="investigator-v1",
+    )
+    monkeypatch.setattr(
+        store,
+        "reserve_tool_call",
+        lambda identifier, token, limit: store._reserve(
+            identifier,
+            token,
+            limit,
+            "tool_calls",
+            54,
+        ),
+    )
+    store.tasks[root.id].tool_calls = prior_calls
+    claimed = store.claim_task(service.owner)
+    with pytest.raises(RuntimeError, match="additional authorized read"):
+        service._run_phase(claimed, snapshot, "answer")
+    assert observed[0]["new_tool_calls_available"] == 54 - (prior_calls + 6)
+    assert not observed[0]["final_only"]
+    assert observed[1]["new_tool_calls_available"] == 54 - (prior_calls + 7)
+    assert observed[1]["final_only"] is (prior_calls == 47)
+    assert store.get_task(root.id).tool_calls == prior_calls + 7
+    receipt = store.tool_receipts(root.id)[-1]
+    assert receipt["call_id"] == "additional-investigator-read"
+    assert receipt["error"] is None
+    assert "health-e" in receipt["result"]["evidence"]
+
+
+@pytest.mark.parametrize("error,admissible", [(None, True), ("read_failed", True), (None, False)])
+def test_grounding_resolves_only_successful_authoritative_direct_history(
+    snapshot,
+    error,
+    admissible,
+):
+    from subsea_copilot.contracts import HistoryInvestigation
+    from subsea_copilot.grounding import source_texts
+
+    result, _ = revision_case()
+    result.investigation = HistoryInvestigation(
+        assessment="unresolved",
+        document_ids=["record"],
+        rejected_document_ids=[],
+        comparison_call_ids=["comparison"],
+        next_action="human_review",
+    )
+    receipts = [
+        {
+            "name": "history.read",
+            "call_id": "read",
+            "error": error,
+            "result": {
+                "documents": [
+                    {"id": "record", "admissible": admissible, "body": "Original record."}
+                ],
+            },
+        },
+        {
+            "name": "history.compare",
+            "call_id": "comparison",
+            "error": None,
+            "result": {"sensors": [], "original": "Measured profile."},
+        },
+    ]
+    if error or not admissible:
+        with pytest.raises(ValidationError, match="source bodies"):
+            source_texts(result, snapshot, receipts)
+    else:
+        sources = source_texts(result, snapshot, receipts)
+        assert "Original record." in sources["record"]
+        assert "Measured profile." in sources["comparison"]
+
+
+@pytest.mark.parametrize("strategy,automatic", [("unknown", False), ("investigator-v1", True)])
+def test_investigator_admission_rejects_unknown_or_automatic_strategies(
+    snapshot,
+    strategy,
+    automatic,
+):
+    store, service = service_for(snapshot)
+    with pytest.raises(ValidationError, match="strateg"):
+        service.submit_question(
+            ReplaySession(id="generation", scenario="unit"),
+            snapshot,
+            "Investigate the readings.",
+            "invalid",
+            strategy=strategy,
+            automatic=automatic,
+        )
+    assert not store.tasks
+
+
+@pytest.mark.parametrize("phase", ["answer", "critic-0"])
+def test_investigator_model_or_reviewer_failure_never_publishes(snapshot, monkeypatch, phase):
+    store, service = service_for(snapshot)
+    task = service.submit_question(
+        ReplaySession(id="generation", scenario="unit"),
+        snapshot,
+        "Investigate the readings.",
+        "failure-" + phase,
+        strategy="investigator-v1",
+    )
+    original = service._run_phase
+
+    def injected(task, snapshot, current_phase, **kwargs):
+        if current_phase == phase:
+            raise ValidationError("injected_unavailable", "Controlled fault injection.")
+        return original(task, snapshot, current_phase, **kwargs)
+
+    monkeypatch.setattr(service, "_run_phase", injected)
+    drain(service)
+    failed = store.get_task(task.id)
+    assert failed.state == "FAILED" and failed.error_code == "injected_unavailable"
+    assert failed.result is None and failed.answer is None
+    assert not any(child.parent_id == task.id for child in store.tasks.values())
 
 
 def test_fresh_children_are_real_separate_graph_tasks_and_preserve_anomalies(snapshot):
@@ -1396,35 +1974,39 @@ def test_fresh_children_are_real_separate_graph_tasks_and_preserve_anomalies(sna
         "event_diagnosis",
     }
     assert all(t.state == "SUCCEEDED" for t in tasks), [(t.role, t.error_code) for t in tasks]
-    assert store.get_task(root.id).model_calls == 3
-    assert sum(t.model_calls for t in tasks) == 5
+    assert store.get_task(root.id).model_calls == 2
+    assert sum(t.model_calls for t in tasks) == 4
     diagnosis = next(t for t in tasks if t.role == "event_diagnosis")
     quality = next(t for t in tasks if t.role == "sensor_quality")
-    assert next(
-        receipt["result"]["findings"][0]["spike_count"]
-        for receipt in store.tool_receipts(quality.id)
-        if receipt["name"] == "quality.sensor_patterns"
-    ) == 2
+    assert (
+        next(
+            receipt["result"]["findings"][0]["spike_count"]
+            for receipt in store.tool_receipts(quality.id)
+            if receipt["name"] == "quality.sensor_patterns"
+        )
+        == 2
+    )
     assert any(
         r["arguments"].get("task_id") == quality.id for r in store.tool_receipts(diagnosis.id)
     )
     assert "SCRIPTED" in store.get_task(root.id).answer
 
 
-def test_health_only_then_compatible_reuse_creates_no_extra_children(snapshot):
+def test_health_question_runs_fixed_stages_then_reuses_the_checked_pair(snapshot):
     store, service = service_for(snapshot)
     health = submit(service, snapshot, "Which sensors need a health review?")
     drain(service)
     assert store.get_task(health.id).state == "SUCCEEDED"
-    assert len(store.tasks) == 2
+    assert len(store.tasks) == 3
     summary = submit(service, snapshot, "Summarize saved findings", "summary")
     drain(service)
     assert store.get_task(summary.id).state == "SUCCEEDED"
-    assert len(store.tasks) == 3
+    assert len(store.tasks) == 4
     assert store.get_task(summary.id).plan == ["reuse", "answer"]
-    assert store.reuse_task_ids(summary.id) == [
-        next(t.id for t in store.tasks.values() if t.role == "sensor_quality")
-    ]
+    assert {store.get_task(identifier).role for identifier in store.reuse_task_ids(summary.id)} == {
+        "sensor_quality",
+        "event_diagnosis",
+    }
 
 
 def test_reuse_authorizes_original_quality_diagnosis_pair_without_new_children(snapshot):
@@ -1456,6 +2038,7 @@ def test_investigation_trace_survives_worker_restart_and_contains_all_agent_atte
     monkeypatch.setenv("SUBSEA_TELEMETRY_ENABLED", "0")
     exporter = InMemorySpanExporter()
     store = MemoryStore(snapshot)
+
     def factory(role, mode):
         return ScriptedChatModel(role=role)
 
@@ -1500,7 +2083,10 @@ def test_investigation_trace_survives_worker_restart_and_contains_all_agent_atte
 
 @pytest.mark.parametrize("capture", [False, True])
 def test_tool_trace_preserves_public_decision_and_model_link_across_graph_interrupts(
-    snapshot, monkeypatch, tmp_path, capture,
+    snapshot,
+    monkeypatch,
+    tmp_path,
+    capture,
 ):
     import json
 
@@ -1513,28 +2099,55 @@ def test_tool_trace_preserves_public_decision_and_model_link_across_graph_interr
     class PublicDecisionModel(ScriptedChatModel):
         def _generate(self, messages, **kwargs):
             context = json.loads(messages[0].content.split("\nBOUND_CONTEXT\n", 1)[1])
-            if self.role == "sensor_quality" and context["phase"] == "answer" and not any(
-                isinstance(message, ToolMessage) and message.tool_call_id == "public-read"
-                for message in messages
+            if (
+                self.role == "sensor_quality"
+                and context["phase"] == "answer"
+                and not any(
+                    isinstance(message, ToolMessage) and message.tool_call_id == "public-read"
+                    for message in messages
+                )
             ):
-                return ChatResult(generations=[ChatGeneration(message=AIMessage(
-                    content="", tool_calls=[{
-                        "id": "public-read", "name": "evidence.get",
-                        "args": {**context["scope"], "ids": [next(iter(snapshot.evidence))]},
-                    }],
-                    additional_kwargs={"decision_summaries": {
-                        "public-read": "Verify the cited measurement. password=fixture-private",
-                    }, "parameter_summaries": {
-                        "public-read": "Read only the unresolved supplied evidence ID.",
-                    }, "decision_source_references": {"public-read": ["coverage"]}},
-                ))])
+                return ChatResult(
+                    generations=[
+                        ChatGeneration(
+                            message=AIMessage(
+                                content="",
+                                tool_calls=[
+                                    {
+                                        "id": "public-read",
+                                        "name": "evidence.get",
+                                        "args": {
+                                            **context["scope"],
+                                            "ids": [next(iter(snapshot.evidence))],
+                                        },
+                                    }
+                                ],
+                                additional_kwargs={
+                                    "decision_summaries": {
+                                        "public-read": (
+                                            "Verify the cited measurement. password=fixture-private"
+                                        ),
+                                    },
+                                    "parameter_summaries": {
+                                        "public-read": (
+                                            "Read only the unresolved supplied evidence ID."
+                                        ),
+                                    },
+                                    "decision_source_references": {"public-read": ["coverage"]},
+                                },
+                            )
+                        )
+                    ]
+                )
             return super()._generate(messages, **kwargs)
 
     monkeypatch.setenv("SUBSEA_TELEMETRY_ENABLED", "0")
     monkeypatch.setenv("SUBSEA_TRACE_CONTENT", "1" if capture else "0")
     monkeypatch.setenv("SUBSEA_SYNTHETIC_ONLY", "1")
     store, service = service_for(
-        snapshot, lambda role, mode: PublicDecisionModel(role=role), InMemorySaver(),
+        snapshot,
+        lambda role, mode: PublicDecisionModel(role=role),
+        InMemorySaver(),
     )
     exporter = InMemorySpanExporter()
     telemetry = Telemetry(tmp_path)
@@ -1545,19 +2158,18 @@ def test_tool_trace_preserves_public_decision_and_model_link_across_graph_interr
         drain(service)
         assert store.get_task(root.id).state == "SUCCEEDED"
         spans = exporter.get_finished_spans()
-        selected = next(
-            span for span in spans
-            if span.attributes.get("call_id") == "public-read"
-        )
+        selected = next(span for span in spans if span.attributes.get("call_id") == "public-read")
         assert selected.attributes["dispatch_origin"] == "model_request"
         assert selected.attributes["selection.provenance"] == "model_public"
         model = next(
-            span for span in spans
+            span
+            for span in spans
             if span.attributes.get("call_id") == selected.attributes["model_call_id"]
         )
         assert selected.attributes["model_span_id"] == f"{model.context.span_id:016x}"
         required = [
-            span for span in spans
+            span
+            for span in spans
             if span.attributes.get("dispatch_origin") == "application_required_intake"
         ]
         assert required
@@ -1580,16 +2192,19 @@ def test_tool_trace_preserves_public_decision_and_model_link_across_graph_interr
                 "Verify the cited measurement."
             )
             assert "fixture-private" not in selected.attributes["selection.summary"]
-            assert selected.attributes["selection.parameter.summary"] == (
-                request["why_these_parameters"]
+            assert (
+                selected.attributes["selection.parameter.summary"]
+                == (request["why_these_parameters"])
             )
             assert selected.attributes["tool.result.summary"]
             assert model.attributes["model.selection.provenance"] == "model_public"
-            assert model.attributes["model.tool_decision.1.summary"] == (
-                selected.attributes["selection.summary"]
+            assert (
+                model.attributes["model.tool_decision.1.summary"]
+                == (selected.attributes["selection.summary"])
             )
-            assert model.attributes["model.tool_decision.1.parameter.summary"] == (
-                request["why_these_parameters"]
+            assert (
+                model.attributes["model.tool_decision.1.parameter.summary"]
+                == (request["why_these_parameters"])
             )
             assert model.attributes["model.tool_decision.1.call_id"] == "public-read"
             assert "evidence.get:" in model.attributes["model.selection.summary"]
@@ -1602,8 +2217,9 @@ def test_tool_trace_preserves_public_decision_and_model_link_across_graph_interr
                     intake["selection"]["application_selection"]["rule"] == "application-intake-v2"
                 )
                 assert span.attributes["selection.summary"] == intake["why_this_call"]
-                assert span.attributes["selection.parameter.summary"] == (
-                    intake["why_these_parameters"]
+                assert (
+                    span.attributes["selection.parameter.summary"]
+                    == (intake["why_these_parameters"])
                 )
             decision = json.loads(model.attributes["langfuse.observation.output"])
             assert decision["tool_decisions"][0]["call_id"] == "public-read"
@@ -1611,35 +2227,41 @@ def test_tool_trace_preserves_public_decision_and_model_link_across_graph_interr
                 "dispatch_requested_tools_then_call_model_again"
             )
             agent = next(
-                span for span in spans
+                span
+                for span in spans
                 if span.name == "agent.sensor_quality"
                 and span.attributes["task_id"] == selected.attributes["task_id"]
             )
-            procedure = json.loads(
-                agent.attributes["langfuse.observation.input"]
-            )["execution_procedure"]
+            procedure = json.loads(agent.attributes["langfuse.observation.input"])[
+                "execution_procedure"
+            ]
             assert procedure["required_read_names"] == sorted(
                 role_policy("sensor_quality").required
             )
             agents = [
-                span for span in spans
+                span
+                for span in spans
                 if span.attributes.get("langfuse.observation.type") == "agent"
             ]
             assert {span.attributes["role"] for span in agents} == {
-                "sensor_quality", "event_diagnosis", "operator_response",
+                "sensor_quality",
+                "event_diagnosis",
+                "operator_response",
             }
             for span in agents:
                 body = json.loads(span.attributes["langfuse.observation.input"])
                 assert span.attributes["agent.goal"] == body["execution_procedure"]["role_goal"]
                 assert span.attributes["agent.procedure"]
-                assert json.loads(span.attributes["agent.tools.input"])["required"] == (
-                    body["execution_procedure"]["required_read_names"]
+                assert (
+                    json.loads(span.attributes["agent.tools.input"])["required"]
+                    == (body["execution_procedure"]["required_read_names"])
                 )
                 if "agent.tool_calls.input" not in span.attributes:
                     continue
                 dispatches = json.loads(span.attributes["agent.tool_calls.input"])
                 actual = [
-                    tool for tool in spans
+                    tool
+                    for tool in spans
                     if tool.attributes.get("dispatch_origin")
                     and tool.parent.span_id == span.context.span_id
                 ]
@@ -1651,27 +2273,33 @@ def test_tool_trace_preserves_public_decision_and_model_link_across_graph_interr
                     assert call["arguments"] == request["arguments"]
                     assert call["why_this_call"] == request["why_this_call"]
                     assert call["why_these_parameters"] == request["why_these_parameters"]
-                    assert call["application_selection"] == (
-                        request["selection"]["application_selection"]
+                    assert (
+                        call["application_selection"]
+                        == (request["selection"]["application_selection"])
                     )
                     assert call["model_span_id"] == request["selection"]["model_span_id"]
                     assert call["origin"] == request["selection"]["origin"]
                     assert call["trigger"] and call["result_use"]
                     assert call["execution"]["accepted"] is True
-                    assert span.attributes[f"agent.tool_call.{index}.summary"] == (
-                        tool.attributes["selection.summary"]
+                    assert (
+                        span.attributes[f"agent.tool_call.{index}.summary"]
+                        == (tool.attributes["selection.summary"])
                     )
                     assert call["why_this_call"] in span.attributes["agent.selection.summary"]
                 assert "fixture-private" not in json.dumps(dispatches)
                 assert "fixture-private" not in span.attributes["agent.selection.summary"]
             intake = json.loads(agent.attributes["workflow.intake.input"])
-            assert intake["actual_call_count"] == len([
-                span for span in required
-                if span.attributes["task_id"] == selected.attributes["task_id"]
-            ])
+            assert intake["actual_call_count"] == len(
+                [
+                    span
+                    for span in required
+                    if span.attributes["task_id"] == selected.attributes["task_id"]
+                ]
+            )
             assert all(item["call_id"] != "public-read" for item in intake["calls"])
             assert all(
-                item["why_this_call"] and item["why_these_parameters"]
+                item["why_this_call"]
+                and item["why_these_parameters"]
                 and item["application_selection"]["rule"] == "application-intake-v2"
                 for item in intake["calls"]
             )
@@ -1680,11 +2308,15 @@ def test_tool_trace_preserves_public_decision_and_model_link_across_graph_interr
             assert model_read["origin"] == "model_request"
             assert model_read["declared_source_references"] == ["coverage"]
             assert model_read["model_span_id"] == f"{model.context.span_id:016x}"
-            assert json.loads(agent.attributes["langfuse.observation.output"])[
-                "execution_summary"
-            ]["next_recipient"] == "event_diagnosis"
+            assert (
+                json.loads(agent.attributes["langfuse.observation.output"])["execution_summary"][
+                    "next_recipient"
+                ]
+                == "event_diagnosis"
+            )
             final_generation = next(
-                span for span in spans
+                span
+                for span in spans
                 if span.attributes.get("task_id") == selected.attributes["task_id"]
                 and span.attributes.get("model.tool_count") == 0
             )
@@ -1693,14 +2325,16 @@ def test_tool_trace_preserves_public_decision_and_model_link_across_graph_interr
             ]
             assert route["next_step"] == "parse_and_validate_candidate"
             assert route["model_reason_for_stopping"] == "not_recorded"
-            assert "stopping reason is not recorded" in (
-                final_generation.attributes["model.selection.summary"]
+            assert (
+                "stopping reason is not recorded"
+                in (final_generation.attributes["model.selection.summary"])
             )
             assert final_generation.attributes["model.selection.provenance"] == (
                 "observed_response_and_application_routing"
             )
             guard = next(
-                span for span in spans
+                span
+                for span in spans
                 if span.attributes.get("task_id") == selected.attributes["task_id"]
                 and span.attributes.get("validation.status") == "passed"
             )
@@ -1713,12 +2347,14 @@ def test_tool_trace_preserves_public_decision_and_model_link_across_graph_interr
             assert guard.attributes["guardrail.validator.name"] == gate["validator"]
             assert all(
                 span.attributes["handoff.goal"] and span.attributes["handoff.next_step"]
-                for span in spans if span.name == "handoff"
+                for span in spans
+                if span.name == "handoff"
             )
             assert "available_tools" in json.loads(model.attributes["model.context.input"])
             assert any(
                 entry["call_id"] == "public-read"
-                for span in spans if span.attributes.get("model.context.input")
+                for span in spans
+                if span.attributes.get("model.context.input")
                 for entry in json.loads(span.attributes["model.context.input"])["receipt_sources"]
             )
         else:
@@ -1741,10 +2377,14 @@ def test_tool_trace_preserves_public_decision_and_model_link_across_graph_interr
         with telemetry.span("agent.replay_attempt", {"task_id": task.id}) as parent:
             gateway = ToolGateway(store, task, snapshot, telemetry, activity_span=parent)
             for _ in range(70 if capture else 1):
-                replay = gateway.dispatch({
-                    "id": receipt["call_id"], "name": receipt["name"], "args": receipt["arguments"],
-                    "model_call_id": selected.attributes["model_call_id"],
-                })
+                replay = gateway.dispatch(
+                    {
+                        "id": receipt["call_id"],
+                        "name": receipt["name"],
+                        "args": receipt["arguments"],
+                        "model_call_id": selected.attributes["model_call_id"],
+                    }
+                )
             cached = exporter.get_finished_spans()[-1]
         assert replay["result"] == receipt["result"]
         assert cached.attributes["tool.replayed"] is True
@@ -1766,7 +2406,9 @@ def test_tool_trace_preserves_public_decision_and_model_link_across_graph_interr
 
 
 def test_schema_valid_review_exposes_semantic_rejection_in_guardrail(
-    snapshot, monkeypatch, tmp_path,
+    snapshot,
+    monkeypatch,
+    tmp_path,
 ):
     import json
 
@@ -1787,11 +2429,10 @@ def test_schema_valid_review_exposes_semantic_rejection_in_guardrail(
         submit(service, snapshot, "Explain this event.")
         claimed = store.claim_task("unit")
         candidate, _ = revision_case()
-        parsed, _ = service._graph(claimed, snapshot, "critic-0", candidate=candidate)
+        parsed, _ = service._run_phase(claimed, snapshot, "critic-0", candidate=candidate)
         assert parsed["decision"] == "revise"
         guard = next(
-            span for span in exporter.get_finished_spans()
-            if span.attributes.get("review.decision")
+            span for span in exporter.get_finished_spans() if span.attributes.get("review.decision")
         )
         assert guard.attributes["validation.status"] == "passed"
         assert guard.attributes["review.decision"] == "revise"
@@ -1805,7 +2446,9 @@ def test_schema_valid_review_exposes_semantic_rejection_in_guardrail(
 
 
 def test_unexpected_tool_failure_is_visible_without_an_accepted_receipt(
-    snapshot, monkeypatch, tmp_path,
+    snapshot,
+    monkeypatch,
+    tmp_path,
 ):
     import json
 
@@ -1826,8 +2469,10 @@ def test_unexpected_tool_failure_is_visible_without_an_accepted_receipt(
     telemetry.provider.add_span_processor(SimpleSpanProcessor(exporter))
     gateway = ToolGateway(store, child, snapshot, telemetry)
     scope = {
-        "site_id": snapshot.site_id, "snapshot_id": snapshot.id,
-        "pack_version": snapshot.pack_version, "baseline_version": snapshot.baseline_version,
+        "site_id": snapshot.site_id,
+        "snapshot_id": snapshot.id,
+        "pack_version": snapshot.pack_version,
+        "baseline_version": snapshot.baseline_version,
         "parameter_version": snapshot.parameter_version,
     }
 
@@ -1955,7 +2600,8 @@ def test_guardrail_failures_record_codes_and_safe_feedback_before_repair(
         assert any(span.attributes["outcome"] == "WAITING_ON_CHILD" for span in agents)
         assert any(span.attributes["outcome"] == "SUCCEEDED" for span in agents)
         rejections = [
-            payload for name, payload in store.events
+            payload
+            for name, payload in store.events
             if name == "validation.rejected" and payload["role"] == "event_diagnosis"
         ]
         assert len(rejections) == 2
@@ -1977,7 +2623,8 @@ def test_guardrail_failures_record_codes_and_safe_feedback_before_repair(
             assert all(output["accepted_result"]["claim_refs"] for output in completed)
             final_trace_outputs = [
                 json.loads(span.attributes["langfuse.trace.output"])
-                for span in agents if "langfuse.trace.output" in span.attributes
+                for span in agents
+                if "langfuse.trace.output" in span.attributes
             ]
             assert len(final_trace_outputs) == 1
             assert final_trace_outputs[0]["state"] == "SUCCEEDED"
@@ -1987,46 +2634,46 @@ def test_guardrail_failures_record_codes_and_safe_feedback_before_repair(
         telemetry.close()
 
 
-@pytest.mark.parametrize("invalid", ["plan", "reuse"])
-def test_invalid_plan_is_traced_persisted_and_repaired_before_handoff(snapshot, invalid):
+def test_routing_is_application_owned_and_never_invokes_a_planner(snapshot):
     import json
 
-    rejected_once = False
+    phases = []
 
-    class InvalidPlanOnce(ScriptedChatModel):
+    class ObservedPhases(ScriptedChatModel):
         def _generate(self, messages, **kwargs):
-            nonlocal rejected_once
-            response = super()._generate(messages, **kwargs)
             context = json.loads(messages[0].content.split("\nBOUND_CONTEXT\n", 1)[1])
-            if context["phase"] == "plan" and not rejected_once:
-                rejected_once = True
-                response.generations[0].message.content = (
-                    '{"steps":["answer","quality"]}' if invalid == "plan"
-                    else '{"steps":["reuse","answer"],"reuse_task_ids":["foreign-task"]}'
-                )
-            return response
+            phases.append(context["phase"])
+            assert context["phase"] != "plan"
+            return super()._generate(messages, **kwargs)
 
     store, service = service_for(
-        snapshot, lambda role, mode: InvalidPlanOnce(role=role), InMemorySaver(),
+        snapshot,
+        lambda role, mode: ObservedPhases(role=role),
+        InMemorySaver(),
     )
     root = submit(service, snapshot, "What caused the event?")
+    service.run_once()
+    waiting = store.get_task(root.id)
+    assert waiting.model_calls == 0
+    assert waiting.plan == ["quality", "diagnosis", "answer"]
+    assert waiting.state == "WAITING_ON_CHILD"
     drain(service)
     assert store.get_task(root.id).state == "SUCCEEDED"
-    rejected = [
-        payload for name, payload in store.events
-        if name == "validation.rejected" and payload["phase"] == "plan"
-    ]
-    assert len(rejected) == 1 and rejected[0]["code"] == invalid
-    assert rejected[0]["repair_requested"] is True
-    assert rejected[0]["issues"][0]["path"] == (
-        ["steps"] if invalid == "plan" else ["reuse_task_ids"]
-    )
-    manifests = [
-        payload["harness"] for name, payload in store.events
-        if name == "model.started" and payload["phase"] == "plan"
-    ]
-    assert len(manifests) == 2 and manifests[0] == manifests[1]
-    assert manifests[0]["templates"]["schema_repair"]
+    routed = [payload for name, payload in store.events if name == "workflow.routed"]
+    assert len(routed) == 1 and routed[0]["authority"] == "application_policy"
+    assert phases == ["answer", "answer", "answer", "critic-0"]
+
+
+@pytest.mark.parametrize("steps", [["answer", "quality"], ["reuse", "quality", "answer"]])
+def test_saved_invalid_stages_cannot_dispatch_specialists(snapshot, steps):
+    store, service = service_for(snapshot)
+    root = submit(service, snapshot, "Review the event.")
+    store.tasks[root.id].plan = steps
+    drain(service)
+    assert store.get_task(root.id).state == "FAILED"
+    assert store.get_task(root.id).error_code == "plan"
+    assert len(store.tasks) == 1
+    assert store.get_task(root.id).model_calls == 0
 
 
 def test_authority_denial_is_durable_without_executing_or_spending_a_tool_call(snapshot):
@@ -2047,16 +2694,17 @@ def test_authority_denial_is_durable_without_executing_or_spending_a_tool_call(s
 
 def test_checkpoint_resume_preserves_harness_and_rejects_changed_policy(snapshot, monkeypatch):
     from subsea_copilot.runtime import provenance
+
     store, service = service_for(snapshot, checkpointer=InMemorySaver())
-    root = submit(service, snapshot, "What caused this leak?")
+    root = submit(service, snapshot, "What caused this leak?", strategy="investigator-v1")
     claimed = store.claim_task(service.owner)
-    first, current = service._graph(claimed, snapshot, "plan")
+    first, current = service._run_phase(claimed, snapshot, "answer")
     calls = current.model_calls
-    resumed, current = service._graph(current, snapshot, "plan")
+    resumed, current = service._run_phase(current, snapshot, "answer")
     assert resumed == first and current.model_calls == calls
     monkeypatch.setattr(provenance, "CONTEXT_POLICY_VERSION", "changed-context-policy")
     with pytest.raises(ValidationError) as rejected:
-        service._graph(current, snapshot, "plan")
+        service._run_phase(current, snapshot, "answer")
     assert rejected.value.code == "harness_changed"
     assert store.get_task(root.id).model_calls == calls
 
@@ -2070,15 +2718,15 @@ def test_interrupted_checkpoint_rejects_changed_model_input_policy(snapshot):
         max_prompt_chars: int = 143999
 
     store, service = service_for(snapshot, checkpointer=InMemorySaver())
-    root = submit(service, snapshot, "What caused this leak?")
+    root = submit(service, snapshot, "What caused this leak?", strategy="investigator-v1")
     claimed = store.claim_task(service.owner)
     service.model_factory = lambda role, mode: Interrupted(role=role)
     with pytest.raises(RuntimeError, match="Controlled provider interruption"):
-        service._graph(claimed, snapshot, "plan")
+        service._run_phase(claimed, snapshot, "answer")
     service.model_factory = lambda role, mode: ChangedPolicy(role=role)
     current = store.get_task(root.id)
     with pytest.raises(ValidationError) as rejected:
-        service._graph(current, snapshot, "plan")
+        service._run_phase(current, snapshot, "answer")
     assert rejected.value.code == "harness_changed"
     assert store.get_task(root.id).model_calls == current.model_calls == 1
 
@@ -2105,22 +2753,27 @@ def test_fresh_transport_retry_is_bounded_counted_and_audited(snapshot, failures
             return super()._generate(messages, **kwargs)
 
     store, service = service_for(
-        snapshot, lambda role, mode: MalformedTransport(role=role),
+        snapshot,
+        lambda role, mode: MalformedTransport(role=role),
     )
     store.record_model_call = lambda identifier, token, call_id, metadata: recorded.append(
         dict(metadata)
     )
     root = service.submit_question(
-        ReplaySession(id="generation", scenario="unit"), snapshot, "Review pressure", "llm",
+        ReplaySession(id="generation", scenario="unit"),
+        snapshot,
+        "Review pressure",
+        "llm",
+        strategy="investigator-v1",
     )
     claimed = store.claim_task(service.owner)
     if failures <= 3:
-        result, current = service._graph(claimed, snapshot, "plan")
-        assert result["steps"] and current.model_calls == failures + 1
+        result, current = service._run_phase(claimed, snapshot, "answer")
+        assert result["outcome"] and current.model_calls == failures + 1
         assert "error" not in recorded[-1]
     else:
         with pytest.raises(ProviderError):
-            service._graph(claimed, snapshot, "plan")
+            service._run_phase(claimed, snapshot, "answer")
         assert store.get_task(root.id).model_calls == 4
         assert recorded[-1]["error"] == "invalid_structured_output"
         assert recorded[-1]["transport_retry_scheduled"] is False
@@ -2137,8 +2790,7 @@ def test_fresh_transport_retry_is_bounded_counted_and_audited(snapshot, failures
     assert recorded[0]["error"] == "invalid_structured_output"
     assert recorded[0]["response_validation_stage"] == "final_value_type"
     assert recorded[0]["transport_retry_scheduled"] is True
-    scheduled = [payload for name, payload in store.events
-                 if name == "validation.repair_requested"]
+    scheduled = [payload for name, payload in store.events if name == "validation.repair_requested"]
     assert len(scheduled) == min(failures, 3)
     assert all(payload["stage"] == "final_value_type" for payload in scheduled)
 
@@ -2152,13 +2804,19 @@ def test_transport_diagnostics_do_not_repeat_untrusted_provider_content():
 
 
 @pytest.mark.parametrize(
-    ("error_code", "budget"), [
-        ("proxy_auth", 2), ("proxy_quota", 2), ("timeout", 2),
-        ("invalid_tool_call", 2), ("invalid_structured_output", 1),
+    ("error_code", "budget"),
+    [
+        ("proxy_auth", 2),
+        ("proxy_quota", 2),
+        ("timeout", 2),
+        ("invalid_tool_call", 2),
+        ("invalid_structured_output", 1),
     ],
 )
 def test_transport_retry_never_bypasses_provider_failure_or_turn_budget(
-    snapshot, error_code, budget,
+    snapshot,
+    error_code,
+    budget,
 ):
     from subsea_copilot.llm.copilot_cli import ProviderError
 
@@ -2174,11 +2832,15 @@ def test_transport_retry_never_bypasses_provider_failure_or_turn_budget(
         dict(metadata)
     )
     root = service.submit_question(
-        ReplaySession(id="generation", scenario="unit"), snapshot, "Review pressure", "llm",
+        ReplaySession(id="generation", scenario="unit"),
+        snapshot,
+        "Review pressure",
+        "llm",
+        strategy="investigator-v1",
     )
     claimed = store.claim_task(service.owner)
     with pytest.raises(ProviderError) as rejected:
-        service._graph(claimed, snapshot, "plan")
+        service._run_phase(claimed, snapshot, "answer")
     assert rejected.value.code == error_code
     assert store.get_task(root.id).model_calls == 1
     assert len(recorded) == 1 and not recorded[0].get("transport_retry_scheduled")
@@ -2194,17 +2856,66 @@ def test_context_failure_does_not_attribute_a_template_hash_to_a_model_input(sna
             pytest.fail("An oversized fixed context must not reach the provider")
 
     store, service = service_for(
-        snapshot, lambda role, mode: ImpossibleContext(role=role), InMemorySaver(),
+        snapshot,
+        lambda role, mode: ImpossibleContext(role=role),
+        InMemorySaver(),
     )
-    submit(service, snapshot, "What caused this leak?")
+    submit(service, snapshot, "What caused this leak?", strategy="investigator-v1")
     claimed = store.claim_task(service.owner)
     store.record_model_call = Mock(wraps=store.record_model_call)
     with pytest.raises(ValidationError) as rejected:
-        service._graph(claimed, snapshot, "plan")
+        service._run_phase(claimed, snapshot, "answer")
     assert rejected.value.code == "context_budget_exceeded"
     metadata = store.record_model_call.call_args.args[-1]
     assert metadata["prompt_hash"] is None
     assert len(metadata["harness"]["templates"]["system"]) == 64
+
+
+@pytest.mark.parametrize("provider_error", [None, "proxy_quota", "invalid_structured_output"])
+def test_model_receipt_failure_is_fenced_and_preserves_inference_failure(
+    snapshot,
+    monkeypatch,
+    caplog,
+    provider_error,
+):
+    from subsea_copilot.llm.copilot_cli import ProviderError
+
+    failure = ProviderError(provider_error) if provider_error else None
+    attempted = []
+
+    class ControlledModel(ScriptedChatModel):
+        def _generate(self, messages, **kwargs):
+            if failure is not None:
+                raise failure
+            return super()._generate(messages, **kwargs)
+
+    store, service = service_for(snapshot, lambda role, mode: ControlledModel(role=role))
+    root = service.submit_question(
+        ReplaySession(id="generation", scenario="unit"),
+        snapshot,
+        "Review pressure",
+        "receipt-failure",
+        strategy="investigator-v1",
+    )
+    claimed = store.claim_task(service.owner)
+    original_record = store.record_model_call
+
+    def lose_lease_before_record(identifier, token, call_id, metadata):
+        attempted.append(dict(metadata))
+        store.tasks[identifier].lease_token = "replacement-owner"
+        original_record(identifier, token, call_id, metadata)
+
+    monkeypatch.setattr(store, "record_model_call", lose_lease_before_record)
+    with pytest.raises(ValidationError) as rejected:
+        service._run_phase(claimed, snapshot, "answer")
+    assert rejected.value.code == "stale_lease"
+    assert rejected.value.__cause__ is failure
+    assert attempted[0].get("error") == provider_error
+    assert f"inference_error={provider_error}" in caplog.text
+    assert "persistence_error=stale_lease" in caplog.text
+    assert store.get_task(root.id).model_calls == 1
+    assert store.get_task(root.id).result is None
+    assert store.get_task(root.id).lease_token == "replacement-owner"
 
 
 def test_prompt_catalog_pin_is_inherited_and_blocks_changed_catalog_before_reads(snapshot):
@@ -2229,8 +2940,7 @@ def test_results_from_another_prompt_catalog_are_not_silently_reused(snapshot, c
     quality = next(task for task in store.tasks.values() if task.role == "sensor_quality")
     store.tasks[quality.id] = quality.model_copy(update={"prompt_catalog_sha256": catalog})
     root = submit(service, snapshot, "Summarize saved findings", "new-catalog")
-    context = service._context(store.get_task(root.id), snapshot, "plan")
-    assert not context["compatible_tasks"]
+    assert not service._specialists(store.get_task(root.id), snapshot, reuse=True)
 
 
 def test_changed_catalog_cannot_resume_a_checkpoint(snapshot):
@@ -2238,11 +2948,11 @@ def test_changed_catalog_cannot_resume_a_checkpoint(snapshot):
     root = submit(service, snapshot, "What caused this leak?")
     service.run_once()
     waiting = store.get_task(root.id)
-    assert waiting.state == "WAITING_ON_CHILD" and waiting.model_calls > 0
+    assert waiting.state == "WAITING_ON_CHILD" and waiting.model_calls == 0
     calls = waiting.model_calls
     service._prompt_catalog_sha256 = "f" * 64
     with pytest.raises(ValidationError) as rejected:
-        service._graph(waiting, snapshot, "plan")
+        service._run_phase(waiting, snapshot, "answer")
     assert rejected.value.code == "prompt_catalog_changed"
     assert store.get_task(root.id).model_calls == calls
 
@@ -2260,11 +2970,16 @@ def test_receipt_retrieval_is_exact_idempotent_and_cannot_read_another_task(snap
         for key in ("site_id", "pack_version", "baseline_version", "parameter_version")
     }
     scope["snapshot_id"] = snapshot.id
-    original = gateway.dispatch({
-        "id": "original", "name": "evidence.get", "args": {**scope, "ids": ["coverage-e"]},
-    })
+    original = gateway.dispatch(
+        {
+            "id": "original",
+            "name": "evidence.get",
+            "args": {**scope, "ids": ["coverage-e"]},
+        }
+    )
     call = {
-        "id": "retrieve", "name": "evidence.get",
+        "id": "retrieve",
+        "name": "evidence.get",
         "args": {**scope, "ids": [], "receipt_id": "original"},
     }
     retrieved = gateway.dispatch(call)
@@ -2273,19 +2988,26 @@ def test_receipt_retrieval_is_exact_idempotent_and_cannot_read_another_task(snap
         content_hash(original["result"])
     )
     assert gateway.dispatch(call) == retrieved
-    store.receipts[root.id] = [{
-        "call_id": "foreign", "name": "evidence.get", "result": original["result"], "error": None,
-    }]
-    denied = gateway.dispatch({
-        **call, "id": "foreign-retrieval", "args": {**scope, "ids": [], "receipt_id": "foreign"},
-    })
+    store.receipts[root.id] = [
+        {
+            "call_id": "foreign",
+            "name": "evidence.get",
+            "result": original["result"],
+            "error": None,
+        }
+    ]
+    denied = gateway.dispatch(
+        {
+            **call,
+            "id": "foreign-retrieval",
+            "args": {**scope, "ids": [], "receipt_id": "foreign"},
+        }
+    )
     assert denied["result"] is None and denied["error"] == "receipt_scope"
     assert store.tool_receipts(child.id)[0]["result"] == original["result"]
 
 
-def test_rejection_does_not_request_a_repair_when_model_budget_is_exhausted(
-    snapshot, monkeypatch
-):
+def test_rejection_does_not_request_a_repair_when_model_budget_is_exhausted(snapshot, monkeypatch):
     store, service = service_for(snapshot)
     original = service._accept
 
@@ -2300,7 +3022,8 @@ def test_rejection_does_not_request_a_repair_when_model_budget_is_exhausted(
     drain(service)
     assert store.get_task(root.id).state == "FAILED"
     rejected = [
-        payload for name, payload in store.events
+        payload
+        for name, payload in store.events
         if name == "validation.rejected" and payload["role"] == "event_diagnosis"
     ]
     assert len(rejected) == 1 and rejected[0]["repair_requested"] is False
@@ -2324,13 +3047,13 @@ def test_wait_resume_retains_budget_and_child_identity(snapshot):
     root = submit(service, snapshot, "What caused this event?")
     service.run_once()
     assert store.get_task(root.id).state == "WAITING_ON_CHILD"
-    assert store.get_task(root.id).model_calls == 1
+    assert store.get_task(root.id).model_calls == 0
     child_ids = [t.id for t in store.tasks.values() if t.parent_id]
     resumed_service = AgentService(
         store, service.model_factory, service.checkpointer, FakeTelemetry()
     )
     drain(resumed_service)
-    assert store.get_task(root.id).model_calls == 3
+    assert store.get_task(root.id).model_calls == 2
     assert set(child_ids) <= set(store.tasks)
     assert len([t for t in store.tasks.values() if t.parent_id]) == 2
     assert submit(service, snapshot, "What caused this event?").id == root.id
@@ -2367,9 +3090,10 @@ def test_failed_child_blocks_successful_response(snapshot):
 
 def test_exhausted_root_budget_is_not_reset_by_new_service(snapshot):
     store, service = service_for(snapshot)
-    root = submit(service, snapshot, "Sensor health?")
+    root = submit(service, snapshot, "Sensor health?", strategy="investigator-v1")
     store.tasks[root.id].model_calls = service._model_limit(root)
-    service.run_once()
+    restarted = AgentService(store, service.model_factory, service.checkpointer, FakeTelemetry())
+    restarted.run_once()
     assert store.get_task(root.id).state == "FAILED"
     assert store.get_task(root.id).error_code == "budget_blocked"
     assert store.get_task(root.id).model_calls == service._model_limit(root)
@@ -2399,6 +3123,31 @@ def test_gateway_scope_authority_and_idempotent_receipt(snapshot):
     with pytest.raises(ValidationError):
         gateway.dispatch({**call, "id": "shell", "name": "shell"})
     assert store.get_task(root.id).state == "WAITING_ON_CHILD"
+
+
+@pytest.mark.parametrize("offset", [-1, True, 0.5, "0", None])
+def test_invalid_handoff_page_is_rejected_before_read_and_replays_its_error(
+    snapshot, monkeypatch, offset
+):
+    from subsea_copilot.runtime.registry import tool_scope
+
+    store, service = service_for(snapshot)
+    root = submit(service, snapshot, "Review measurements")
+    task = store.claim_task("unit")
+    gateway = ToolGateway(store, task, snapshot, FakeTelemetry())
+    reads = []
+    monkeypatch.setattr(gateway, "_read", lambda *args: reads.append(args) or {})
+    call = {
+        "id": "invalid-page",
+        "name": "task.result",
+        "args": {**tool_scope(snapshot), "task_id": "diagnosis", "comparison_offset": offset},
+    }
+    rejected = gateway.dispatch(call)
+    assert rejected["error"] == "tool_arguments" and rejected["result"] is None
+    assert rejected["rejection"]["executed"] is False
+    assert gateway.dispatch(call) == rejected
+    assert reads == []
+    assert store.get_task(root.id).tool_calls == 1
 
 
 def test_oversized_tool_result_is_recorded_as_error_not_success(snapshot, monkeypatch):
@@ -2523,7 +3272,9 @@ def test_provider_quota_is_durable_unavailability_without_retry(snapshot):
 
     store, service = service_for(snapshot, lambda role, mode: QuotaModel(role=role))
     session = ReplaySession(id="generation", scenario="unit", mode="live")
-    root = service.submit_question(session, snapshot, "Health?", "quota")
+    root = service.submit_question(
+        session, snapshot, "Health?", "quota", strategy="investigator-v1"
+    )
     service.run_once()
     assert store.get_task(root.id).error_code == "proxy_quota"
     assert service.health()["available"] is False
@@ -2548,8 +3299,43 @@ def test_provider_quota_is_durable_unavailability_without_retry(snapshot):
     assert next_worker.health()["available"] is True
 
 
-def test_checkpoint_tool_interrupt_replays_receipts_without_dispatch_twice(snapshot):
-    store, service = service_for(snapshot, checkpointer=InMemorySaver())
+@pytest.mark.parametrize("crash_stage", ["intake", "model_tool", "final_reply"])
+def test_conversation_recovery_does_not_repeat_committed_reads_or_saved_replies(
+    snapshot, crash_stage
+):
+    import json
+
+    class FollowUpQuality(ScriptedChatModel):
+        def _generate(self, messages, **kwargs):
+            output = super()._generate(messages, **kwargs)
+            if (
+                crash_stage == "model_tool"
+                and self.role == "sensor_quality"
+                and not any(
+                    call["id"] == "follow-up"
+                    for message in messages
+                    if isinstance(message, AIMessage)
+                    for call in message.tool_calls
+                )
+            ):
+                context = json.loads(messages[0].content.split("\nBOUND_CONTEXT\n", 1)[1])
+                output.generations[0].message = AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "id": "follow-up",
+                            "name": "quality.sensor_patterns",
+                            "args": {**context["scope"], "offset": 0},
+                        }
+                    ],
+                )
+            return output
+
+    store, service = service_for(
+        snapshot,
+        lambda role, mode: FollowUpQuality(role=role),
+        checkpointer=InMemorySaver(),
+    )
     root = submit(service, snapshot, "What caused this leak?")
     service.run_once()
     original = store.record_tool_call
@@ -2558,22 +3344,35 @@ def test_checkpoint_tool_interrupt_replays_receipts_without_dispatch_twice(snaps
     def crash_after_receipt(*args, **kwargs):
         nonlocal crashed
         original(*args, **kwargs)
-        if not crashed:
+        if not crashed and (
+            crash_stage == "intake" or crash_stage == "model_tool" and args[1] == "follow-up"
+        ):
             crashed = True
             raise KeyboardInterrupt("Simulated termination after committing a receipt.")
 
     store.record_tool_call = crash_after_receipt
+    accept = service._accept
+
+    def crash_before_validation(value, task, *args, **kwargs):
+        nonlocal crashed
+        if crash_stage == "final_reply" and task.role == "sensor_quality" and not crashed:
+            crashed = True
+            raise KeyboardInterrupt("Simulated termination after saving a model reply.")
+        return accept(value, task, *args, **kwargs)
+
+    service._accept = crash_before_validation
     with pytest.raises(KeyboardInterrupt):
         service.run_once()
     quality = next(t for t in store.tasks.values() if t.role == "sensor_quality")
-    assert quality.tool_calls == 1
+    assert quality.model_calls == (0 if crash_stage == "intake" else 1)
     first_call_id = store.tool_receipts(quality.id)[0]["call_id"]
     quality.state = "QUEUED"  # Unit fake simulates persisted expired-lease reclamation.
     store.record_tool_call = original
     restarted = AgentService(store, service.model_factory, service.checkpointer, FakeTelemetry())
     drain(restarted)
     assert store.get_task(root.id).state == "SUCCEEDED"
-    assert store.get_task(quality.id).tool_calls == 5
+    assert store.get_task(quality.id).tool_calls == (6 if crash_stage == "model_tool" else 5)
+    assert store.get_task(quality.id).model_calls == (2 if crash_stage == "model_tool" else 1)
     assert sum(r["call_id"] == first_call_id for r in store.tool_receipts(quality.id)) == 1
 
 
@@ -2591,13 +3390,13 @@ def test_child_commit_survives_crash_before_runtime_returns(snapshot):
         service.run_once()
     assert store.get_task(root.id).state == "WAITING_ON_CHILD"
     assert len(store.tasks) == 2
-    assert store.get_task(root.id).model_calls == 1
+    assert store.get_task(root.id).model_calls == 0
     store.create_child = original
     restarted = AgentService(store, service.model_factory, service.checkpointer, FakeTelemetry())
     drain(restarted)
     assert store.get_task(root.id).state == "SUCCEEDED"
     assert len(store.tasks) == 3
-    assert store.get_task(root.id).model_calls == 3
+    assert store.get_task(root.id).model_calls == 2
 
 
 def test_quality_abstention_does_not_force_the_coordinator_outcome(snapshot):
@@ -2663,7 +3462,8 @@ def test_quality_abstention_does_not_force_the_coordinator_outcome(snapshot):
     diagnosis = next(t for t in store.tasks.values() if t.role == "event_diagnosis")
     from subsea_copilot.validation import validate_result
 
-    assert validate_result(
+    assert (
+        validate_result(
             diagnosis.result.model_copy(
                 update={
                     "limitations": [
@@ -2675,7 +3475,9 @@ def test_quality_abstention_does_not_force_the_coordinator_outcome(snapshot):
             snapshot,
             store.tool_receipts(diagnosis.id),
             ToolGateway(store, diagnosis, snapshot, FakeTelemetry()).dependencies(),
-        ).outcome == "supported"
+        ).outcome
+        == "supported"
+    )
 
 
 def postgres_settings():
@@ -2696,14 +3498,19 @@ def postgres_settings():
 
 
 @pytest.mark.integration
-def test_real_postgres_saver_runs_fresh_scripted_root_and_reopens():
+@pytest.mark.parametrize("crash_stage", ["child", "intake", "final_reply"])
+def test_real_postgres_saver_runs_fresh_scripted_root_and_reopens(monkeypatch, crash_stage):
+    import time
+
     from subsea_copilot.diagnostics import analyze_window
     from subsea_copilot.ingest import normalize_records
+    from subsea_copilot.runtime import workflow
     from subsea_copilot.runtime.checkpointer import postgres_checkpointer
     from subsea_copilot.store import Store
     from subsea_copilot.synthetic import generate_scenario
 
     settings = postgres_settings()
+    monkeypatch.setattr(workflow, "TASK_LEASE_SECONDS", 1)
     source = generate_scenario("S1", duration_seconds=180)
     tenant = "agent-integration-" + uuid4().hex
     with Store(
@@ -2739,19 +3546,48 @@ def test_real_postgres_saver_runs_fresh_scripted_root_and_reopens():
             )
             root = service.submit_question(session, pinned, "What caused this leak?", "fresh")
             original_create_child = store.create_child
+            original_read = store.record_tool_call
+            original_accept = service._accept
 
             def crash_after_child_commit(*args, **kwargs):
                 original_create_child(*args, **kwargs)
                 raise KeyboardInterrupt("Termination after PostgreSQL child/wait commit.")
 
-            store.create_child = crash_after_child_commit
+            if crash_stage == "child":
+                store.create_child = crash_after_child_commit
             try:
+                if crash_stage != "child":
+                    assert service.run_once()
+
+                    def crash_after_read(*args, **kwargs):
+                        original_read(*args, **kwargs)
+                        raise KeyboardInterrupt("Termination after PostgreSQL read commit.")
+
+                    def crash_after_reply(*args, **kwargs):
+                        raise KeyboardInterrupt("Termination after PostgreSQL reply checkpoint.")
+
+                    if crash_stage == "intake":
+                        store.record_tool_call = crash_after_read
+                    else:
+                        service._accept = crash_after_reply
                 with pytest.raises(KeyboardInterrupt):
                     service.run_once()
             finally:
                 store.create_child = original_create_child
+                store.record_tool_call = original_read
+                service._accept = original_accept
             assert store.get_task(root.id).state == "WAITING_ON_CHILD"
             assert len(store.list_tasks(session.id)) == 2
+            if crash_stage != "child":
+                quality = next(
+                    task for task in store.list_tasks(session.id) if task.role == "sensor_quality"
+                )
+                assert quality.state == "RUNNING"
+                assert quality.model_calls == (0 if crash_stage == "intake" else 1)
+                saved_reads = [row["call_id"] for row in store.tool_receipts(quality.id)]
+                assert saved_reads
+                time.sleep(1.05)
+                assert store.get_task(quality.id).lease_expires_at <= utc_now()
             assert root.prompt_catalog_sha256 and all(
                 task.prompt_catalog_sha256 == root.prompt_catalog_sha256
                 for task in store.list_tasks(session.id)
@@ -2768,8 +3604,12 @@ def test_real_postgres_saver_runs_fresh_scripted_root_and_reopens():
             assert store.get_task(root.id).state == "SUCCEEDED", restarted.health()
             assert len(tasks) == 3
             assert all(task.prompt_catalog_sha256 == root.prompt_catalog_sha256 for task in tasks)
-            assert sum(t.model_calls for t in tasks) == 5
+            assert sum(t.model_calls for t in tasks) == 4
             assert sum(t.tool_calls for t in tasks) <= 18
+            if crash_stage != "child":
+                resumed_reads = [row["call_id"] for row in store.tool_receipts(quality.id)]
+                assert all(resumed_reads.count(identifier) == 1 for identifier in saved_reads)
+                assert store.get_task(quality.id).lease_token != quality.lease_token
             reused = restarted.submit_question(
                 session,
                 pinned,
@@ -2896,7 +3736,7 @@ def test_unexpected_failure_finalization_is_not_silently_swallowed(snapshot, cap
             raise ValidationError("proxy_quota", "fixture-sensitive-marker")
 
     store, service = service_for(snapshot, lambda role, mode: BrokenModel(role=role))
-    submit(service, snapshot, "Health?")
+    submit(service, snapshot, "Health?", strategy="investigator-v1")
     original_save = store.save_task
 
     def broken_save(task, *args, **kwargs):

@@ -73,6 +73,24 @@ def test_null_nonfinite_and_impossible_are_explicit(value, validity):
         assert result.value is None
 
 
+@pytest.mark.parametrize("value", [1e308, -1e308, "1e308"])
+def test_converted_overflow_is_quarantined_without_aborting_valid_peers(value):
+    overflow = record(unit="MPa", value=value)
+    peer = record(unit="MPa", value=8, source_record_id="peer")
+    rows = {
+        row.source_record_id: row for row in normalize_records([overflow, peer], generate_pack())
+    }
+    excluded = rows["one"]
+    assert excluded.validity == "malformed"
+    assert excluded.value is None
+    assert excluded.original == overflow
+    assert "MPa multiplied by 10 to bar" in excluded.transformations
+    assert "malformed/nonfinite numeric payload" in excluded.transformations
+    assert rows["peer"].validity == "usable"
+    assert rows["peer"].value == 80
+    assert rows["peer"].original == peer
+
+
 def test_duplicates_and_conflicts_are_order_independent_not_last_write_wins():
     first, second = record(), record(value=200)
     assert len(normalize_records([first, first], generate_pack())) == 1

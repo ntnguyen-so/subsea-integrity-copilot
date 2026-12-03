@@ -1,8 +1,7 @@
 """Preserve Evaluation-compatible labels for an already accepted synthetic report."""
 
 # Select a stored task (DB access required) or successful playback-library entries.
-# This DOES require authenticated hosted Copilot when extraction is needed: it maps
-# accepted report text to quoted presentation labels, not a fresh incident diagnosis.
+# Historical prose extraction requires hosted Copilot; reviewed typed reports do not.
 # Saves runtime mapping receipts via prepare_report_mapping; existing outcomes are
 # reused unless an explicit failed retry is requested. No accepted answer is rewritten.
 import argparse
@@ -28,12 +27,21 @@ def main() -> None:
     telemetry = Telemetry(runtime_dir=settings.runtime_dir)
     try:
         if args.library:
-            rows = [(row.task, row.pack) for row in load_library(
-                settings.runtime_dir / "agent-playback.json",
-            ).recordings if row.task.state == "SUCCEEDED"]
+            rows = [
+                (row.task, row.pack)
+                for row in load_library(
+                    settings.runtime_dir / "agent-playback.json",
+                ).recordings
+                if row.task.state == "SUCCEEDED"
+            ]
         else:
-            with Store(settings.database_dsn, args.tenant, settings.site_id,
-                       settings.tools_dsn, qualification=args.tenant != "demo") as store:
+            with Store(
+                settings.database_dsn,
+                args.tenant,
+                settings.site_id,
+                settings.tools_dsn,
+                qualification=args.tenant != "demo",
+            ) as store:
                 task = store.get_task(args.task_id)
                 snapshot = store.get_window(task.snapshot_id)
                 rows = [(task, generate_pack(snapshot.site_id, version=snapshot.pack_version))]
@@ -41,8 +49,12 @@ def main() -> None:
         # not invent sensor faults from detector flags or a numerical location.
         for task, pack in rows:
             receipt = prepare_report_mapping(
-                settings.runtime_dir, task, pack,
-                CopilotCLIChatModel(runtime_dir=settings.runtime_dir, model_id="gpt-6.1-sol"),
+                settings.runtime_dir,
+                task,
+                pack,
+                None
+                if task.report_schema == "structured-map-v1"
+                else CopilotCLIChatModel(runtime_dir=settings.runtime_dir, model_id="gpt-6.1-sol"),
                 telemetry,
                 retry_failed=args.retry_failed,
             )

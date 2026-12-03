@@ -57,7 +57,10 @@ def _pressure_alert_keys(snapshot: WindowSnapshot) -> list[str]:
 
 
 def pressure_context_ready(
-    snapshot: WindowSnapshot, pack: SitePack, first_alert_seconds: int, context_seconds: int = 15,
+    snapshot: WindowSnapshot,
+    pack: SitePack,
+    first_alert_seconds: int,
+    context_seconds: int = 15,
 ) -> bool:
     return (
         snapshot.quality.status != "WARMING_UP"
@@ -181,7 +184,8 @@ class Monitor:
                     workflow=workflow,
                     pause_on_anomaly=pause_on_anomaly,
                     investigation_context_seconds=15
-                    if pause_on_anomaly and workflow == "agent_assisted" else 0,
+                    if pause_on_anomaly and workflow == "agent_assisted"
+                    else 0,
                     investigation_context_policy="early-pressure-context-v3",
                     epoch=dataset.epoch,
                 )
@@ -203,9 +207,13 @@ class Monitor:
             if step_seconds is not None:
                 if action != "step":
                     raise ValueError("Step seconds are only valid for a step control")
-                action_hash = content_hash({
-                    "action": action, "speed": speed, "step_seconds": step_seconds,
-                })
+                action_hash = content_hash(
+                    {
+                        "action": action,
+                        "speed": speed,
+                        "step_seconds": step_seconds,
+                    }
+                )
             if self.store.replay_control_applied(generation_id, idempotency_key, action_hash):
                 return session
             self._advance(session, source)
@@ -252,13 +260,16 @@ class Monitor:
                         session.duration_seconds + source.dataset.pack.lateness_seconds,
                         source.received_seconds[-1] if source.received_seconds else 0,
                     ),
-                    session.clock_seconds + (
-                        step_seconds if step_seconds is not None
+                    session.clock_seconds
+                    + (
+                        step_seconds
+                        if step_seconds is not None
                         else source.dataset.pack.hop_seconds
                     ),
                 )
                 changes["clock_seconds"] = min(
-                    target_clock, session.clock_seconds + source.dataset.pack.hop_seconds,
+                    target_clock,
+                    session.clock_seconds + source.dataset.pack.hop_seconds,
                 )
             if action in ("play", "step"):
                 changes["investigation_window_id"] = None
@@ -275,15 +286,19 @@ class Monitor:
                 source.pending_seconds = 0
             result = self._process(result, source)
             while (
-                target_clock is not None and result.clock_seconds < target_clock
+                target_clock is not None
+                and result.clock_seconds < target_clock
                 and not result.investigation_window_id
             ):
                 result = self.store.save_replay(
-                    result.model_copy(update={
-                        "clock_seconds": min(
-                            target_clock, result.clock_seconds + source.dataset.pack.hop_seconds,
-                        ),
-                    }),
+                    result.model_copy(
+                        update={
+                            "clock_seconds": min(
+                                target_clock,
+                                result.clock_seconds + source.dataset.pack.hop_seconds,
+                            ),
+                        }
+                    ),
                     expected_version=result.version,
                 )
                 source.version = result.version
@@ -473,8 +488,10 @@ class Monitor:
             pending = snapshot.end_seconds
         if not raised:
             pending = None
-        ready = bool(raised) and pending is not None and (
-            snapshot.end_seconds - pending >= current.investigation_context_seconds
+        ready = (
+            bool(raised)
+            and pending is not None
+            and (snapshot.end_seconds - pending >= current.investigation_context_seconds)
         )
         changes: dict[str, object] = {
             "pending_pressure_alert_seconds": None if ready else pending,
@@ -575,10 +592,7 @@ class Monitor:
                 episode.last_qualified_seconds = snapshot.end_seconds
                 episode.hypothesis = "insufficient_evidence"
                 episode.segment_ids = []
-            elif (
-                snapshot.end_seconds - episode.last_qualified_seconds
-                >= pack.quiet_seconds
-            ):
+            elif snapshot.end_seconds - episode.last_qualified_seconds >= pack.quiet_seconds:
                 episode.state = "QUIET"
             if material:
                 episode.material_revision += 1
@@ -665,7 +679,9 @@ class Monitor:
         with self._lock:
             pack = load_pack(self.store.site_id)
             for session in self.store.list_monitor_replays(
-                SOURCE_VERSION, pack.hop_seconds, pack.lateness_seconds,
+                SOURCE_VERSION,
+                pack.hop_seconds,
+                pack.lateness_seconds,
                 sorted(UNAVAILABLE_DISPATCH),
             ):
                 if session.investigation_window_id:
@@ -699,7 +715,8 @@ class Monitor:
                             current = self.store.get_replay(session.id)
                             if current.latest_window_id:
                                 self._episode(
-                                    current, self.store.get_window(current.latest_window_id),
+                                    current,
+                                    self.store.get_window(current.latest_window_id),
                                 )
 
     def start(self) -> None:

@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="420" viewBox="0 0 900 420" role="img" aria-labelledby="title description">
+  <title id="title">S7 seed 2026: P5-ST4-A pressure versus its fixed baseline band</title>
+  <desc id="description">Selected actual readings from seconds 89 through 109. Pressure is 78.456268, 78.499409, 78.345583, 78.142903, 78.023022, 77.488548, and 77.191850 bar at seconds 89, 90, 91, 92, 93, 100, and 109. The fixed lower threshold is 78.255222 bar, the center is 78.485899 bar, and the upper threshold is 78.716575 bar. The first anomalous reading is at second 92.</desc>
+  <rect width="900" height="420" rx="12" fill="#ffffff"/>
+  <g font-family="Arial, Helvetica, sans-serif" fill="#172b4d">
+    <text x="32" y="33" font-size="21" font-weight="700">One sensor: normal reference stays fixed as pressure falls</text>
+    <text x="32" y="57" font-size="14">P5-ST4-A | S7 | seed 2026 | selected actual samples, joined for readability</text>
+    <rect x="85" y="92.348" width="650" height="73.816" fill="#e1f3eb"/>
+    <g stroke="#dce3eb" stroke-width="1">
+      <path d="M85 95H735 M85 175H735 M85 255H735 M85 335H735"/>
+    </g>
+    <g font-size="12" text-anchor="end">
+      <text x="75" y="99">78.7</text>
+      <text x="75" y="179">78.2</text>
+      <text x="75" y="259">77.7</text>
+      <text x="75" y="339">77.2</text>
+    </g>
+    <text x="29" y="228" font-size="13" transform="rotate(-90 29 228)">Pressure (bar)</text>
+    <path d="M85 92.348H735 M85 166.164H735" fill="none" stroke="#a23b00" stroke-width="1.5" stroke-dasharray="7 5"/>
+    <path d="M85 129.256H735" fill="none" stroke="#137455" stroke-width="1.5" stroke-dasharray="3 4"/>
+    <g font-size="12">
+      <text x="745" y="96">Upper: 78.716575</text>
+      <text x="745" y="133">Center: 78.485899</text>
+      <text x="745" y="170">Lower: 78.255222</text>
+    </g>
+    <path d="M85 80V350H735" fill="none" stroke="#52647a" stroke-width="1.5"/>
+    <polyline points="85,133.997 117.5,127.095 150,151.707 182.5,184.136 215,203.316 442.5,288.832 735,336.304" fill="none" stroke="#285da8" stroke-width="2.5"/>
+    <g fill="#285da8" stroke="#ffffff" stroke-width="1.5">
+      <circle cx="85" cy="133.997" r="5"/>
+      <circle cx="117.5" cy="127.095" r="5"/>
+      <circle cx="150" cy="151.707" r="5"/>
+    </g>
+    <g fill="#b33324" stroke="#ffffff" stroke-width="1.5">
+      <circle cx="182.5" cy="184.136" r="6"/>
+      <circle cx="215" cy="203.316" r="6"/>
+      <circle cx="442.5" cy="288.832" r="6"/>
+      <circle cx="735" cy="336.304" r="6"/>
+    </g>
+    <path d="M191 185L260 190H330" fill="none" stroke="#b33324" stroke-width="1.3"/>
+    <text x="340" y="194" font-size="13" fill="#9d251b">+92 s: 78.142903 bar</text>
+    <text x="340" y="212" font-size="13" fill="#9d251b">score -7.43: first threshold crossing</text>
+    <g font-size="12" text-anchor="middle">
+      <text x="85" y="369">89</text>
+      <text x="182.5" y="369">92</text>
+      <text x="442.5" y="369">100</text>
+      <text x="735" y="369">109</text>
+      <text x="410" y="394" font-size="13">Replay time (seconds after epoch)</text>
+    </g>
+  </g>
+</svg>

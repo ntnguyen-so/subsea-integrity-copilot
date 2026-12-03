@@ -20,19 +20,25 @@ const { chromium, expect } = require("@playwright/test");
     page.on("pageerror", error => failures.push(error.message));
     await page.goto(new URL(`/?replay=${encodeURIComponent(replayId)}&view=live`, url).href);
     await page.locator("#investigation-technical > summary").click();
-    await Promise.all([
-      page.waitForResponse(response =>
-        response.url() === new URL(`/api/tasks/${taskId}`, url).href
-          && response.status() === 200),
-      page.locator(`#task-tree button[data-task="${taskId}"]`).click(),
-    ]);
+    await page.locator(`#task-tree button[data-task="${taskId}"]`).click();
+    await expect(page.locator("#task-detail")).toContainText(taskId);
     await expect(page.locator("#history-investigation")).toBeVisible({ timeout: 15000 });
     await expect(page.locator("#history-investigation")).toContainText("Executed evidence checks");
     const response = await context.request.get(`${url}/api/tasks/${taskId}`);
     const detail = await response.json();
+    async function harnessEvents(record) {
+      const children = await Promise.all(record.children.map(async child => {
+        const response = await context.request.get(`${url}/api/tasks/${child.id}`);
+        expect(response.ok()).toBeTruthy();
+        return response.json();
+      }));
+      return [record, ...children].flatMap(item => item.harness_events);
+    }
     expect(detail.task.state).toBe("SUCCEEDED");
     expect(detail.harness_events.some(event => event.type === "harness.started")).toBeTruthy();
-    expect(detail.harness_events.some(event => event.type === "validation.repair_requested")).toBeTruthy();
+    expect(detail.harness_events.map(event => event.type)).toContain("workflow.routed");
+    const events = await harnessEvents(detail);
+    expect(events.map(event => event.type)).toContain("validation.repair_requested");
     const denied = await context.request.post(`${url}/api/replays/${replayId}/questions`, {
       headers: { "X-CSRF-Token": session.csrf_token },
       data: {
@@ -46,9 +52,19 @@ const { chromium, expect } = require("@playwright/test");
       const current = await context.request.get(`${url}/api/tasks/${deniedTask.id}`);
       expect(current.ok()).toBeTruthy();
       const record = await current.json();
-      const types = record.harness_events.map(event => event.type);
-      return types.includes("validation.rejected") && types.includes("validation.repair_requested");
-    }, { timeout: 30000 }).toBe(true);
+      const events = await harnessEvents(record);
+      return {
+        state: record.task.state,
+        code: record.task.error_code,
+        denial: events.find(event => event.type === "tool.rejected")?.payload,
+        unauthorizedReceipt: record.receipts.some(receipt => receipt.name === "unauthorized.write"),
+      };
+    }, { timeout: 60000 }).toMatchObject({
+      state: "FAILED",
+      code: "tool_authority",
+      denial: { executed: false, result_accepted: false, repair_requested: false },
+      unauthorizedReceipt: false,
+    });
     await page.locator(`#task-tree button[data-task="${deniedTask.id}"]`).click();
     await expect(page.locator("#task-detail")).toContainText(deniedTask.id);
     await expect(page.locator("#tab-audit, #tab-agents, #event-feed")).toHaveCount(0);

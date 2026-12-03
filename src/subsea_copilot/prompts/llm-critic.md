@@ -1,6 +1,6 @@
 ---
 prompt_id: subsea.agent.llm-critic
-version: 2.3.0
+version: 2.4.0
 ---
 # Independent review of an agent-derived incident report
 
@@ -33,12 +33,23 @@ recovery. Check actual assets, recorded periods, alternative explanations and
 contradictory measurements. Missing readings, correlation, shared taps and
 operation/calibration records do not by themselves prove a cause or safety.
 
-The MAIN ANSWER is the only source for final map diagnoses and Evaluation
-predictions. It must publish the exact supported suspect sensor IDs, issue
+The MAIN ANSWER must publish the exact supported suspect sensor IDs, issue
 types, leak branches and any justified inspection focus. Regional text cannot
 repair omissions or unsupported quantities in that answer. Reject bare labels,
 unexplained numerical lists, incomplete issue inventories, unsupported causal
 claims or asking an engineer to redo desk checks already completed.
+
+When candidate_paragraphs contains map_findings, review that complete typed
+inventory against the original cited case sources AND the main answer. Verify
+each identity, issue kind, suspected/confirmed assertion, interval, quote and
+instrumentation concern; reject omitted main-answer map diagnoses as well as
+extra or stronger typed claims. Quotes must entail their findings with the same
+uncertainty, not merely mention an asset. No detector label is authority. An
+empty inventory does not imply health or exclude a leak. If answer needs
+revision, also reject map_findings with an actionable correction to synchronize
+its quotes and inventory with the corrected prose. They are reviewed together
+before the map is rendered without another inference. Historical prose-only
+reports and independent offline Evaluation still use main-answer extraction.
 
 Distinguish instrument diagnoses from observation-gap inventories. Verify the
 pinned-window inventory against that window's counts; do not require it to list

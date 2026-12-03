@@ -45,9 +45,13 @@ def main() -> None:
         if manifest["state"] not in {"SUCCEEDED", "ABSTAINED", "FAILED"}:
             raise ValueError(f"Cannot publish a nonterminal recording: {path.name}")
         with TestClient(create_recorded_console(settings, manifest["tenant_id"])) as client:
-            login = client.post("/api/login", json={
-                "username": "operator", "password": settings.operator_password,
-            })
+            login = client.post(
+                "/api/login",
+                json={
+                    "username": "operator",
+                    "password": settings.operator_password,
+                },
+            )
             login.raise_for_status()
             detail_response = client.get(
                 f"/api/replays/{manifest['generation_id']}/recordings/{manifest['root_id']}"
@@ -55,7 +59,8 @@ def main() -> None:
             detail_response.raise_for_status()
             detail = detail_response.json()["detail"]
             if (
-                manifest.get("completed") and manifest["state"] == "ABSTAINED"
+                manifest.get("completed")
+                and manifest["state"] == "ABSTAINED"
                 and detail["casefile"] is None
             ):
                 # Rebuild a qualified abstention's handoff from its original validated
@@ -66,13 +71,17 @@ def main() -> None:
             projection = client.get(f"/api/replays/{manifest['generation_id']}/projection")
             projection.raise_for_status()
             with Store(
-                settings.database_dsn, manifest["tenant_id"], settings.site_id,
-                settings.tools_dsn, qualification=True,
+                settings.database_dsn,
+                manifest["tenant_id"],
+                settings.site_id,
+                settings.tools_dsn,
+                qualification=True,
             ) as store:
                 snapshot = store.get_window(manifest["snapshot_id"])
                 task = store.get_task(manifest["root_id"])
                 children = [
-                    child for child in store.list_tasks(manifest["generation_id"])
+                    child
+                    for child in store.list_tasks(manifest["generation_id"])
                     if child.parent_id == task.id
                 ]
                 trace_metadata = store.latest_task_trace(task.id)
@@ -86,16 +95,26 @@ def main() -> None:
             ):
                 raise ValueError(f"Manifest does not match original scenario evidence: {path}")
             row = Recording(
-                scenario=manifest["scenario"], seed=manifest["seed"],
+                scenario=manifest["scenario"],
+                seed=manifest["seed"],
                 dataset_sha256=manifest["dataset_sha256"],
-                pack=SitePack.model_validate(projection.json()["pack"]), snapshot=snapshot,
-                task=task, children=children,
+                pack=SitePack.model_validate(projection.json()["pack"]),
+                snapshot=snapshot,
+                task=task,
+                children=children,
                 casefile=InvestigationCase.model_validate(detail["casefile"])
-                if detail["casefile"] else None,
+                if detail["casefile"]
+                else None,
                 execution_usage=detail.get("execution_usage"),
-                trace_metadata=RecordedTrace.model_validate({
-                    **trace_metadata, "task_id": task.id, "snapshot_id": snapshot.id,
-                }) if trace_metadata else None,
+                trace_metadata=RecordedTrace.model_validate(
+                    {
+                        **trace_metadata,
+                        "task_id": task.id,
+                        "snapshot_id": snapshot.id,
+                    }
+                )
+                if trace_metadata
+                else None,
             )
             if row.trace_metadata is None:
                 print(f"No original trace metadata recorded for {task.id}.")
@@ -103,26 +122,36 @@ def main() -> None:
     if args.refresh_traces:
         for task_id, row in recordings.items():
             with Store(
-                settings.database_dsn, row.task.tenant_id, row.task.site_id,
-                settings.tools_dsn, qualification=True,
+                settings.database_dsn,
+                row.task.tenant_id,
+                row.task.site_id,
+                settings.tools_dsn,
+                qualification=True,
             ) as store:
                 task = store.get_task(task_id)
                 snapshot = store.get_window(task.snapshot_id)
                 if (
                     task.snapshot_id != row.task.snapshot_id
                     or task.generation_id != row.task.generation_id
-                    or task.state != row.task.state or task.updated_at != row.task.updated_at
+                    or task.state != row.task.state
+                    or task.updated_at != row.task.updated_at
                     or snapshot.input_hash != row.snapshot.input_hash
                 ):
                     raise ValueError(f"Original recording identity changed: {task_id}")
                 trace_metadata = store.latest_task_trace(task_id)
             if trace_metadata is None:
                 raise ValueError(f"No original trace metadata recorded for {task_id}")
-            recordings[task_id] = row.model_copy(update={
-                "trace_metadata": RecordedTrace.model_validate({
-                    **trace_metadata, "task_id": task_id, "snapshot_id": row.snapshot.id,
-                }),
-            })
+            recordings[task_id] = row.model_copy(
+                update={
+                    "trace_metadata": RecordedTrace.model_validate(
+                        {
+                            **trace_metadata,
+                            "task_id": task_id,
+                            "snapshot_id": row.snapshot.id,
+                        }
+                    ),
+                }
+            )
     save_library(destination, RecordingLibrary(recordings=list(recordings.values())))
     print(
         f"Preserved {len(recordings)} terminal investigations for playback. No inference executed."
