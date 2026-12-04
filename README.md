@@ -1,15 +1,13 @@
 # Subsea Lens
 
-I built Subsea Lens to help an integrity engineer turn a subsea pressure alert
-into a traceable triage decision: prioritize a bounded inspection, investigate
-an instrument or operating change, or withhold a physical conclusion until the
-evidence improves. It brings measurements, operating records and source-linked
-agent reports into one investigation workflow.
+I built Subsea Lens to help an integrity engineer decide what to check after a
+subsea pressure alert: inspect part of the pipeline, investigate a sensor or
+operating change, or wait for more evidence. It keeps the measurements,
+operating records, agent findings and source links in one workspace.
 
-The public repository runs locally as a complete investigation workspace over
-versioned synthetic pressure scenarios and fictional operating records. It
-combines tenant-scoped evidence, authenticated access, bounded agent execution,
-source review, durable recovery and tracing.
+The public repository runs locally with synthetic pressure scenarios. It
+includes operator login, separated site data, controlled agent execution,
+source review, recovery and tracing.
 
 [Run it locally](docs/DEMO_DETAILS.md#install-and-start) ·
 [How it works](docs/AGENT_ARCHITECTURE.md) ·
@@ -60,15 +58,16 @@ Press **Ctrl+C** to stop the server, then run `docker compose stop db`.
 
 ## Evaluation
 
-The final public evaluation covers **66 pressure-alert checkpoints**:
+The final public evaluation covers **66 test alerts**:
 
-- **38 source-supported reports** gave the engineer a reviewable next step.
-- **28 reviewed abstentions** clearly identified cases that needed more evidence.
-- **792/792 operational checks passed** across evidence use, execution limits,
-  recovery, isolation and traceability.
+- In **38 cases**, the engineer received a source-supported inspection
+  recommendation.
+- In **28 cases**, the system clearly reported that more evidence was needed.
+- Every test passed the checks for evidence use, execution limits, recovery,
+  data isolation and traceability.
 
-Every checkpoint therefore ended with either a traceable recommendation or an
-explicit stop. The [agent evaluation](docs/AGENT_EVALUATION.md) and
+Every alert therefore ended with either a traceable next step or a clear stop.
+The [agent evaluation](docs/AGENT_EVALUATION.md) and
 [scoring method](docs/EVALUATION_DEEP_DIVE.md) retain the full technical record.
 
 ## Read more
