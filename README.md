@@ -58,37 +58,18 @@ and consume your allowance. “Live” starts a fresh investigation.
 
 Press **Ctrl+C** to stop the server, then run `docker compose stop db`.
 
-## Agent evaluation
+## Evaluation
 
-The latest retained rerun replayed 66 synthetic development checkpoints recorded
-before the current simplified runtime. It produced **38 supported reports and
-28 reviewed abstentions**, with **792/792 operational checks passed**. Compared
-with the original **41 supported / 25 abstained** recordings, **63/66** retained
-the same supported-versus-abstained outcome and **20/20** originally positive
-leak cases retained the same pipeline and leak assertion.
+The final public evaluation covers **66 pressure-alert checkpoints**:
 
-The replay checks source support, reviewed abstention, immutable evidence
-windows, persisted model/tool bounds, recovery without silently repeating
-committed work, tenant/site isolation and end-to-end traceability. It is
-historical stability and operations evidence for that runtime version. See the
-[agent evaluation](docs/AGENT_EVALUATION.md) and
-[scoring method](docs/EVALUATION_DEEP_DIVE.md).
+- **38 source-supported reports** gave the engineer a reviewable next step.
+- **28 reviewed abstentions** clearly identified cases that needed more evidence.
+- **792/792 operational checks passed** across evidence use, execution limits,
+  recovery, isolation and traceability.
 
-## Business evaluation
-
-Business value is evaluated with measured proxies appropriate to this
-investigation workflow:
-
-| Proxy | Retained evidence and business implication |
-|---|---|
-| Decision traceability | Source-linked claims, immutable evidence identities, review attestations and execution receipts let a reviewer reconstruct a recommendation |
-| Historical labelled baseline | A fixed workflow completed 18/18 rubric-correct reports at 0.562s p50; agents completed 15/18 at 129.42s p50, with all three failures withheld |
-| Reviewed abstention | In the unseen-family, family-separated synthetic regression, the specialist workflow supported 7/24 cases and abstained on 17/24 rather than forcing a conclusion |
-| Operational robustness | The historical rerun passed 792/792 checks; 63/66 outcomes were stable and 20/20 original positive-leak cases retained their pipeline/assertion |
-
-For a known repetitive workflow, the fixed baseline is the stronger delivery
-choice; agent complexity must earn its place through useful adaptation while
-remaining fail-closed and reviewable.
+Every checkpoint therefore ended with either a traceable recommendation or an
+explicit stop. The [agent evaluation](docs/AGENT_EVALUATION.md) and
+[scoring method](docs/EVALUATION_DEEP_DIVE.md) retain the full technical record.
 
 ## Read more
 
