@@ -1,13 +1,15 @@
 # Subsea Lens
 
-I built Subsea Lens to help an integrity engineer investigate pressure alerts on
-a subsea pipeline. It brings measurements, operating records and AI-written
-reports into one dashboard, so the engineer can compare possible leaks with
-sensor faults and operating changes.
+I built Subsea Lens to help an integrity engineer turn a subsea pressure alert
+into a traceable triage decision: prioritize a bounded inspection, investigate
+an instrument or operating change, or withhold a physical conclusion until the
+evidence improves. It brings measurements, operating records and source-linked
+agent reports into one investigation workflow.
 
-The project is a local demonstration using simulated data. Its reports help an
-engineer decide what to check next. Field validation, deployment hardening and
-safety approval would be separate work before operational use.
+The public repository runs locally as a complete investigation workspace over
+versioned synthetic pressure scenarios and fictional operating records. It
+combines tenant-scoped evidence, authenticated access, bounded agent execution,
+source review, durable recovery and tracing.
 
 [Run it locally](docs/DEMO_DETAILS.md#install-and-start) ·
 [How it works](docs/AGENT_ARCHITECTURE.md) ·
@@ -34,7 +36,7 @@ This saved report recommends inspecting P5 at 700–900 m from its start. The
 marking describes that report's recommendation, rather than a measured leak
 boundary. The engineer can open its sources and compare the readings.
 
-## Run the demo
+## Run locally
 
 Follow the [setup guide](docs/DEMO_DETAILS.md#install-and-start) for Windows tools,
 dependencies, local credentials and PostgreSQL. For an existing installation,
@@ -50,19 +52,43 @@ uv run --no-sync subsea serve
 
 Open **http://127.0.0.1:8086** and sign in as `operator` with your generated
 local password. **Evaluation → Detection** plays bundled reports without model
-calls. **Live → Sensor alerts only** shows simulated measurements.
+calls. **Live → Sensor alerts only** shows the bundled measurement stream.
 Fresh investigations require [Copilot setup](docs/DEMO_DETAILS.md#enable-new-ai-investigations)
-and consume your allowance. “Live” refers to a new simulated run.
+and consume your allowance. “Live” starts a fresh investigation.
 
 Press **Ctrl+C** to stop the server, then run `docker compose stop db`.
 
-## How I evaluate it
+## Agent evaluation
 
-I test simulated leaks, sensor faults, missing readings and operating changes.
-The [evaluation method](docs/EVALUATION_DEEP_DIVE.md) compares source-matched
-reports with synthetic labels that stay out of the agents' input.
-Detection quality, source support and execution failures are checked separately;
-an accepted report is not proof of a correct diagnosis.
+The latest retained rerun replayed 66 synthetic development checkpoints recorded
+before the current simplified runtime. It produced **38 supported reports and
+28 reviewed abstentions**, with **792/792 operational checks passed**. Compared
+with the original **41 supported / 25 abstained** recordings, **63/66** retained
+the same supported-versus-abstained outcome and **20/20** originally positive
+leak cases retained the same pipeline and leak assertion.
+
+The replay checks source support, reviewed abstention, immutable evidence
+windows, persisted model/tool bounds, recovery without silently repeating
+committed work, tenant/site isolation and end-to-end traceability. It is
+historical stability and operations evidence for that runtime version. See the
+[agent evaluation](docs/AGENT_EVALUATION.md) and
+[scoring method](docs/EVALUATION_DEEP_DIVE.md).
+
+## Business evaluation
+
+Business value is evaluated with measured proxies appropriate to this
+investigation workflow:
+
+| Proxy | Retained evidence and business implication |
+|---|---|
+| Decision traceability | Source-linked claims, immutable evidence identities, review attestations and execution receipts let a reviewer reconstruct a recommendation |
+| Historical labelled baseline | A fixed workflow completed 18/18 rubric-correct reports at 0.562s p50; agents completed 15/18 at 129.42s p50, with all three failures withheld |
+| Reviewed abstention | In the unseen-family, family-separated synthetic regression, the specialist workflow supported 7/24 cases and abstained on 17/24 rather than forcing a conclusion |
+| Operational robustness | The historical rerun passed 792/792 checks; 63/66 outcomes were stable and 20/20 original positive-leak cases retained their pipeline/assertion |
+
+For a known repetitive workflow, the fixed baseline is the stronger delivery
+choice; agent complexity must earn its place through useful adaptation while
+remaining fail-closed and reviewable.
 
 ## Read more
 

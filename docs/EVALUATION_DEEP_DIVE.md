@@ -1,12 +1,44 @@
-# How detection results are scored
+# How agent decisions and detection results are scored
 
-I built the evaluation runner to keep the simulated answer separate from the
-evidence agents read. It saves the report, extracts its actual claims and uses
-ordinary code to compare those claims with hidden truth.
+I built the evaluation runner around synthetic pressure recordings and
+fictional operating records to test the operational decision: whether the
+report supports a bounded inspection priority, redirects attention to an
+instrument or operating change, or abstains when evidence is insufficient. The
+runner keeps authored scenario labels separate from the evidence agents read,
+saves the report, extracts its actual claims and uses ordinary code for
+comparison.
 
 [Setup and commands](DEMO_DETAILS.md#reproduce-evaluation) ·
-[Qualification history](RESULTS.md) ·
+[Evaluation history](RESULTS.md) ·
 [HTML](EVALUATION_DEEP_DIVE.html) · [PDF](EVALUATION_DEEP_DIVE.pdf)
+
+## Evaluation frame
+
+Detection scores are one part of the assessment. The
+[agent evaluation](AGENT_EVALUATION.md) separately checks source support,
+reviewed abstention, immutable evidence windows, bounded execution, recovery,
+tenant/site isolation and traceability.
+
+The latest 66-checkpoint rerun uses synthetic development recordings from before
+the current simplified runtime. It produced **38 supported / 28 abstained** with
+**792/792** operational checks passed; **63/66** outcomes matched the original
+**41/25**, and **20/20** original positive-leak cases retained their pipeline
+and assertion. Treat this as historical stability evidence, not current runtime
+qualification.
+
+Business evaluation uses retained measurements only as proxies:
+
+| Proxy | Historical measurement |
+|---|---|
+| Decision traceability | Claims, quotations, source identities, receipts and reviews remain linked |
+| Labelled baseline comparison | Fixed workflow: 18/18 rubric-correct reports at 0.562s p50; agents: 15/18 at 129.42s p50, with all three failures withheld |
+| Reviewed abstention | Unseen-family, family-separated specialist regression: 7/24 supported and 17/24 abstained instead of forcing a conclusion |
+| Operational robustness | Historical rerun: 792/792 checks passed, with recovery, isolation, bounds and trace completeness inspected separately |
+
+For the known repetitive workflow, the fixed baseline is the stronger delivery
+choice. The agent case is adaptability with fail-closed reviewability, not an
+assumed business win. These measurements do not establish field accuracy,
+adoption, time savings, ROI or safety certification.
 
 ## Follow one case
 

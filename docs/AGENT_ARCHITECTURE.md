@@ -8,6 +8,34 @@ the measurement calculations, source scope, resource limits and publication.
 [Setup](DEMO_DETAILS.md) · [S7 example](S7_AGENT_INVESTIGATION_DEEP_DIVE.md) ·
 [HTML](AGENT_ARCHITECTURE.html) · [PDF](AGENT_ARCHITECTURE.pdf)
 
+## Operational decision
+
+The workflow turns a pressure alert into one of three reviewable outcomes:
+a bounded inspection priority, an instrument or operating-change investigation,
+or a reviewed abstention when the available evidence does not support a physical
+conclusion. The engineer owns the physical next step; the application preserves
+the evidence window, agent work and review behind the recommendation.
+
+## Evaluation contract
+
+The architecture makes the agent evaluation properties explicit:
+
+| Property | Runtime mechanism |
+|---|---|
+| Source support | Read-only scoped tools, original-source receipts and grounding review before publication |
+| Abstention | Unresolved evidence is published as a reviewed abstention rather than an unsupported diagnosis |
+| Immutable evidence windows | Snapshot identity binds observations, baseline, geometry, policy and source-time availability |
+| Bounded execution | Persisted root and role budgets cover model calls, tools, revisions and restarts |
+| Recovery | Durable checkpoints, leases and idempotent receipts resume work without silently repeating committed actions |
+| Isolation | Tenant, site, role and snapshot checks apply at the gateway and database layers |
+| Traceability | Tasks, handoffs, tool receipts, review attestations and map findings retain the decision path |
+
+The [agent evaluation](AGENT_EVALUATION.md) reports the retained operational
+checks; the [scoring guide](EVALUATION_DEEP_DIVE.md) explains hidden-label
+scoring. Its 66-checkpoint rerun uses synthetic development recordings from an
+earlier runtime, so it is historical stability evidence rather than
+qualification of the simplified runtime described here.
+
 ## Start with the measurements
 
 ```text
@@ -154,18 +182,20 @@ a fresh investigation creates a separate execution.
 Strategy and retrieval experiments live under `subsea lab` and load only when
 requested. Serial specialists and lexical search remain the defaults.
 
-## Before operational use
+<a id="before-operational-use"></a>
 
-This is a local demonstration on simulated pressure patterns and fictional
-records. Production-oriented controls already include row-level tenant/site
-isolation, separate database roles, Argon2 operator login, signed sessions,
-CSRF checks, bounded execution and durable recovery.
+## Operational deployment
 
-Operational deployment would still require representative field data and expert
-evaluation, calibrated detection and timing policies, security and deployment
-review, backup/restore and load/failure exercises, and an agreed human operating
-procedure. Existing synthetic scores establish neither field reliability nor
-safety certification. Engineers retain physical decisions.
+The current local runtime includes row-level tenant/site isolation,
+separate database roles, Argon2 operator login, signed sessions, CSRF checks,
+bounded execution, durable recovery and source-grounding review.
+
+Operational deployment still requires representative field data and expert
+evaluation, calibrated detection/timing policies, deployment and security
+review, backup/restore validation, load/failure exercises and an agreed human
+operating procedure. These remain operator-owned decisions. Engineers retain
+physical authority while the application preserves evidence, workflow state
+and review outcomes.
 
 Hosted prompts and selected sources leave the local machine for the configured
 Copilot service. See [data and credentials](DEMO_DETAILS.md#data-and-credentials)

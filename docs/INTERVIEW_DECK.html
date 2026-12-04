@@ -184,21 +184,20 @@
 
   <section class="slide" id="evaluation-results" data-title="Understand the evidence">
     <p class="eyebrow">7 / Recorded evaluations</p>
-    <h1 tabindex="-1">Keep the cohort with the score.</h1>
-    <p>The original held-out detection cohort used three synthetic recordings at
-      three checkpoints each: nine snapshots, including three quiet controls
-      and six investigation snapshots.</p>
-    <p>Its recorded leak and instrument issue precision/recall reached 100%.
-      Instrument counts include 72 checkpoint-level instances, not 72 independent physical faults.
-      Four snapshots contain a leak target.</p>
-    <p>Later fixed/single/specialist experiments completed 108 arms across 36
-      matched synthetic cases. Runtime acceptance includes reviewed abstentions;
-      diagnostic quality needs a separate assessment.</p>
-    <p>Original reports render exactly at 66/66 historical checkpoints.
-      Fresh specialist support states agree at 63/66, with retained interval and
-      instrument-label differences.</p>
+    <h1 tabindex="-1">Compare the agent with a credible baseline.</h1>
+    <p>In the historical labelled cohort, the fixed workflow delivered 18/18
+      rubric-correct reports at 0.562s p50. Agents delivered 15/18 at 129.42s
+      p50; all three failed attempts withheld their reports.</p>
+    <p>In the unseen-family, family-separated synthetic regression, the
+      specialist workflow supported 7/24 cases and returned 17/24 reviewed
+      abstentions. This is fail-closed behavior, not independent accuracy.</p>
+    <p>A later rerun replayed 66 synthetic development checkpoints from before
+      the simplified runtime: 38 supported / 28 abstained and 792/792 operational
+      checks passed. Against the original 41/25 recordings, 63/66 retained the
+      same outcome and 20/20 original positive-leak cases retained their
+      pipeline and assertion.</p>
     <p class="source"><a href="EVALUATION_DEEP_DIVE.html">Method</a> ·
-      <a href="RESULTS.md">Original qualification ledger</a> ·
+      <a href="RESULTS.md">Historical evidence ledger</a> ·
       <a href="AGENT_SHOWCASE_RESULTS.md">Later experiments</a></p>
   </section>
 

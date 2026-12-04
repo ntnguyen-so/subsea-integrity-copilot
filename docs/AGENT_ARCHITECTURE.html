@@ -51,6 +51,57 @@ chooses evidence to read and writes the explanation. Application code controls
 the measurement calculations, source scope, resource limits and publication.</p>
 <p><a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/DEMO_DETAILS.md">Setup</a> · <a href="S7_AGENT_INVESTIGATION_DEEP_DIVE.html">S7 example</a> ·
 <a href="AGENT_ARCHITECTURE.html">HTML</a> · <a href="AGENT_ARCHITECTURE.pdf">PDF</a></p>
+<h2 id="operational-decision">Operational decision</h2>
+<p>The workflow turns a pressure alert into one of three reviewable outcomes:
+a bounded inspection priority, an instrument or operating-change investigation,
+or a reviewed abstention when the available evidence does not support a physical
+conclusion. The engineer owns the physical next step; the application preserves
+the evidence window, agent work and review behind the recommendation.</p>
+<h2 id="evaluation-contract">Evaluation contract</h2>
+<p>The architecture makes the agent evaluation properties explicit:</p>
+<table>
+<thead>
+<tr>
+<th>Property</th>
+<th>Runtime mechanism</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source support</td>
+<td>Read-only scoped tools, original-source receipts and grounding review before publication</td>
+</tr>
+<tr>
+<td>Abstention</td>
+<td>Unresolved evidence is published as a reviewed abstention rather than an unsupported diagnosis</td>
+</tr>
+<tr>
+<td>Immutable evidence windows</td>
+<td>Snapshot identity binds observations, baseline, geometry, policy and source-time availability</td>
+</tr>
+<tr>
+<td>Bounded execution</td>
+<td>Persisted root and role budgets cover model calls, tools, revisions and restarts</td>
+</tr>
+<tr>
+<td>Recovery</td>
+<td>Durable checkpoints, leases and idempotent receipts resume work without silently repeating committed actions</td>
+</tr>
+<tr>
+<td>Isolation</td>
+<td>Tenant, site, role and snapshot checks apply at the gateway and database layers</td>
+</tr>
+<tr>
+<td>Traceability</td>
+<td>Tasks, handoffs, tool receipts, review attestations and map findings retain the decision path</td>
+</tr>
+</tbody>
+</table>
+<p>The <a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/AGENT_EVALUATION.md">agent evaluation</a> reports the retained operational
+checks; the <a href="EVALUATION_DEEP_DIVE.html">scoring guide</a> explains hidden-label
+scoring. Its 66-checkpoint rerun uses synthetic development recordings from an
+earlier runtime, so it is historical stability evidence rather than
+qualification of the simplified runtime described here.</p>
 <h2 id="start-with-the-measurements">Start with the measurements</h2>
 <pre><code class="language-text">Raw readings + separate normal reference
   → normalize units, timestamps and validity
@@ -205,16 +256,17 @@ a fresh investigation creates a separate execution.</p>
 <h2 id="keep-experiments-separate">Keep experiments separate</h2>
 <p>Strategy and retrieval experiments live under <code>subsea lab</code> and load only when
 requested. Serial specialists and lexical search remain the defaults.</p>
-<h2 id="before-operational-use">Before operational use</h2>
-<p>This is a local demonstration on simulated pressure patterns and fictional
-records. Production-oriented controls already include row-level tenant/site
-isolation, separate database roles, Argon2 operator login, signed sessions,
-CSRF checks, bounded execution and durable recovery.</p>
-<p>Operational deployment would still require representative field data and expert
-evaluation, calibrated detection and timing policies, security and deployment
-review, backup/restore and load/failure exercises, and an agreed human operating
-procedure. Existing synthetic scores establish neither field reliability nor
-safety certification. Engineers retain physical decisions.</p>
+<p><a id="before-operational-use"></a></p>
+<h2 id="operational-deployment">Operational deployment</h2>
+<p>The current local runtime includes row-level tenant/site isolation,
+separate database roles, Argon2 operator login, signed sessions, CSRF checks,
+bounded execution, durable recovery and source-grounding review.</p>
+<p>Operational deployment still requires representative field data and expert
+evaluation, calibrated detection/timing policies, deployment and security
+review, backup/restore validation, load/failure exercises and an agreed human
+operating procedure. These remain operator-owned decisions. Engineers retain
+physical authority while the application preserves evidence, workflow state
+and review outcomes.</p>
 <p>Hosted prompts and selected sources leave the local machine for the configured
 Copilot service. See <a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/DEMO_DETAILS.md#data-and-credentials">data and credentials</a>
 before enabling inference or content tracing.</p>

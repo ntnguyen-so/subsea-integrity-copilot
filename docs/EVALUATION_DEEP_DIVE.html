@@ -1,6 +1,6 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>How detection results are scored</title><style>
+<title>How agent decisions and detection results are scored</title><style>
   @page { size: A4; margin: 18mm 16mm; }
   * { box-sizing: border-box; }
   body { margin: 0; color: #172b4d; background: white; overflow-wrap: anywhere;
@@ -44,13 +44,59 @@
 </style></head><body><main>
 <nav class="edition-nav">Subsea Lens · <a href="EVALUATION_DEEP_DIVE.pdf">PDF</a>
  · <a href="https://github.com/ntnguyen-so/subsea-integrity-copilot">Project</a></nav>
-<h1 id="how-detection-results-are-scored">How detection results are scored</h1>
-<p>I built the evaluation runner to keep the simulated answer separate from the
-evidence agents read. It saves the report, extracts its actual claims and uses
-ordinary code to compare those claims with hidden truth.</p>
+<h1 id="how-agent-decisions-and-detection-results-are-scored">How agent decisions and detection results are scored</h1>
+<p>I built the evaluation runner around synthetic pressure recordings and
+fictional operating records to test the operational decision: whether the
+report supports a bounded inspection priority, redirects attention to an
+instrument or operating change, or abstains when evidence is insufficient. The
+runner keeps authored scenario labels separate from the evidence agents read,
+saves the report, extracts its actual claims and uses ordinary code for
+comparison.</p>
 <p><a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/DEMO_DETAILS.md#reproduce-evaluation">Setup and commands</a> ·
-<a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/RESULTS.md">Qualification history</a> ·
+<a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/RESULTS.md">Evaluation history</a> ·
 <a href="EVALUATION_DEEP_DIVE.html">HTML</a> · <a href="EVALUATION_DEEP_DIVE.pdf">PDF</a></p>
+<h2 id="evaluation-frame">Evaluation frame</h2>
+<p>Detection scores are one part of the assessment. The
+<a href="https://github.com/ntnguyen-so/subsea-integrity-copilot/blob/main/docs/AGENT_EVALUATION.md">agent evaluation</a> separately checks source support,
+reviewed abstention, immutable evidence windows, bounded execution, recovery,
+tenant/site isolation and traceability.</p>
+<p>The latest 66-checkpoint rerun uses synthetic development recordings from before
+the current simplified runtime. It produced <strong>38 supported / 28 abstained</strong> with
+<strong>792/792</strong> operational checks passed; <strong>63/66</strong> outcomes matched the original
+<strong>41/25</strong>, and <strong>20/20</strong> original positive-leak cases retained their pipeline
+and assertion. Treat this as historical stability evidence, not current runtime
+qualification.</p>
+<p>Business evaluation uses retained measurements only as proxies:</p>
+<table>
+<thead>
+<tr>
+<th>Proxy</th>
+<th>Historical measurement</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Decision traceability</td>
+<td>Claims, quotations, source identities, receipts and reviews remain linked</td>
+</tr>
+<tr>
+<td>Labelled baseline comparison</td>
+<td>Fixed workflow: 18/18 rubric-correct reports at 0.562s p50; agents: 15/18 at 129.42s p50, with all three failures withheld</td>
+</tr>
+<tr>
+<td>Reviewed abstention</td>
+<td>Unseen-family, family-separated specialist regression: 7/24 supported and 17/24 abstained instead of forcing a conclusion</td>
+</tr>
+<tr>
+<td>Operational robustness</td>
+<td>Historical rerun: 792/792 checks passed, with recovery, isolation, bounds and trace completeness inspected separately</td>
+</tr>
+</tbody>
+</table>
+<p>For the known repetitive workflow, the fixed baseline is the stronger delivery
+choice. The agent case is adaptability with fail-closed reviewability, not an
+assumed business win. These measurements do not establish field accuracy,
+adoption, time savings, ROI or safety certification.</p>
 <h2 id="follow-one-case">Follow one case</h2>
 <p>The retained example is <code>N1@150</code>: recording N1 checked at second 150, window
 <code>[90,150)</code>. Its simulated P5 source is at 800 m and eight P7 instruments have

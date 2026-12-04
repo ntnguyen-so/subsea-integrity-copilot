@@ -1,13 +1,11 @@
 # Subsea Lens: project brief
 
-I built Subsea Lens to help an integrity engineer investigate subsea pressure
-alerts. The dashboard connects measurements, operating records and source-linked
-reports so the engineer can distinguish a possible leak from sensor faults and
-operating changes, then review a proposed inspection priority.
+Subsea Lens helps an integrity engineer turn a pressure alert into a traceable
+decision: inspect a bounded interval, investigate instrumentation or operations,
+or abstain. It connects measurements, records and source-linked reports.
 
-I designed the runtime around immutable measurement windows, read-only tools,
-source review and durable task recovery. The demo uses synthetic data; the
-engineer chooses the physical next steps.
+The runtime pins generated measurements and fictional records behind read-only
+tools, source review and durable recovery. The engineer owns the physical step.
 
 ![Pressure alerts and missing readings on the synthetic S7 network](assets/brief-sensor-alerts.png)
 
@@ -24,10 +22,24 @@ its original sources.
 Figure 2. This saved report prioritizes P5 at 700–900 m from its start. The
 engineer can open the quoted evidence and compare alternative explanations.
 
-I test simulated leaks, sensor faults, missing readings and operating changes.
-The [evaluation method](EVALUATION_DEEP_DIVE.md) explains report matching and
-scoring. Field validation would be separate work before operational use.
+## Agent evaluation
 
-[Run the demo](../README.md#run-the-demo) ·
+A historical 66-checkpoint rerun predates the simplified runtime: **38 supported
+/ 28 abstained**, **792/792** checks passed, **63/66** outcomes matched the
+original **41/25**, and **20/20** positive-leak cases retained their pipeline
+and assertion. It covers source support, immutable evidence, bounds, recovery,
+isolation, traceability and reviewed abstention for that runtime version.
+
+## Business evaluation
+
+Historical labelled baseline: fixed **18/18** at **0.562s p50** versus agents
+**15/18** at **129.42s p50**; all failures withheld a report. Unseen-family
+regression: **7/24 supported**, **17/24 reviewed abstentions**. The signal is a
+reviewable, fail-closed investigation path grounded in retained evidence.
+
+The [agent evaluation](AGENT_EVALUATION.md) and
+[scoring method](EVALUATION_DEEP_DIVE.md) retain the evidence and definitions.
+
+[Run locally](../README.md#run-locally) ·
 [Architecture](AGENT_ARCHITECTURE.md) ·
 [Setup and playback](DEMO_DETAILS.md)

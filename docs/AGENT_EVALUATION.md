@@ -1,4 +1,51 @@
-# Agent operations evaluation
+# Agent and business evaluation
+
+Subsea Lens is evaluated as an investigation workflow: can it turn a pressure
+alert into a source-supported inspection priority, an instrument or
+operating-change follow-up, or a reviewed abstention while preserving the full
+decision path?
+
+## Historical 66-checkpoint rerun
+
+The latest rerun uses previously inspected synthetic development recordings
+created before the current simplified runtime. It evaluates:
+
+| Property | What is checked |
+|---|---|
+| Source support | Published claims and map findings resolve to permitted original evidence and pass grounding review |
+| Abstention | Insufficient or conflicting evidence produces a reviewed abstention instead of an unsupported physical conclusion |
+| Immutable evidence windows | Each attempt stays bound to its measurement snapshot, source clock, geometry, policy and corpus |
+| Bounded execution | Model calls, tools, child work and revisions consume persisted root and role allowances |
+| Recovery | Checkpoints, leases and idempotent receipts resume interrupted work without silently repeating committed actions |
+| Isolation | Tenant, site, role, snapshot and source-time authority are enforced and audited |
+| Traceability | Tasks, handoffs, receipts, reviews, revisions and final findings retain the decision path |
+
+The rerun produced **38 supported reports and 28 reviewed abstentions** across
+**66 checkpoints**, with **792/792 operational checks passed**. Against the
+original **41 supported / 25 abstained** recordings, **63/66** retained the same
+supported-versus-abstained outcome. All **20/20** originally positive leak cases
+retained the same pipeline and leak assertion.
+
+This is version-scoped stability and operations evidence. It does not qualify
+the current simplified runtime or establish field performance.
+
+## Business evaluation
+
+The business evaluation uses only measured proxies:
+
+| Proxy | Measurement and implication |
+|---|---|
+| Decision traceability | Whether a reviewer can follow a final outcome through cited evidence, receipts, handoffs and review attestations |
+| Historical labelled baseline | The fixed workflow delivered 18/18 rubric-correct reports at 0.562s p50; agents delivered 15/18 at 129.42s p50, so the fixed path is stronger for the known repetitive workflow |
+| Reviewed abstention | In the unseen-family, family-separated synthetic regression, the specialist workflow supported 7/24 cases and abstained on 17/24, showing fail-closed handling rather than independent answer accuracy |
+| Operational robustness | The historical rerun passed 792/792 checks; 63/66 support states and 20/20 original positive-leak pipeline/assertions were retained |
+
+These proxies support workflow assessment without inventing field accuracy,
+adoption, time savings, ROI or safety certification. Agent complexity must earn
+its cost through useful adaptation beyond the fixed baseline while preserving
+reviewability.
+
+## Historical matched workflow benchmark
 
 I compared the original hosted specialist workflow with a quality-aware fixed
 workflow on matched synthetic evidence. This historical benchmark retains its
