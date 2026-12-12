@@ -19,8 +19,12 @@ const { chromium, expect } = require("@playwright/test");
     const failures = [];
     page.on("pageerror", error => failures.push(error.message));
     await page.goto(new URL(`/?replay=${encodeURIComponent(replayId)}&view=live`, url).href);
-    await page.locator("#investigation-technical > summary").click();
-    await page.locator(`#task-tree button[data-task="${taskId}"]`).click();
+    const taskButton = page.locator(`#task-tree button[data-task="${taskId}"]`);
+    await taskButton.waitFor({ state: "attached", timeout: 15000 });
+    if (!(await page.locator("#investigation-technical").evaluate(el => el.open))) {
+      await page.locator("#investigation-technical > summary").click();
+    }
+    await taskButton.click();
     await expect(page.locator("#task-detail")).toContainText(taskId);
     await expect(page.locator("#history-investigation")).toBeVisible({ timeout: 15000 });
     await expect(page.locator("#history-investigation")).toContainText("Executed evidence checks");
@@ -65,7 +69,12 @@ const { chromium, expect } = require("@playwright/test");
       denial: { executed: false, result_accepted: false, repair_requested: false },
       unauthorizedReceipt: false,
     });
-    await page.locator(`#task-tree button[data-task="${deniedTask.id}"]`).click();
+    const deniedButton = page.locator(`#task-tree button[data-task="${deniedTask.id}"]`);
+    await deniedButton.waitFor({ state: "attached", timeout: 15000 });
+    if (!(await page.locator("#investigation-technical").evaluate(el => el.open))) {
+      await page.locator("#investigation-technical > summary").click();
+    }
+    await deniedButton.click();
     await expect(page.locator("#task-detail")).toContainText(deniedTask.id);
     await expect(page.locator("#tab-audit, #tab-agents, #event-feed")).toHaveCount(0);
     expect(failures).toEqual([]);
