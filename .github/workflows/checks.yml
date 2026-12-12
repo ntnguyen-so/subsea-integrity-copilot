@@ -88,6 +88,17 @@ jobs:
       - name: Install Python dependencies
         run: uv sync --locked
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install frontend and browser test dependencies
+        run: |
+          npm ci
+          npm run build
+          npx playwright install --with-deps chromium
+
       - name: Prepare runtime directory
         run: mkdir -p "$SUBSEA_RUNTIME_DIR"
 

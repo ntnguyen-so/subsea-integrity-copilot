@@ -37,7 +37,7 @@ def main() -> None:
     destination = settings.runtime_dir / "agent-playback.json"
     # Merge, do not erase other published checkpoints when exporting a subset.
     recordings = {row.task.id: row for row in load_library(destination).recordings}
-    manifests = sorted(args.runs.glob(r"*\manifest.json")) if args.runs else []
+    manifests = sorted(args.runs.glob("*/manifest.json")) if args.runs else []
     if args.runs is not None and not manifests:
         parser.error("No preserved scenario checkpoint manifests found")
     for path in manifests:
