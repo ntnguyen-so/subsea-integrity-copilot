@@ -16,7 +16,7 @@ export default defineConfig({
   reporter: "list",
   use: {
     baseURL: "http://127.0.0.1:8086",
-    channel: "chrome",
+    ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}),
     headless: true,
     viewport: { width: 1600, height: 1100 },
     trace: "off",

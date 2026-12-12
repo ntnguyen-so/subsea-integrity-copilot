@@ -9,7 +9,7 @@ services:
     environment:
       POSTGRES_USER: subsea_admin
       POSTGRES_DB: subsea
-      POSTGRES_PASSWORD: ${SUBSEA_DB_ADMIN_PASSWORD:?Dot-source tools/load-environment.ps1 first}
+      POSTGRES_PASSWORD: ${SUBSEA_DB_ADMIN_PASSWORD:?Set SUBSEA_DB_ADMIN_PASSWORD (see .env.example)}
     ports:
       - "127.0.0.1:${SUBSEA_DB_PORT:-15433}:5432"
     volumes:

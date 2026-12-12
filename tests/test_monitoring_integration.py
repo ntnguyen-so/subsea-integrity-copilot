@@ -86,7 +86,7 @@ def test_api_dispatches_fresh_root_with_its_own_postgres_execution_context(setti
             time.sleep(0.05)
         assert task.state == "SUCCEEDED", task.error_code
         health = client.get("/api/health").json()
-        assert health["investigation_worker_limit"] is None
+        assert health["investigation_worker_limit"] == settings.max_investigation_workers
         assert health["agent"] == "running"
 
 

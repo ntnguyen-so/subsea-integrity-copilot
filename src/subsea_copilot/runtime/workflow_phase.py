@@ -37,7 +37,7 @@ from subsea_copilot.grounding import (
 )
 from subsea_copilot.investigation import history_reference_ids
 from subsea_copilot.prompts import PromptTemplate, load_prompt
-from subsea_copilot.public_activity import ROLE_NAMES, tool_selection
+from subsea_copilot.public_activity import ROLE_NAMES
 from subsea_copilot.runtime.agent import (
     model_tool_result,
     repair_model_messages,
@@ -49,7 +49,7 @@ from subsea_copilot.runtime.context import model_context
 from subsea_copilot.runtime.diagnostics import transport_diagnostic, validation_diagnostic
 from subsea_copilot.runtime.gateway import ToolGateway
 from subsea_copilot.runtime.provenance import BOUND_ENVELOPE, RUNTIME_ENVELOPE, harness_provenance
-from subsea_copilot.runtime.registry import role_policy
+from subsea_copilot.runtime.workflow_telemetry import record_model_response_span
 from subsea_copilot.validation import ValidationError, parse_json, read_evidence_reference
 
 if TYPE_CHECKING:
@@ -368,194 +368,6 @@ def _build_validators(
     return validate, rejection
 
 
-def _record_model_response_span(
-    span: Any,
-    service: AgentService,
-    task: AgentTask,
-    phase: str,
-    call_id: str,
-    response: AIMessage,
-    gateway: ToolGateway,
-    receipts: list[dict[str, Any]],
-    missing_reads: list[str],
-    call_policy: dict[str, Any],
-    invocation_messages: list[AnyMessage],
-    metadata: dict[str, Any],
-    remaining_turns: int,
-    critic: bool,
-    reflection: bool,
-) -> None:
-    requested_tools = list(
-        dict.fromkeys(
-            call["name"]
-            if call["name"] in role_policy(task.role, task.decision_policy, task.strategy).tools
-            else "unauthorized tool"
-            for call in response.tool_calls
-        )
-    )
-    repair_feedback = [
-        json.loads(message.content)["repair"]
-        for message in invocation_messages
-        if isinstance(message, HumanMessage)
-        and message.additional_kwargs.get("validation_repair") is True
-        and isinstance(message.content, str)
-    ]
-    action = (
-        "Request tools: " + ", ".join(requested_tools)
-        if requested_tools
-        else "Repair answer"
-        if repair_feedback
-        else "Submit " + phase
-    )
-    span.update_name(f"Turn {task.model_calls}: {ROLE_NAMES[task.role]} / {action}")
-    span.set_attribute("model.repair_attempt", len(repair_feedback))
-    span.set_attribute("model.tool_count", len(response.tool_calls))
-    trace_context: dict[str, Any] = getattr(
-        service.telemetry,
-        "trace_metadata",
-        lambda: {},
-    )()
-    response.additional_kwargs["subsea.trace"] = {
-        "model_call_id": call_id,
-        "model_span_id": trace_context.get("span_id"),
-        "model_turn_index": task.model_calls,
-    }
-    decisions: dict[str, Any] = response.additional_kwargs.get("decision_summaries", {})
-    decisions = decisions if isinstance(decisions, dict) else {}
-    parameters = response.additional_kwargs.get("parameter_summaries", {})
-    parameters = parameters if isinstance(parameters, dict) else {}
-    references = response.additional_kwargs.get("decision_source_references", {})
-    references = references if isinstance(references, dict) else {}
-    selections = [
-        {
-            "call_id": tool_call["id"],
-            "tool": tool_call["name"],
-            **tool_selection(
-                task.role,
-                {
-                    **tool_call,
-                    **response.additional_kwargs["subsea.trace"],
-                    "decision_summary": decisions.get(tool_call["id"] or ""),
-                    "parameter_summary": parameters.get(tool_call["id"] or ""),
-                    "source_references": references.get(tool_call["id"] or "", []),
-                },
-            ),
-        }
-        for tool_call in response.tool_calls
-    ]
-    span.set_attribute(
-        "model.selection.provenance",
-        "model_public"
-        if selections and all(item["decision_provenance"] == "model_public" for item in selections)
-        else "observed_model_tool_request"
-        if selections
-        else "observed_response_and_application_routing",
-    )
-    span.set_attribute(
-        "model.selection.summary",
-        "\n".join(
-            f"{item['tool']}: "
-            + (item["decision_summary"] or "No public selection explanation was recorded.")
-            for item in selections
-        )
-        if selections
-        else f"The response requested no tools and submitted a "
-        f"{phase} candidate. "
-        "Application code routes it to the phase validator; submission "
-        "does not mean acceptance. "
-        "The model's stopping reason is not recorded.",
-    )
-    span.set_attribute(
-        "model.next_step",
-        "Dispatch requested tools through the gateway, then call the model again."
-        if selections
-        else "Parse the candidate and run the phase validator.",
-    )
-    for index, selection in enumerate(selections, 1):
-        prefix = f"model.tool_decision.{index}"
-        for suffix, value in {
-            "tool": selection["tool"],
-            "call_id": selection["call_id"],
-            "provenance": selection["decision_provenance"],
-            "summary": selection["decision_summary"]
-            or "No public selection explanation was recorded.",
-            "parameter.summary": selection["parameter_summary"]
-            or "No public parameter explanation was recorded.",
-            "parameter.provenance": selection["parameter_provenance"],
-        }.items():
-            span.set_attribute(f"{prefix}.{suffix}", value)
-    for tool_call, selection in zip(response.tool_calls, selections, strict=True):
-        span.add_event(
-            "model.tool_selected",
-            {
-                "call_id": tool_call["id"],
-                "model_call_id": call_id,
-                "tool": (
-                    tool_call["name"]
-                    if tool_call["name"] in gateway._argument_schemas()
-                    else "unauthorized tool"
-                ),
-                "source": "observed_model_tool_request",
-                "model.turn.index": task.model_calls,
-                "selection.provenance": selection["decision_provenance"],
-                "tool.selection.input": json.dumps(selection),
-            },
-        )
-    if response.usage_metadata:
-        for key in ("input_tokens", "output_tokens", "total_tokens"):
-            span.set_attribute(f"gen_ai.usage.{key}", response.usage_metadata[key])
-    span.set_attribute(
-        "langfuse.observation.output",
-        json.dumps(
-            {
-                "turn": task.model_calls,
-                "action": action,
-                "workflow_transition": {
-                    "authority": "observed_response_and_application_routing",
-                    "completed_read_receipts": len(receipts),
-                    "mandatory_reads_outstanding": missing_reads,
-                    "runtime_preferred_action": call_policy["preferred_action"],
-                    "runtime_final_only": call_policy["final_only"],
-                    "observed_tool_requests": len(response.tool_calls),
-                    "next_step": (
-                        "dispatch_requested_tools_then_call_model_again"
-                        if response.tool_calls
-                        else "parse_and_validate_candidate"
-                    ),
-                    "why": (
-                        "The response contains tool requests; execute them "
-                        "through the gateway before the next model turn."
-                        if response.tool_calls
-                        else "The response contains no tool requests, so the "
-                        "application runs this phase's validator. "
-                        "Submit answer is a candidate, not another tool "
-                        "call, accepted handoff or final safety verdict."
-                    ),
-                    "model_reason_for_stopping": "not_recorded"
-                    if not response.tool_calls
-                    else "not_applicable",
-                },
-                "repair_codes": repair_feedback,
-                "content": response.content,
-                "tool_calls": response.tool_calls,
-                "tool_decisions": selections,
-            },
-            allow_nan=False,
-        ),
-    )
-    metadata.update(response.response_metadata)
-    if task.mode == "live" and response.response_metadata.get("mode") == "scripted":
-        raise ValidationError("mode_mismatch", "Scripted output is not live.")
-    if response.tool_calls and (remaining_turns == 0 or critic or reflection):
-        raise ValidationError(
-            "final_turn_reserved",
-            "This reply must be a structured final, not another tool request.",
-        )
-    for key, value in metadata.items():
-        if value is not None and isinstance(value, (str, bool, int, float)):
-            span.set_attribute(key, value)
-
-
 def _execute_model_turn(
     service: AgentService,
     task: AgentTask,
@@ -780,7 +592,7 @@ def _execute_model_turn(
                 )
                 raise
             assert isinstance(response, AIMessage)
-            _record_model_response_span(
+            record_model_response_span(
                 span,
                 service,
                 task,

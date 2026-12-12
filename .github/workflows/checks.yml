@@ -107,3 +107,16 @@ jobs:
 
       - name: Integration pytest suite
         run: uv run --no-sync pytest -m "integration and not live" -q
+
+      - name: Playwright UI component specs
+        env:
+          SUBSEA_OPERATOR_PASSWORD: ""
+        run: >-
+          npx playwright test
+          tests/browser/maintenance.spec.ts
+          tests/browser/map-symbols.spec.ts
+          tests/browser/report.spec.ts
+          tests/browser/sensor-inspection.spec.ts
+          tests/browser/execution-metrics.spec.ts
+          tests/browser/agent-layout.spec.ts
+          tests/browser/investigation-playback.spec.ts

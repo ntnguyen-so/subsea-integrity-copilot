@@ -51,6 +51,7 @@ _IMPLEMENTATION = {
         ("runtime", "workflow_intake.py"),
         ("runtime", "workflow_phase.py"),
         ("runtime", "workflow_review.py"),
+        ("runtime", "workflow_telemetry.py"),
         ("runtime", "provenance.py"),
         ("llm", "copilot_cli.py"),
         ("validation.py",),

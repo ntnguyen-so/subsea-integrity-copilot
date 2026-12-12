@@ -7,6 +7,7 @@ from datetime import timedelta
 from typing import Any
 
 import psycopg
+from psycopg import sql
 from psycopg.types.json import Jsonb
 from pydantic import JsonValue
 
@@ -639,13 +640,13 @@ class TaskStoreMixin(StoreCore):
     def _task_trace(self, task_id: str, *, first: bool) -> dict[str, JsonValue] | None:
         with self._tx(read=True) as conn:
             self._get(conn, "tasks", task_id, AgentTask)
-            order = "ASC" if first else "DESC"
-            row = conn.execute(
+            direction = sql.SQL("ASC") if first else sql.SQL("DESC")
+            query = sql.SQL(
                 "SELECT payload FROM subsea.events WHERE task_id=%s AND type='task.started' "
                 "AND coalesce(payload->'trace_metadata'->>'trace_id',payload->>'trace_id') "
-                f"IS NOT NULL ORDER BY id {order} LIMIT 1",
-                (task_id,),
-            ).fetchone()
+                "IS NOT NULL ORDER BY id {} LIMIT 1"
+            ).format(direction)
+            row = conn.execute(query, (task_id,)).fetchone()
             if not row:
                 return None
             payload = row["payload"]

@@ -204,12 +204,12 @@ before enabling inference or content tracing.
 
 ## Read the implementation
 
-Paths below are under `src\subsea_copilot`:
+Paths below are under `src/subsea_copilot`:
 
 | Start here | Follow |
 |---|---|
 | Measurements | `synthetic.py`, `ingest.py`, `anomaly.py`, `diagnostics.py`, `profiles.py` |
-| Investigation | `runtime/workflow.py` (`workflow_intake.py`, `workflow_context.py`, `workflow_phase.py`, `workflow_review.py`), `runtime/registry.py`, `runtime/gateway.py`, `runtime/context.py` |
+| Investigation | `runtime/workflow.py` (`workflow_intake.py`, `workflow_context.py`, `workflow_phase.py`, `workflow_review.py`, `workflow_telemetry.py`), `runtime/registry.py`, `runtime/gateway.py`, `runtime/context.py`, `worker.py` |
 | Evidence and review | `history.py`, `knowledge.py`, `agent_evidence.py`, `validation.py`, `grounding.py` |
 | Recovery and presentation | `store.py` (`storage/base.py`, `storage/replays.py`, `storage/tasks.py`, `storage/receipts.py`), `migrations/`, `runtime/checkpointer.py`, `casefile.py`, `playback.py`, `report_mapping.py` |
 | Comparisons | `spatial_evaluation.py`, `evaluation_metrics.py`, `showcase_evaluation.py`, `retrieval_lab.py` |

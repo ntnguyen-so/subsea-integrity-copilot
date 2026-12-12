@@ -56,6 +56,7 @@ test("dashboard removes Audit and the rail note while preserving live updates an
 });
 
 test("question entry and Agents navigation are removed from every workspace", async ({ page }) => {
+  test.skip(!process.env.SUBSEA_OPERATOR_PASSWORD, "Requires local owned demo.");
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.goto("/");

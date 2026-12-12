@@ -30,7 +30,7 @@ def report_task(identifier="report"):
     )
 
 
-def test_every_root_starts_independently_without_a_fixed_worker_cap():
+def test_roots_run_independently_up_to_max_workers_cap():
     primary = MagicMock(spec=AgentService)
     primary.store = MagicMock()
     roots = {f"root-{index}": report_task(f"root-{index}") for index in range(8)}
@@ -53,12 +53,13 @@ def test_every_root_starts_independently_without_a_fixed_worker_cap():
         service.run_once.side_effect = run_once
         yield service
 
-    worker = AgentWorker(primary, service_factory=factory)
+    worker = AgentWorker(primary, service_factory=factory, max_workers=4)
     worker.start()
     try:
-        assert all(event.wait(5) for event in started.values())
-        assert worker.active_workers == 8
-        assert len({id(service) for service in contexts}) == 8
+        assert all(started[f"root-{index}"].wait(5) for index in range(4))
+        assert worker.active_workers == 4
+        assert len({id(service) for service in contexts}) == 4
+        assert not any(started[f"root-{index}"].is_set() for index in range(4, 8))
         assert not release.is_set()
     finally:
         release.set()
@@ -269,13 +270,17 @@ def test_dispatcher_recovers_from_transient_store_failure():
 
 
 def test_shutdown_uses_one_deadline_for_all_investigations(monkeypatch, caplog):
+    from subsea_copilot import worker as worker_module
+
     worker = AgentWorker(MagicMock(spec=AgentService), service_factory=MagicMock())
     first, second = MagicMock(), MagicMock()
     first.is_alive.return_value = True
     second.is_alive.return_value = False
     worker._workers = {"first": first, "second": second}
-    monkeypatch.setattr(api, "ROOT_WATCHDOG_SECONDS", 10)
-    monkeypatch.setattr(api.time, "monotonic", MagicMock(side_effect=[100.0, 102.0, 111.0]))
+    monkeypatch.setattr(worker_module, "ROOT_WATCHDOG_SECONDS", 10)
+    monkeypatch.setattr(
+        worker_module.time, "monotonic", MagicMock(side_effect=[100.0, 102.0, 111.0])
+    )
 
     worker.close()
 

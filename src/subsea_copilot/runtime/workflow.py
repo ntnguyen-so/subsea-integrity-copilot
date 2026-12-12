@@ -70,6 +70,7 @@ from subsea_copilot.runtime.workflow_review import (
     resolve_specialists,
     review_interpretation,
 )
+from subsea_copilot.runtime.workflow_telemetry import record_agent_span_inputs
 from subsea_copilot.store import Conflict, StoreError
 from subsea_copilot.validation import (
     ValidationError,
@@ -726,100 +727,8 @@ class AgentService:
                         "prompt_catalog_changed",
                         "Investigation is pinned to another prompt catalog; start a fresh one.",
                     )
-                role_goal = {
-                    "sensor_quality": "Assess reading availability and quality; "
-                    "do not diagnose a physical leak or clear every sensor.",
-                    "event_diagnosis": "Compare pressure, instrument dependencies "
-                    "and operating records to assess competing causes.",
-                    "operator_response": "Run the fixed specialist stages, "
-                    "synthesize checked evidence and answer the engineer.",
-                }[task.role]
-                policy = role_policy(task.role, task.decision_policy, task.strategy)
-                if task.strategy == "investigator-v1":
-                    role_goal = (
-                        "Select scoped measurements, comparisons and records to investigate "
-                        "the question directly; no specialist delegation or precomputed diagnosis."
-                    )
-                agent_span.set_attribute("agent.strategy", task.strategy)
-                agent_span.set_attribute("agent.goal", role_goal)
-                agent_span.set_attribute("agent.purpose", task.purpose)
-                agent_span.set_attribute(
-                    "agent.procedure",
-                    "Application code performs mandatory intake before the first answer-model "
-                    "turn. The model may request additional authorized reads, then submit a "
-                    "candidate. Application validation and any required semantic review decide "
-                    "whether the workflow can advance; tool count alone is not model reasoning. "
-                    "Read agent.selection.summary and agent.tool_calls.input for each actual "
-                    "call's authority, trigger, public reason, exact parameters and outcome.",
-                )
-                agent_span.set_attribute(
-                    "agent.tools.input",
-                    json.dumps(
-                        {
-                            "allowed": sorted(policy.tools),
-                            "required": sorted(policy.required),
-                            "model_call_limit": self._model_limit(task),
-                            "tool_call_limit": policy.tool_limit,
-                            "note": "Role authority, not the phase-specific bound tool catalog. "
-                            "See model.context.input for the tools actually offered on each turn.",
-                        }
-                    ),
-                )
-                agent_span.set_attribute(
-                    "langfuse.observation.input",
-                    json.dumps(
-                        {
-                            "question": task.question,
-                            "execution_procedure": {
-                                "role_goal": role_goal,
-                                "who_runs_the_tools": (
-                                    "Application code performs mandatory intake before the "
-                                    "first answer-model turn. Subsequent tool requests, if any, "
-                                    "come from the model. The tree alone does not distinguish them."
-                                ),
-                                "required_read_names": sorted(policy.required),
-                                "why_call_count_varies": (
-                                    "These are required tool names, not a fixed call count. "
-                                    "Evidence batches, record bodies and comparison pages add "
-                                    "reads. workflow.intake.input records the actual sequence."
-                                ),
-                                "after_intake": (
-                                    "Ask the model to interpret the completed reads. Do not "
-                                    "exhaust health pagination; request optional reads only "
-                                    "for concrete unresolved evidence gaps, otherwise submit "
-                                    "the phase schema with limitations."
-                                ),
-                                "after_model": (
-                                    "Tool requests -> gateway reads -> another model turn. "
-                                    "No tool requests -> parse candidate -> application "
-                                    "answer_check -> accepted role result or bounded repair. "
-                                    "The model does not call answer_check."
-                                ),
-                                "answer_check": self._validation_contract(task, "answer"),
-                            },
-                            "role": task.role,
-                            "task_id": task.id,
-                            "root_id": task.root_id,
-                            "parent_id": task.parent_id,
-                            "snapshot_id": snapshot.id,
-                            "mode": task.mode,
-                            "model_calls_before_attempt": task.model_calls,
-                            "tool_calls_before_attempt": task.tool_calls,
-                        }
-                    ),
-                )
+                record_agent_span_inputs(agent_span, self, task, snapshot)
                 if task.role == "operator_response":
-                    agent_span.set_attribute(
-                        "langfuse.trace.input",
-                        json.dumps(
-                            {
-                                "question": task.question,
-                                "snapshot_id": snapshot.id,
-                                "root_task_id": task.root_id,
-                                "mode": task.mode,
-                            }
-                        ),
-                    )
                     coordinator_id = task.id
                     orchestrated = self._orchestrate(task, snapshot)
                     if orchestrated is None:

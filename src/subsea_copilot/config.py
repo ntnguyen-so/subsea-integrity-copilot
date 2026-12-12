@@ -52,6 +52,7 @@ class Settings:
     port: int = 8086
     tenant_id: str = "demo"
     site_id: str = "northsea"
+    max_investigation_workers: int = 4
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -59,6 +60,9 @@ class Settings:
         app = required("SUBSEA_DB_APP_PASSWORD")
         tools = required("SUBSEA_DB_TOOL_PASSWORD")
         checkpoint = required("SUBSEA_DB_CHECKPOINT_PASSWORD")
+        max_workers = int(os.environ.get("SUBSEA_MAX_WORKERS", "4"))
+        if max_workers < 1:
+            raise ValueError("SUBSEA_MAX_WORKERS must be at least 1")
         return cls(
             database_dsn=database_url("subsea_app", app),
             tools_dsn=database_url("subsea_tools_ro", tools),
@@ -70,4 +74,5 @@ class Settings:
             operator_password=required("SUBSEA_OPERATOR_PASSWORD"),
             runtime_dir=default_runtime_dir(),
             port=int(os.environ.get("SUBSEA_PORT", "8086")),
+            max_investigation_workers=max_workers,
         )
