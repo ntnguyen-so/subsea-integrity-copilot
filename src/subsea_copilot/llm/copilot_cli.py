@@ -98,7 +98,12 @@ def _child_environment(source: Mapping[str, str]) -> dict[str, str]:
 class _WindowsJob:
     """An owned job closes orphaned descendants even if the CLI exits first."""
 
+    kernel: Any
+    handle: Any
+
     def __init__(self, process: subprocess.Popen[bytes]) -> None:
+        self.kernel = None
+        self.handle = None
         if sys.platform != "win32":
             raise OSError("Windows job isolation requires win32.")
         from ctypes import wintypes
@@ -254,7 +259,10 @@ def _run_transport(
     """Drain both pipes concurrently without unbounded communicate() buffers."""
     if time.monotonic() >= deadline:
         raise ProviderError("timeout")
-    creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+    if sys.platform == "win32":
+        creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        creationflags = 0
     try:
         process = subprocess.Popen(
             command,
