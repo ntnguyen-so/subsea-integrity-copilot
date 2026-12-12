@@ -6,7 +6,7 @@
 import { test, expect } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 
-test("1x replay delivers a clear warning independently of the pinned investigation", async ({ page }) => {
+test("1x replay delivers a clear warning independently of the pinned investigation", async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   const password = process.env.SUBSEA_OPERATOR_PASSWORD;
   if (!password) throw new Error("Load the owned environment before browser qualification");
@@ -78,7 +78,7 @@ test("1x replay delivers a clear warning independently of the pinned investigati
   await page.context().setOffline(true);
   await expect(page.locator("#monitoring-warning")).toHaveAttribute("data-kind", "unavailable", { timeout: 15_000 });
   await expect(page.locator("#monitoring-warning")).toContainText("Last recorded assessment:");
-  await writeFile("docs\\evidence\\warning-browser-timing.json", JSON.stringify({
+  await writeFile(testInfo.outputPath("warning-browser-timing.json"), JSON.stringify({
     mode: "scripted", passed: true, replay_id: replay.id, replay_speed: 1,
     known_source_onset_seconds: 90, play_start_source_seconds: 80,
     warning_snapshot_id: basis, source_onset_to_warning_basis_seconds: sourceDelay,

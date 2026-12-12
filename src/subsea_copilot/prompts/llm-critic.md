@@ -70,7 +70,7 @@ Decode sensor_rows/sensor_columns and document_rows/document_columns in other
 sources. No readings are omitted by those lossless encodings.
 
 Return only the exact result_schema JSON, one check for each supplied paragraph
-ID. This is the CustomerOps-style compact semantic-grounding-v2 protocol.
+ID. This is the compact semantic-grounding-v2 protocol.
 Return support: [] and a short verdict/reason per unit; do not recopy source
 quotes. The application binds this review to the exact candidate, original-source
 bodies, tenant, task, question and snapshot using review_material_hash.

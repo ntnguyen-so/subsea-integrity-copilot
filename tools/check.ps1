@@ -63,7 +63,7 @@ try {
             New-Item -ItemType Directory -Path $runtime | Out-Null
             $runtimeCreated = $true
             Invoke-Check "Isolated PostgreSQL" "docker" @(
-                "run", "--detach", "--rm", "--pull=never", "--name", $container,
+                "run", "--detach", "--rm", "--name", $container,
                 "--publish", "127.0.0.1::5432",
                 "--env", "POSTGRES_USER=subsea_admin", "--env", "POSTGRES_DB=subsea",
                 "--env", "POSTGRES_PASSWORD",

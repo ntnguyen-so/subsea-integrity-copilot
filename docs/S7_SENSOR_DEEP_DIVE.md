@@ -5,7 +5,7 @@ reference behind each alert visible. This reference follows S7, seed 2026,
 window `[50,110)`, assessed at source clock 115 seconds.
 
 [S7 investigation](S7_AGENT_INVESTIGATION_DEEP_DIVE.md) ·
-[HTML](S7_SENSOR_DEEP_DIVE.html) · [PDF](S7_SENSOR_DEEP_DIVE.pdf)
+[Architecture](AGENT_ARCHITECTURE.md)
 
 ## The network and reference
 
@@ -33,7 +33,7 @@ The simulator's nominal pressure in bar is:
 
 Noise standard deviation is `0.04 * noise_multiplier`, with a seeded multiplier
 between 0.8 and 1.25. For `P5-ST4-A`, the nominal center before noise is 78.5 bar.
-These are illustrative signal recipes rather than a calibrated hydraulic model.
+These are illustrative signal recipes. They are not a calibrated hydraulic model.
 
 ## Normalize before scoring
 
@@ -77,8 +77,8 @@ anomalous = abs(score) >= 5
 
 `1.4826` is approximately `1 / 0.67449`: for Gaussian observations, the median
 absolute distance from the center is about `0.67449 * standard_deviation`.
-The multiplier puts MAD on a comparable scale. The 0.04 bar floor is a chosen
-demo policy, preventing nearly constant baselines from creating tiny thresholds.
+The multiplier puts MAD on a comparable scale. The 0.04 bar floor is a demo
+policy that stops nearly constant baselines from creating tiny thresholds.
 It needs calibration against real resolution, variability and false/missed alerts.
 
 For `P5-ST4-A`, the fitted center is `78.48589872544227 bar`,
@@ -157,8 +157,8 @@ endpoint 60/source clock 65. An unassessed instrument has no health verdict.
 
 Six missing readings out of 60 trigger the dashboard flag but do not exceed
 10%; seven do. An instrument can carry both anomaly and missing flags.
-`QualityReport.status == NORMAL` describes its coverage/degradation rules,
-rather than guaranteeing normal pressure.
+`QualityReport.status == NORMAL` describes coverage and degradation rules.
+It does not guarantee normal pressure.
 
 ## What screening leaves unresolved
 

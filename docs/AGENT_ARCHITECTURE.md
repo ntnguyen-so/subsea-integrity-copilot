@@ -6,7 +6,7 @@ chooses evidence to read and writes the explanation. Application code controls
 the measurement calculations, source scope, resource limits and publication.
 
 [Setup](DEMO_DETAILS.md) · [S7 example](S7_AGENT_INVESTIGATION_DEEP_DIVE.md) ·
-[HTML](AGENT_ARCHITECTURE.html) · [PDF](AGENT_ARCHITECTURE.pdf)
+[Evaluation](AGENT_EVALUATION.md)
 
 ## Operational decision
 
@@ -23,7 +23,7 @@ The architecture makes the agent evaluation properties explicit:
 | Property | Runtime mechanism |
 |---|---|
 | Source support | Read-only scoped tools, original-source receipts and grounding review before publication |
-| Abstention | Unresolved evidence is published as a reviewed abstention rather than an unsupported diagnosis |
+| Abstention | Unresolved evidence is published as a reviewed abstention. The runtime does not emit an unsupported diagnosis. |
 | Immutable evidence windows | Snapshot identity binds observations, baseline, geometry, policy and source-time availability |
 | Bounded execution | Persisted root and role budgets cover model calls, tools, revisions and restarts |
 | Recovery | Durable checkpoints, leases and idempotent receipts resume work without silently repeating committed actions |
@@ -33,8 +33,8 @@ The architecture makes the agent evaluation properties explicit:
 The [agent evaluation](AGENT_EVALUATION.md) reports the retained operational
 checks; the [scoring guide](EVALUATION_DEEP_DIVE.md) explains hidden-label
 scoring. Its 66-checkpoint rerun uses synthetic development recordings from an
-earlier runtime, so it is historical stability evidence rather than
-qualification of the simplified runtime described here.
+earlier runtime. Treat it as historical stability evidence; it does not qualify
+the simplified runtime described here.
 
 ## Start with the measurements
 
@@ -73,14 +73,14 @@ The default strategy is `specialists-v1`:
 
 There is no planning-model call. Code enforces quality before diagnosis before
 synthesis. Compatible specialist reuse requires the same immutable evidence,
-prompt catalog and policy, including the diagnosis's consumed quality result.
+prompt catalog, policy, and consumed quality result.
 Separate investigations may run concurrently.
 
 The experimental `investigator-v1` gives one Investigator the same required intake
 and scoped tools. It chooses searches, original record reads and pressure
 comparisons, then writes its own report for the same grounding review.
-Its initial route is application-owned. It remains a comparison arm rather than
-a demonstrated quality-equivalent replacement for the supported specialist path.
+Its initial route is application-owned. It remains a comparison arm and does
+not replace the supported specialist path.
 
 <figure class="diagram">
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 280" role="img" aria-label="Specialist and single-investigator strategies share evidence and source review">
@@ -116,8 +116,8 @@ availability and remaining allowance before executing a tool:
 Operational history is fictional, versioned and filtered by availability at the
 incident time. Advisory knowledge carries prerequisites, limitations, conflicts
 and supersession. The runtime keeps measured observations, advisory guidance
-and authored claims distinguishable. Copilot's native tools are disabled;
-retrieved documents supply evidence rather than execution authority.
+and authored claims distinguishable. Copilot's native tools are disabled.
+Retrieved documents supply read-only evidence and carry no execution authority.
 
 An evidence ledger retains arguments, original results and source references.
 Bounded context packets select relevant material for a role while original
@@ -149,10 +149,11 @@ The [saved S7 case](S7_AGENT_INVESTIGATION_DEEP_DIVE.md#a-correction-in-the-save
 shows one such correction.
 
 New map overlays are deterministic projections of those reviewed findings;
-there is no second extraction-model call. Invalid findings block publication
-rather than triggering an inferred replacement. Historical prose-only reports
-keep their separate extraction artifacts. The offline evaluation path also
-retains an independent extractor so scoring does not simply trust authored labels.
+there is no second extraction-model call. Invalid findings block publication.
+The runtime never substitutes an inferred replacement. Historical prose-only
+reports keep their separate extraction artifacts. The offline evaluation path
+also retains an independent extractor so scoring does not simply trust authored
+labels.
 
 ## Resume the same investigation
 
@@ -208,9 +209,9 @@ Paths below are under `src\subsea_copilot`:
 | Start here | Follow |
 |---|---|
 | Measurements | `synthetic.py`, `ingest.py`, `anomaly.py`, `diagnostics.py`, `profiles.py` |
-| Investigation | `runtime/workflow.py`, `runtime/registry.py`, `runtime/gateway.py`, `runtime/context.py` |
+| Investigation | `runtime/workflow.py` (`workflow_intake.py`, `workflow_context.py`, `workflow_phase.py`, `workflow_review.py`), `runtime/registry.py`, `runtime/gateway.py`, `runtime/context.py` |
 | Evidence and review | `history.py`, `knowledge.py`, `agent_evidence.py`, `validation.py`, `grounding.py` |
-| Recovery and presentation | `store.py`, `migrations/`, `runtime/checkpointer.py`, `casefile.py`, `playback.py`, `report_mapping.py` |
+| Recovery and presentation | `store.py` (`storage/base.py`, `storage/replays.py`, `storage/tasks.py`, `storage/receipts.py`), `migrations/`, `runtime/checkpointer.py`, `casefile.py`, `playback.py`, `report_mapping.py` |
 | Comparisons | `spatial_evaluation.py`, `evaluation_metrics.py`, `showcase_evaluation.py`, `retrieval_lab.py` |
 
 [Development checks](DEMO_DETAILS.md#development-checks) covers offline and isolated

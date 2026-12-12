@@ -9,8 +9,8 @@ saves the report, extracts its actual claims and uses ordinary code for
 comparison.
 
 [Setup and commands](DEMO_DETAILS.md#reproduce-evaluation) ·
-[Evaluation history](RESULTS.md) ·
-[HTML](EVALUATION_DEEP_DIVE.html) · [PDF](EVALUATION_DEEP_DIVE.pdf)
+[Agent evaluation](AGENT_EVALUATION.md) ·
+[Architecture](AGENT_ARCHITECTURE.md)
 
 ## Evaluation frame
 
@@ -33,7 +33,7 @@ Business evaluation uses retained measurements only as proxies:
 | Decision traceability | Claims, quotations, source identities, receipts and reviews remain linked |
 | Labelled baseline comparison | Fixed workflow: 18/18 rubric-correct reports at 0.562s p50; agents: 15/18 at 129.42s p50, with all three failures withheld |
 | Reviewed abstention | Unseen-family, family-separated specialist regression: 7/24 supported and 17/24 abstained instead of forcing a conclusion |
-| Operational robustness | Historical rerun: 792/792 checks passed, with recovery, isolation, bounds and trace completeness inspected separately |
+| Operational reliability | Historical rerun: 792/792 checks passed, with recovery, isolation, bounds and trace completeness inspected separately |
 
 For the known repetitive workflow, the fixed baseline is the stronger delivery
 choice. The agent case is adaptability with fail-closed reviewability, not an
@@ -46,10 +46,10 @@ The retained example is `N1@150`: recording N1 checked at second 150, window
 `[90,150)`. Its simulated P5 source is at 800 m and eight P7 instruments have
 offsets. Later faults starting at second 180 are still inactive.
 
-The [portable report](evidence/spatial-held-out-20261110-v1.json), run
-`83ced3da77e14e05a212b1c8157e3f65`, preserves the original truth, answer,
-extraction and scores. The original database, trace service and full raw-input
-archive are separate local artifacts.
+In the archived run `83ced3da77e14e05a212b1c8157e3f65`, the portable `report.json`
+schema stores the original truth, answer, extraction, and scores. Multi-megabyte
+raw spatial dumps are excluded from Git; generate a fresh `report.json` locally
+with `subsea lab spatial-evaluation` below.
 
 | Step | What happens | Saved evidence |
 |---|---|---|
@@ -62,8 +62,8 @@ archive are separate local artifacts.
 | Display | Dashboard reads current or selected saved results | `GET /api/evaluation` |
 
 Generation uses 112 instruments, a separate 60-second baseline and a 360-second
-recording. The signal recipes are illustrative, rather than a field-calibrated
-hydraulic model. Opening the dashboard or exporting this guide reads saved data.
+recording. The signal recipes are illustrative synthetic patterns. They are not
+a field-calibrated hydraulic model. Opening the dashboard reads saved data.
 
 ## Keep truth, prose and extraction separate
 
@@ -115,8 +115,8 @@ true source and `0 < width <= 400 m`. N1 passes because
 `600 <= 800 <= 1000` and width is 400 m. This checks an inspection interval;
 it supplies no claim of locating a physical hole.
 
-All truth-leak cases remain in that denominator, including failed cases and
-withheld intervals. Finished failures without extraction have no positive
+All truth-leak cases stay in that denominator. Failed cases and withheld
+intervals count as misses. Finished failures without extraction have no positive
 claims, so required findings can be missed. Queued/running cases are unfinished;
 the overall target also requires the planned population to finish.
 Spatial simulation omits detector precision/recall groups because it has no
@@ -144,9 +144,9 @@ uv run --no-sync subsea lab spatial-evaluation --suite current `
   --no-publish --output eval\results\detection-walkthrough-01
 ```
 
-The split is a development/held-out label rather than a previously unseen
-scenario family. `--no-publish` protects the dashboard projection while still
-allowing database writes, inference and output files.
+The split is a development/held-out seed label. It does not isolate a
+previously unseen scenario family. `--no-publish` protects the dashboard
+projection while still allowing database writes, inference and output files.
 
 ```text
 eval\results\detection-walkthrough-01\
@@ -174,16 +174,16 @@ Read `metrics.target_met` alongside `status`. A completed report/extraction can
 still miss truth or fail its judge. The overall target requires the specified
 rates above 95%, grader controls, completion, unchanged implementation and no
 extracted confirmed-cause claims. CLI exit code 1 can accompany retained output.
-Overlapping windows and variants are correlated checks, rather than independent
-physical incidents.
+Overlapping windows and variants are correlated checks. They do not represent
+independent physical incidents.
 
-## Inspect the saved example without inference
+## Inspect a saved report without inference
 
-Run in PowerShell from the repository root:
+Run in PowerShell from the repository root against any generated `report.json`:
 
 ```powershell
 $r = Get-Content -Raw -LiteralPath `
-  .\docs\evidence\spatial-held-out-20261110-v1.json | ConvertFrom-Json
+  .\eval\results\detection-walkthrough-01\report.json | ConvertFrom-Json
 $c = $r.cases | Where-Object { $_.case_id -eq 'N1@150' }
 $n = $r.networks | Where-Object { $_.id -eq 'N1' }
 $r.run_id

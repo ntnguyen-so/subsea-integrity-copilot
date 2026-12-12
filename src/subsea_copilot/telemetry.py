@@ -38,6 +38,7 @@ from opentelemetry.sdk.trace.export import (
 )
 from opentelemetry.trace import Link, SpanContext, Status, StatusCode, TraceFlags
 
+from subsea_copilot.config import default_runtime_dir
 from subsea_copilot.redaction import SENSITIVE_KEYS as _SENSITIVE
 from subsea_copilot.redaction import redact_content as _redact_content
 
@@ -309,12 +310,7 @@ class Telemetry:
     """Own a tracer/exporters without mutating the process-global provider."""
 
     def __init__(self, runtime_dir: Path | None = None) -> None:
-        self.runtime_dir = runtime_dir or Path(
-            os.environ.get(
-                "SUBSEA_RUNTIME_DIR",
-                str(Path(os.environ.get("LOCALAPPDATA", ".")) / "SubseaCopilot"),
-            )
-        )
+        self.runtime_dir = runtime_dir or default_runtime_dir()
         self.content_enabled = _enabled("SUBSEA_TRACE_CONTENT") and _enabled(
             "SUBSEA_SYNTHETIC_ONLY"
         )

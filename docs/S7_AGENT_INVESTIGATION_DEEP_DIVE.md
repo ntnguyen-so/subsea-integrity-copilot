@@ -4,9 +4,9 @@ I built Subsea Lens to help an engineer distinguish unusual pressure from a
 likely explanation. This saved example shows why: P2, P7 and P5 all have alerts,
 but their measurements and records point to different next checks.
 
-[HTML](S7_AGENT_INVESTIGATION_DEEP_DIVE.html) ·
-[PDF](S7_AGENT_INVESTIGATION_DEEP_DIVE.pdf) ·
-[Tiếng Việt](S7_AGENT_INVESTIGATION_DEEP_DIVE_VI.md)
+[Architecture](AGENT_ARCHITECTURE.md) ·
+[Measurement reference](S7_SENSOR_DEEP_DIVE.md) ·
+[Setup](DEMO_DETAILS.md)
 
 ## Fix the case before comparing
 
@@ -25,8 +25,8 @@ intervals:
 
 | Saved execution | Root task | P5 recommendation |
 |---|---|---|
-| [A: archived report](evidence/diagnosis-first-v2-S7-120.json) | `95178929-c75b-5f84-9507-d9195a336311` | 600–1000 m, using neighbor midpoints |
-| [B: trace audit](evidence/s7-langfuse-trace-debug-summary.json) | `8801bed8-10f2-53c1-9c08-9e8ad1dcdc2e` | 700–900 m, focusing on the strongest stations |
+| [A: archived report](evidence/diagnosis-first-v2-S7-120.json) | `95178929-c75b-5f84-9507-d9195a336311` | 600–1000 m (neighbor midpoints) |
+| [B: trace audit](evidence/s7-langfuse-trace-debug-summary.json) | `8801bed8-10f2-53c1-9c08-9e8ad1dcdc2e` | 700–900 m (strongest stations) |
 
 Both use input hash:
 
@@ -140,8 +140,8 @@ The first report draft said:
 
 The source material did not establish that claim. Review returned `revise`;
 the author removed it, then the next review returned `accept`.
-All seven structural guardrails passed, including validation of the review
-that requested revision. The final report retains the real limitations:
+All seven structural guardrails passed. That count covers validation of the
+review that requested revision. The final report retains the real limitations:
 synthetic data, partial health review and incomplete operating logs.
 
 All 67 trace observations have null Input/Output. Activity names and times

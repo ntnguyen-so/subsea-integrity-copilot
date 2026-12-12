@@ -271,3 +271,25 @@ def test_lab_errors_keep_cli_failure_status_and_cleanup(monkeypatch, capsys):
     assert exc.value.code == 1
     assert capsys.readouterr().err == "ERROR: Invalid retained evidence\n"
     close_hosts.assert_called_once_with()
+
+
+def test_default_runtime_dir_resolves_explicit_windows_xdg_and_posix_fallbacks(
+    tmp_path, monkeypatch
+):
+    from subsea_copilot.config import default_runtime_dir
+
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    for key in ("SUBSEA_RUNTIME_DIR", "LOCALAPPDATA", "XDG_DATA_HOME"):
+        monkeypatch.delenv(key, raising=False)
+
+    assert default_runtime_dir() == tmp_path / "home" / ".local" / "share" / "subsea-copilot"
+    assert cli.runtime_directory() == tmp_path / "home" / ".local" / "share" / "subsea-copilot"
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+    assert default_runtime_dir() == tmp_path / "xdg" / "subsea-copilot"
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
+    assert default_runtime_dir() == tmp_path / "localappdata" / "SubseaCopilot"
+
+    monkeypatch.setenv("SUBSEA_RUNTIME_DIR", str(tmp_path / "explicit"))
+    assert default_runtime_dir() == tmp_path / "explicit"

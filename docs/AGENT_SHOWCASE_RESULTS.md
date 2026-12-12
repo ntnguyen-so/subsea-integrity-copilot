@@ -7,9 +7,10 @@ search. The ledger retains scripted contract checks, local retrieval measurement
 and all 108 hosted arms across 36 matched synthetic cases.
 
 These development experiments have their own frozen contracts and receipts.
-The historical [qualification ledger](RESULTS.md) retains its original policies
-and outcomes. Runtime acceptance, retrieval relevance and independently assessed
-diagnostic quality have separate meanings throughout this report.
+The [agent evaluation](AGENT_EVALUATION.md) retains the historical operations
+benchmark and policies. Runtime acceptance, retrieval relevance and
+independently assessed diagnostic quality have separate meanings throughout
+this report.
 
 The runtime has since replaced model planning with fixed application stages and
 authors reviewed map findings alongside new reports. The results and diagrams
@@ -103,25 +104,11 @@ shared usage helper, are not actual Copilot charges.
 
 The failed A1 case, `held_out-S5-20261212-q2`, remains in the table. PostgreSQL
 reported `DeadlockDetected`, SQLSTATE `40P01`, after one model step and seven
-tools. Concurrent schema-changing integration tests shared this database.
-The server lock diagnostics showed a RowExclusiveLock wait on `events` and an
-AccessExclusiveLock wait on `replays`. No agent result was accepted.
-An isolated repetition was then run with unchanged code, cases and contract,
-after schema-changing tests had finished. F0, A1 and A2 each accepted 24/24.
-A1 reserved 120 model steps / 240 tools; A2 reserved 168 / 480. That repetition
-is a separate result, not a replacement for the failed original attempt or
-an independent model-quality assessment.
-
-Portable generated evidence, including original failures:
-
-- [Development comparison](evidence/agent-showcase/scripted-development-v2/summary.json)
-  and [attempt records](evidence/agent-showcase/scripted-development-v2/attempts.jsonl).
-- [Primary held-out comparison](evidence/agent-showcase/scripted-held-out-v2/summary.json)
-  and [attempt records](evidence/agent-showcase/scripted-held-out-v2/attempts.jsonl).
-- [Isolated held-out repetition](evidence/agent-showcase/scripted-held-out-v3/summary.json)
-  and [attempt records](evidence/agent-showcase/scripted-held-out-v3/attempts.jsonl).
-
-Each directory also contains its frozen `contract.json`.
+tools, because concurrent schema-changing integration tests shared this
+database. An isolated repetition ran afterward with unchanged code, cases, and
+contract: F0, A1, and A2 each accepted 24/24. A1 reserved 120 model steps / 240
+tools; A2 reserved 168 / 480. That repetition is a separate result. It does not
+replace the failed original attempt or establish independent model quality.
 
 ### Final formatted-source verification
 
@@ -138,11 +125,10 @@ Both complete splits were rerun without concurrent schema changes:
 | A1 | 36 / 36 | 180 | 360 |
 | A2 | 36 / 36 | 240 | 720 |
 
-[Final development evidence](evidence/agent-showcase/scripted-development-v3/summary.json)
-and [final held-out evidence](evidence/agent-showcase/scripted-held-out-v4/summary.json)
-retain their contracts, per-attempt records and all-attempt timings. The earlier
-deadlock remains an original failed attempt, not erased by these repeats.
-All these are scripted contract results, not diagnostic accuracy scores.
+Retained summary: [final held-out scripted summary](evidence/agent-showcase/scripted-held-out-v4/summary.json).
+The earlier deadlock remains an original failed attempt and is not erased by
+these repeats. All of these are scripted contract results, not diagnostic
+accuracy scores.
 
 ## Authorized hosted comparison
 
@@ -186,18 +172,17 @@ legacy hypothesis label. Their structured-label score is therefore **unscored**,
 not zero accuracy and not evidence that a diagnostic rubric passed. F0's label
 comparison is a separate fixed-workflow check, not an equivalent prose score.
 
-Portable evidence retains the exact contracts, summaries and all attempts:
+Retained summaries:
 
-- [Hosted development](evidence/agent-showcase/live-development-v1/summary.json)
-  and [attempts](evidence/agent-showcase/live-development-v1/attempts.jsonl).
-- [Hosted family-separated regression](evidence/agent-showcase/live-held-out-v1/summary.json)
-  and [attempts](evidence/agent-showcase/live-held-out-v1/attempts.jsonl).
+- [Hosted family-separated regression summary](evidence/agent-showcase/live-held-out-v1/summary.json).
+- [Combined hosted evaluation overview](evidence/agent-showcase/live-evaluation-overview-v1.json).
 
 ## Replay against all 66 historical checkpoints
 
-The real specialist rerun completed all 66 checkpoints, including the three
-intermediate extras. All 12 operational checks and report/mapping gates passed
-for every checkpoint. Original and fresh input/dataset hashes match **66/66**.
+The real specialist rerun completed all 66 checkpoints (the 63 scheduled
+checkpoints plus three intermediate extras). All 12 operational checks and
+report/mapping gates passed for every checkpoint. Original and fresh
+input/dataset hashes match **66/66**.
 Both cohorts report `gpt-6.1-sol`, but the original receipts use CLI `1.0.108`
 through the SDK and the fresh run uses CLI `1.0.117` explicitly. A shared
 provider-reported model name does not freeze backend generation or transport.
@@ -257,19 +242,14 @@ covers report/mapping work, not an external trace check.
 
 Evidence:
 
-- [Full historical parity, including original/new signatures and quoted differences](evidence/agent-showcase/historical66-parity-v1.json).
-- [Exact recorded-report and retained-map compatibility](evidence/agent-showcase/historical-recorded-replay-compatibility-v1.json).
-- [Mapper request/schema compatibility](evidence/agent-showcase/historical-mapper-compatibility-v1.json).
+- [Full historical parity with original/new signatures and quoted differences](evidence/agent-showcase/historical66-parity-v1.json).
 - [Combined live overview and explicit abstention counts](evidence/agent-showcase/live-evaluation-overview-v1.json).
-- [Initial SDK failure](evidence/agent-showcase/live-provider-check-20261201-v1.json),
-  [successful explicit CLI probe](evidence/agent-showcase/live-provider-cli-check-20261201-v1.json)
-  and [subsequent breaker reset](evidence/agent-showcase/provider-breaker-reset-20261201-v1.json).
 
-Archived raw manifests were not rewritten, including the original S7 at 105 s
-mapping failure and its separately retained recovered extraction. Fresh outputs
-were not repeatedly generated until an old label happened to match. The
-specialist and lexical defaults remain unchanged; exact historical playback
-and fresh stochastic inference are separate claims.
+Archived raw manifests were not rewritten. The original S7 at 105 s mapping
+failure and its separately retained recovered extraction both remain recorded.
+Fresh outputs were not repeatedly generated until an old label happened to
+match. The specialist and lexical defaults remain unchanged; exact historical
+playback and fresh stochastic inference are separate claims.
 
 ## Local retrieval experiment
 
@@ -304,15 +284,13 @@ author-labeled. No downstream diagnostic or abstention improvement was measured,
 so runtime retrieval remains lexical. Index construction is recorded separately
 from query/reranking time; this is not a warmed persistent vector index.
 
-[Development retrieval evidence](evidence/agent-showcase/retrieval-development-v3/summary.json)
-and [held-out retrieval evidence](evidence/agent-showcase/retrieval-held-out-v2/summary.json)
-include frozen contracts and per-query `queries.jsonl` files alongside the summaries.
+Retained retrieval summary: [held-out retrieval summary](evidence/agent-showcase/retrieval-held-out-v2/summary.json).
 
 ## Three reviewable walkthroughs
 
 1. **Evidence selection:** inspect an A1 attempt's original record references,
-   comparison call IDs and result, then its
-   [validated original-source casefile](evidence/agent-showcase/investigator-casefile.json).
+   comparison call IDs, result, and validated original-source casefile via
+   `/api/tasks/<task_id>/casefile`.
    The HTTP regression
    exercises real PostgreSQL, author/reviewer completion, no children, original
    history rendering and identical casefile export. Its transport is scripted:
@@ -360,16 +338,16 @@ uv sync --locked --extra retrieval
 docker compose up -d --wait db
 uv run --no-sync subsea migrate
 
-uv run --no-sync subsea showcase-evaluation --stage compare --mode scripted `
-  --split development --case-limit 12 --output runtime\showcase\new-development
-uv run --no-sync subsea showcase-evaluation --stage compare --mode scripted `
-  --split held_out --case-limit 24 --output runtime\showcase\new-held-out
+uv run --no-sync subsea lab showcase-evaluation --stage compare --mode scripted `
+  --split development --case-limit 12 --output runtime\experiments\new-development
+uv run --no-sync subsea lab showcase-evaluation --stage compare --mode scripted `
+  --split held_out --case-limit 24 --output runtime\experiments\new-held-out
 
-uv run --no-sync subsea retrieval-evaluation --semantic --allow-model-download `
-  --split development --output runtime\showcase\new-retrieval-development
+uv run --no-sync subsea lab retrieval-evaluation --semantic --allow-model-download `
+  --split development --output runtime\experiments\new-retrieval-development
 $env:HF_HUB_OFFLINE = "1"
-uv run --no-sync subsea retrieval-evaluation --semantic `
-  --split held_out --output runtime\showcase\new-retrieval-held-out
+uv run --no-sync subsea lab retrieval-evaluation --semantic `
+  --split held_out --output runtime\experiments\new-retrieval-held-out
 ```
 
 Use fresh output directories. Frozen contracts and existing attempts must not
@@ -379,7 +357,8 @@ requires the optional extra and cached public model weights.
 Hosted comparisons require an explicitly approved allowance and available
 provider. On the qualified CLI transport, select
 `$env:SUBSEA_COPILOT_TRANSPORT = "cli"` and pass `--mode live --allow-live`
-to `showcase-evaluation`, retaining the same split sizes and fresh output paths.
+to `subsea lab showcase-evaluation`. Keep the same split sizes and use fresh
+output paths.
 Do not silently substitute a different model or mix these with scripted results.
 
 For current checkout validation, use the

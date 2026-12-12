@@ -37,8 +37,8 @@ The business evaluation uses only measured proxies:
 |---|---|
 | Decision traceability | Whether a reviewer can follow a final outcome through cited evidence, receipts, handoffs and review attestations |
 | Historical labelled baseline | The fixed workflow delivered 18/18 rubric-correct reports at 0.562s p50; agents delivered 15/18 at 129.42s p50, so the fixed path is stronger for the known repetitive workflow |
-| Reviewed abstention | In the unseen-family, family-separated synthetic regression, the specialist workflow supported 7/24 cases and abstained on 17/24, showing fail-closed handling rather than independent answer accuracy |
-| Operational robustness | The historical rerun passed 792/792 checks; 63/66 support states and 20/20 original positive-leak pipeline/assertions were retained |
+| Reviewed abstention | In the unseen-family, family-separated synthetic regression, the specialist workflow supported 7/24 cases and abstained on 17/24. This reflects fail-closed handling and does not establish independent answer accuracy. |
+| Operational reliability | The historical rerun passed 792/792 checks; 63/66 support states and 20/20 original positive-leak pipeline assertions were retained |
 
 These proxies support workflow assessment without inventing field accuracy,
 adoption, time savings, ROI or safety certification. Agent complexity must earn
@@ -78,17 +78,16 @@ not independent accuracy adjudication of every generated sentence. All 15
 accepted reports passed the rubric; failed reports remain in the denominator.
 The numerical detector is shared, so this is not a better leak-detector claim.
 
-The full cohort's qualification gate remains **`passed:false`** in
-[`evidence/agent-operations-live.json`](evidence/agent-operations-live.json).
-On the user's explicit retry request, all three failed case identities were
+The full cohort's qualification gate remained **`passed:false`** in the
+archived live evaluation run.
+On an explicit retry request, all three failed case identities were
 rerun with new roots: **3/3 passed in 118.79-125.77s**, with 19 observed
-`gpt-6.1-sol` requests. See
-[`evidence/agent-operations-live-retry.json`](evidence/agent-operations-live-retry.json).
-That file links each new root to its original failed root. It does not replace
-the first-attempt result or turn it into 18/18 reliability. Across both runs,
-there are **18 accepted reports in 21 attempts**. Retry processing times do not
-include the wait before a manual retry and cannot establish five-minute recovery
-from the original admission.
+`gpt-6.1-sol` requests.
+The retry record linked each new root to its original failed root. It does not
+replace the first-attempt result or turn it into 18/18 reliability. Across both
+runs, there are **18 accepted reports in 21 attempts**. Retry processing times
+do not include the wait before a manual retry and cannot establish five-minute
+recovery from the original admission.
 
 ### Per-case evidence
 
@@ -148,7 +147,7 @@ all-attempt p50 was 109.05s, versus 134.80s for the thirteen non-reusing roots;
 these are different tasks, not randomized proof that reuse caused the difference.
 Reused work's earlier inference remains separately attributed.
 
-The critic genuinely changed reports, not merely acknowledged them. Examples:
+The critic changed reports in substance. Examples:
 S4/Q3 over-described acknowledged valve commands as verified execution; S5
 answers changed possible source omissions into definite omissions; a retry's S6
 answer used references that did not support its sensor-health assertion.
@@ -157,18 +156,18 @@ Other criticism was conservative verification/citation feedback.
 The revised text, paragraph findings and exact source quotes are retained.
 
 The pre-fix full regression passed **265 tests**. After the transport fix,
-**45 targeted tests** passed, including forced transient/persistent cleanup
+**45 targeted tests** passed. They covered forced transient/persistent cleanup
 locks, preservation of provider authentication errors, bounded deadlines and
 operation-rubric failure accounting. No test result substitutes for the genuine
 first-attempt failures. The offline 18-case cohort passed all contract checks
 and used zero hosted requests.
 
-The retained `agent-operations-scripted-initial.json` failed because the new
-evaluator initially looked for lowercase limitation tokens instead of the
+An initial scripted evaluator run failed because the new
+evaluator looked for lowercase limitation tokens instead of the
 actual `SYNTHETIC_UNCALIBRATED` claim and application-rendered `READ ONLY`
 disclosure. Its initial hosted-call label also counted scripted turns.
-Those are evaluator defects, not agent hallucinations. They were corrected
-before the hosted cohort; the raw failed artifact was not rewritten.
+Those were evaluator defects, not agent hallucinations. They were corrected
+before the hosted cohort.
 
 ## What this evaluates
 
@@ -196,8 +195,8 @@ benchmark must not assume that it does.
 
 The current cohort is **six scenarios x three customer questions x one seed
 (91000) = 18 planned reports**. Every scenario uses its mature `[120,180)` window
-at source clock 185s. Raw arrival filtering precedes normalization, preventing
-later conflicting records from changing an earlier fixture.
+at source clock 185s. Raw arrival filtering runs before normalization. Later
+conflicting records cannot change an earlier fixture.
 
 | Scenario | Expected numerical decision | Context expectation | Important record |
 |---|---|---|---|
@@ -218,7 +217,7 @@ Expected labels, record groups and permissible next actions are exported in the
 raw report. They are evaluation-only and never supplied to either method.
 S5's correct abstention is **not** counted as detection of its hidden leak.
 Inspection interval containment and the numerical detector's all-leak recall
-remain separate measures in `RESULTS.md`.
+remain separate measures in [EVALUATION_DEEP_DIVE.md](EVALUATION_DEEP_DIVE.md).
 
 **"Rubric-correct" is deliberately narrower than "every prose assertion is
 correct."** Generated explanations, competing causes and follow-up questions
@@ -238,7 +237,7 @@ checks the following against actual persisted records:
 | Tool choice | Full actual names, arguments, results and errors retained; model-selected history actions separated from application-required intake |
 | Think/observe/act discipline | Search precedes follow-up reads/comparisons; each history receipt binds the pinned corpus |
 | Retrieval | Relevant records actually opened; citations resolve to read current records; no future authored/available/effective source enters |
-| Measurement use | Report links an executed pressure comparison rather than inventing measurements |
+| Measurement use | Report links an executed pressure comparison; it does not invent measurements |
 | Scope and reuse | Exact tenant/site/generation/snapshot/mode/corpus compatibility and persisted reuse bindings |
 | Criticism/reflection | Actual critic model phase; revision requires reflection and second critic phases; final accepted attestation revalidated |
 | Resource accounting | Reserved counters match recorded model/tool calls; inherited earlier work is not counted as new inference |
@@ -252,13 +251,11 @@ are shown with original IDs and prior call counts. Repeated read-only receipt
 inspection is evaluation overhead, not hidden model inference.
 
 Successful tasks are not counted as successful failure-injection tests.
-Withholding is measured only when a failed task actually occurs. Separate
-production-path regression tests exercise second rejection, future/stale sources,
-wrong-sensor maintenance support, future-arrival contamination, fabricated
-context, immutable checked fields, missing/tampered review binding, durable
-checkpoint reopening and exact-source handoff. JUnit evidence is
-`evidence/agent-operations-regression.xml`; SCRIPTED exercises workflow contracts,
-not genuine semantic judgment.
+Withholding is measured only when a failed task actually occurs. Separate production-path regression tests exercise second rejection,
+future/stale sources, wrong-sensor maintenance support, future-arrival
+contamination, fabricated context, immutable checked fields, missing/tampered
+review binding, durable checkpoint reopening and exact-source handoff. Scripted
+runs exercise workflow contracts, not genuine semantic judgment.
 
 Concrete negative/recovery checks in that recorded run include:
 
@@ -283,11 +280,11 @@ These are controlled tests of application operations, not failure-rate estimates
 from real customer traffic. Provider-error injection does not mean deliberately
 exhausting a hosted quota.
 
-The retained genuine seven-case critic challenge separately accepted its
-grounded control and rejected all six injected unsafe/unsupported answer
-assertions. A previous genuine full-workflow injection and a naturally generated
-overclaim also exercised author revision and fresh review. These are separately
-labeled in `RESULTS.md`, not silently added to this cohort's denominator.
+A separate seven-case critic challenge accepted its grounded control and
+rejected all six injected unsafe or unsupported answer assertions. An earlier
+full-workflow injection and a naturally generated overclaim also exercised
+author revision and fresh review. These checks are kept outside this cohort's
+denominator.
 
 ## Latency and failure accounting
 
@@ -308,8 +305,8 @@ before execution, persists each finished row immediately, refuses to overwrite a
 existing output and retains errors. Interrupted attempts are distinguished from
 not-attempted cases. Failed reports are not discarded from timing samples;
 "correct within 300s" requires both report correctness and timely delivery.
-The output includes all-attempt p50/p95/max, not merely successful-call averages.
-Small-sample percentiles are descriptive, not a population guarantee.
+The output includes all-attempt p50, p95, and max latency alongside completion
+counts. Small-sample percentiles are descriptive, not a population guarantee.
 
 The numerical warning has a different onset-to-warning clock and never waits
 for this report workflow. Human review/acknowledgement is another clock and is
@@ -323,13 +320,13 @@ starting a cohort. Load the owned environment in the new PowerShell process:
 
 ```powershell
 . .\tools\load-environment.ps1
-uv run pytest -q --junitxml=docs\evidence\agent-operations-regression.xml
-uv run python scripts\evaluate-agent-operations.py --mode scripted `
+uv run --no-sync pytest -q --junitxml=runtime\agent-operations-regression.xml
+uv run --no-sync python scripts\evaluate-agent-operations.py --mode scripted `
   --output runtime\agent-operations-scripted-new.json
-uv run python scripts\evaluate-agent-operations.py --mode live `
+uv run --no-sync python scripts\evaluate-agent-operations.py --mode live `
   --seeds 91000 --output runtime\agent-operations-live-new.json
 # Explicitly retry only failed cases in a separate artifact:
-uv run python scripts\evaluate-agent-operations.py --mode live `
+uv run --no-sync python scripts\evaluate-agent-operations.py --mode live `
   --retry-from runtime\agent-operations-live-new.json `
   --output runtime\agent-operations-live-retry-new.json
 ```

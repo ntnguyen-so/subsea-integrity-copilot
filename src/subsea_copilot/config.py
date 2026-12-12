@@ -8,10 +8,25 @@ from pathlib import Path
 from urllib.parse import quote
 
 
+def default_runtime_dir() -> Path:
+    configured = os.environ.get("SUBSEA_RUNTIME_DIR")
+    if configured:
+        return Path(configured)
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        return Path(local_app_data) / "SubseaCopilot"
+    xdg_data_home = os.environ.get("XDG_DATA_HOME")
+    if xdg_data_home:
+        return Path(xdg_data_home) / "subsea-copilot"
+    return Path.home() / ".local" / "share" / "subsea-copilot"
+
+
 def required(name: str) -> str:
     value = os.environ.get(name)
     if not value:
-        raise ValueError(f"{name} is required; run tools\\bootstrap.ps1 and load its environment")
+        raise ValueError(
+            f"{name} is required; set it from .env.example or run tools/bootstrap.ps1 on Windows"
+        )
     return value
 
 
@@ -53,11 +68,6 @@ class Settings:
             tools_password=tools,
             checkpoint_password=checkpoint,
             operator_password=required("SUBSEA_OPERATOR_PASSWORD"),
-            runtime_dir=Path(
-                os.environ.get(
-                    "SUBSEA_RUNTIME_DIR",
-                    str(Path(os.environ["LOCALAPPDATA"]) / "SubseaCopilot"),
-                )
-            ),
+            runtime_dir=default_runtime_dir(),
             port=int(os.environ.get("SUBSEA_PORT", "8086")),
         )

@@ -5,13 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-from .config import Settings
+from .config import Settings, default_runtime_dir
 
 _LEGACY_LAB_COMMANDS = frozenset(
     {
@@ -28,10 +27,7 @@ _LEGACY_LAB_COMMANDS = frozenset(
 
 
 def runtime_directory() -> Path:
-    configured = os.environ.get("SUBSEA_RUNTIME_DIR")
-    if configured:
-        return Path(configured)
-    return Path(os.environ["LOCALAPPDATA"]) / "SubseaCopilot"
+    return default_runtime_dir()
 
 
 def build_console() -> None:

@@ -1,0 +1,98 @@
+name: Checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    name: Offline lint, types, tests, and frontend build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.11"
+          enable-cache: true
+
+      - name: Install Python dependencies
+        run: uv sync --locked
+
+      - name: Ruff lint
+        run: uv run --no-sync ruff check .
+
+      - name: Ruff format check
+        run: uv run --no-sync ruff format --check .
+
+      - name: Mypy type check
+        run: uv run --no-sync mypy src
+
+      - name: Offline pytest suite
+        run: uv run --no-sync pytest -m "not integration and not live" --disable-socket -q
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Frontend typecheck
+        run: npm run typecheck
+
+      - name: Frontend build
+        run: npm run build
+
+  integration:
+    name: PostgreSQL integration suite
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d
+        env:
+          POSTGRES_USER: subsea_admin
+          POSTGRES_DB: subsea
+          POSTGRES_PASSWORD: ci-admin-password-0000000000000000000000000000000000000000000000
+        ports:
+          - 15433:5432
+        options: >-
+          --health-cmd="pg_isready -U subsea_admin -d subsea"
+          --health-interval=3s
+          --health-timeout=3s
+          --health-retries=30
+    env:
+      SUBSEA_DB_PORT: "15433"
+      SUBSEA_DB_ADMIN_PASSWORD: ci-admin-password-0000000000000000000000000000000000000000000000
+      SUBSEA_DB_APP_PASSWORD: ci-app-password-000000000000000000000000000000000000000000000000
+      SUBSEA_DB_TOOL_PASSWORD: ci-tool-password-00000000000000000000000000000000000000000000000
+      SUBSEA_DB_CHECKPOINT_PASSWORD: ci-checkpoint-password-0000000000000000000000000000000000000000
+      SUBSEA_OPERATOR_PASSWORD: ci-operator-password-0000000000000000000000000000000000000000000
+      SUBSEA_RUNTIME_DIR: ${{ runner.temp }}/subsea-runtime
+      SUBSEA_TELEMETRY_ENABLED: "0"
+      SUBSEA_LANGFUSE_ENABLED: "0"
+      SUBSEA_TRACE_CONTENT: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.11"
+          enable-cache: true
+
+      - name: Install Python dependencies
+        run: uv sync --locked
+
+      - name: Prepare runtime directory
+        run: mkdir -p "$SUBSEA_RUNTIME_DIR"
+
+      - name: Run database migrations
+        run: uv run --no-sync python -m subsea_copilot.cli migrate
+
+      - name: Integration pytest suite
+        run: uv run --no-sync pytest -m "integration and not live" -q

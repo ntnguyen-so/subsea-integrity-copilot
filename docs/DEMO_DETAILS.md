@@ -1,19 +1,48 @@
 # Run Subsea Lens locally
 
-Use this guide to install the local dashboard, replay saved cases and run a new
+Use this guide to install the local dashboard, replay saved cases, and run a new
 investigation. The [README](../README.md) introduces the project;
 [architecture](AGENT_ARCHITECTURE.md) explains its design;
-[qualification history](RESULTS.md) retains measured outcomes and failed attempts.
+[agent evaluation](AGENT_EVALUATION.md) and
+[experiment ledger](AGENT_SHOWCASE_RESULTS.md) retain measured outcomes and
+failed attempts.
 
 The demo uses synthetic data and read-only investigation tools. Run commands
-from the repository root in PowerShell 7. Fresh investigations use hosted inference
-and consume your Copilot allowance. New reports supply map findings without a
-separate model call; older prose-only reports may need hosted extraction.
-Playback and document export use local data.
+from the repository root. Fresh investigations use hosted inference and consume
+your Copilot allowance. New reports supply map findings without a separate
+model call; older prose-only reports may need hosted extraction. Playback uses
+local data.
 
 ## Install and start
 
-### Install Windows tools
+### Linux and macOS
+
+Install Git, [uv](https://docs.astral.sh/uv/), Node.js 22+, and Docker with
+Compose. Then run:
+
+```bash
+git clone https://github.com/ntnguyen-so/subsea-integrity-copilot.git
+cd subsea-integrity-copilot
+uv sync --locked --python 3.11
+npm ci
+
+cp .env.example .env
+# Edit .env and set random passwords for SUBSEA_DB_*_PASSWORD and SUBSEA_OPERATOR_PASSWORD.
+set -a && source .env && set +a
+
+docker compose up -d --wait db
+uv run --no-sync subsea migrate
+uv run --no-sync subsea serve
+```
+
+When `SUBSEA_RUNTIME_DIR` is unset on Linux or macOS, runtime files default to
+`$XDG_DATA_HOME/subsea-copilot` or `~/.local/share/subsea-copilot`.
+
+Open **http://127.0.0.1:8086** and sign in as `operator` using your configured
+`SUBSEA_OPERATOR_PASSWORD`. Press **Ctrl+C** to stop the server, then run
+`docker compose stop db`.
+
+### Windows tools (first-time setup)
 
 For a new Windows installation, open **PowerShell as Administrator** and run
 the following block. It installs WSL, PowerShell 7, Git, uv, Node.js and
@@ -136,10 +165,9 @@ S1-S6 have 24 instruments on three segments; S7 has 112 on seven segments.
 S7 is the customer brief's selected example; S1 is the smaller code walkthrough.
 Neither is a hydraulic or field-accuracy validation.
 
-The [S7 case study](S7_AGENT_INVESTIGATION_DEEP_DIVE.md)
-([Tiếng Việt](S7_AGENT_INVESTIGATION_DEEP_DIVE_VI.md)) explains the readings and
-saved reports. Use the [measurement reference](S7_SENSOR_DEEP_DIVE.md) for formulas,
-[architecture](AGENT_ARCHITECTURE.md) for execution, and
+The [S7 case study](S7_AGENT_INVESTIGATION_DEEP_DIVE.md) explains the readings
+and saved reports. Use the [measurement reference](S7_SENSOR_DEEP_DIVE.md) for
+formulas, [architecture](AGENT_ARCHITECTURE.md) for execution, and
 [evaluation method](EVALUATION_DEEP_DIVE.md) for scoring.
 
 Monitoring warnings continue independently of model execution. Agent reports
@@ -151,8 +179,8 @@ Choose **Agent-assisted investigation**, a scenario and seed, then **Load record
 timeline, **Back/Forward** and **Speed** to review measurements and saved findings.
 The main selector offers **5x, 10x, 20x and 30x**, defaulting to 5x.
 Faster playback reuses the same saved investigations; it does not accelerate
-model inference. Playback waits for each selected frame to load rather than
-skipping ahead to repay loading time.
+model inference. Playback waits for each selected frame to load. It does not
+skip frames to recover loading time.
 
 Recorded investigations are exclusive to agent-assisted mode. **Sensor alerts only**
 keeps live measurement controls, anomaly/missing-value warnings and raw inspection;
@@ -201,7 +229,8 @@ diagnosis or leak clearance. Raw manifests and failed attempts remain available.
 Export merges by task ID into `agent-playback.json` in the configured runtime
 directory. It reads original database records and makes **no inference calls**.
 The library, mappings and trace services must be retained for local playback.
-Published recording receipts and their limitations are in [RESULTS.md](RESULTS.md).
+Published recording receipts and their limitations are in
+[AGENT_SHOWCASE_RESULTS.md](AGENT_SHOWCASE_RESULTS.md).
 
 To refresh an older library's original trace metadata, stop the dashboard first:
 
@@ -381,7 +410,18 @@ scores or mistake scripted contract checks for hosted trials.
 
 ## Development checks
 
-Run the reusable check script from the repository root:
+Run the offline checks on any platform from the repository root:
+
+```bash
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+uv run --no-sync mypy src
+uv run --no-sync pytest -m "not integration and not live" --disable-socket -q
+npm run typecheck
+npm run build
+```
+
+On Windows, run the reusable check script from the repository root:
 
 ```powershell
 pwsh -File tools\check.ps1
@@ -391,8 +431,9 @@ pwsh -File tools\check.ps1 -Integration
 The default runs lint, format checks, mypy, offline pytest, TypeScript checking
 and the frontend build. `-Integration` adds scripted integration tests using an
 ephemeral loopback PostgreSQL container, fresh credentials and a separate runtime.
-It preserves the existing database/runtime and uses the cached pinned PostgreSQL
-16 image. See [the script](../tools/check.ps1) for prerequisites and cleanup.
+It preserves the existing database/runtime and uses the digest-pinned PostgreSQL
+16 image. See [the script](../tools/check.ps1) and
+[CI workflow](../.github/workflows/checks.yml) for prerequisites and cleanup.
 
 Browser tests need the console and installed Chrome; start the server again first:
 
@@ -403,34 +444,3 @@ npx playwright test console.spec.ts investigation-playback.spec.ts --reporter=li
 Specs explicitly opt in to hosted checks; read their prerequisites before enabling
 them. Record results for the actual checkout and keep hosted trials separate from
 scripted software checks.
-
-## Interview materials
-
-Use the [project brief](ONE_PAGE_BRIEF.md) and its
-[PDF](ONE_PAGE_BRIEF.pdf) for a short overview.
-Open [INTERVIEW_DECK.html](INTERVIEW_DECK.html) in Chrome/Edge with `assets/`
-alongside it. [INTERVIEW_DECK.pdf](INTERVIEW_DECK.pdf) is the print export.
-The deck is a presentation snapshot; the [architecture guide](AGENT_ARCHITECTURE.md#read-the-implementation)
-and experiment ledger provide current implementation detail.
-
-Rebuild locally without inference:
-
-```powershell
-$env:UV_NO_SYNC = '1'  # Dependencies are already installed; leave running services alone.
-node scripts\render-system-guide.cjs --all
-npm run deck:pdf
-npm run deck:test
-```
-
-The renderer uses project Python's `markdown-it`, installed Chrome/Playwright
-and the existing `uv --with pymupdf==2.1` PDF-link normalization path. Retained
-guides use ordinary code formulas and local illustrations, with embedded images
-for offline reading. Markdown is the authored source; regenerate HTML/PDF
-whenever it changes. The deck also checks page containment and offline navigation.
-Figure export reads the existing pack and evidence fixture without rewriting
-their provenance. Refresh those inputs explicitly with
-`uv run --no-sync python scripts\export-brief-evidence.py` only when intentionally
-regenerating the synthetic source.
-
-Use recorded cases for predictable timing. Label fresh investigations as live
-and preserve their actual outcome.

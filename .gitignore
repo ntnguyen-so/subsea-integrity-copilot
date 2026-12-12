@@ -1,8 +1,10 @@
 .venv/
 __pycache__/
+*.py[cod]
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.test-artifacts/
 node_modules/
 .env
 .env.*
@@ -10,6 +12,8 @@ node_modules/
 /runtime/
 web/dist/
 eval/results/
+docs/evidence/*.xml
+docs/evidence/*.json.gz
 *.log
 *.egg-info/
 test-results/
