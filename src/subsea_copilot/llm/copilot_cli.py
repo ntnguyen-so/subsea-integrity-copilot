@@ -20,6 +20,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -98,6 +99,8 @@ class _WindowsJob:
     """An owned job closes orphaned descendants even if the CLI exits first."""
 
     def __init__(self, process: subprocess.Popen[bytes]) -> None:
+        if sys.platform != "win32":
+            raise OSError("Windows job isolation requires win32.")
         from ctypes import wintypes
 
         class BasicLimits(ctypes.Structure):
@@ -219,7 +222,7 @@ def _schemas(tools: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _stop(process: subprocess.Popen[bytes]) -> None:
-    if os.name == "nt":
+    if sys.platform == "win32":
         subprocess.run(
             ["taskkill.exe", "/PID", str(process.pid), "/T", "/F"],
             stdout=subprocess.DEVNULL,
@@ -230,7 +233,7 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
         )
     else:
         try:
-            os.killpg(process.pid, signal.SIGKILL)  # type: ignore[attr-defined]
+            os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
     if process.poll() is None:
@@ -251,6 +254,7 @@ def _run_transport(
     """Drain both pipes concurrently without unbounded communicate() buffers."""
     if time.monotonic() >= deadline:
         raise ProviderError("timeout")
+    creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
     try:
         process = subprocess.Popen(
             command,
@@ -260,13 +264,13 @@ def _run_transport(
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            start_new_session=os.name != "nt",
-            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+            start_new_session=sys.platform != "win32",
+            creationflags=creationflags,
         )
     except OSError:
         raise ProviderError("cli_start_failed") from None
     job = None
-    if os.name == "nt":
+    if sys.platform == "win32":
         try:
             job = _WindowsJob(process)
         except OSError:
