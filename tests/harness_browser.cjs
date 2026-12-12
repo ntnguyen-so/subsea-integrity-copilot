@@ -7,7 +7,12 @@ const { chromium, expect } = require("@playwright/test");
 
 (async () => {
   const [url, replayId, taskId] = process.argv.slice(2);
-  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  let browser;
+  try {
+    browser = await chromium.launch({ headless: true });
+  } catch {
+    browser = await chromium.launch({ channel: "chrome", headless: true });
+  }
   try {
     const context = await browser.newContext();
     const login = await context.request.post(`${url}/api/login`, {

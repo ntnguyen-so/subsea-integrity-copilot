@@ -37,7 +37,9 @@ _PACKAGE = Path(__file__).resolve().parents[1]
 # but still change harness identity on a fresh process. Old checkpoints may then
 # require a new investigation; never bypass identity checks to conceal that drift.
 _IMPLEMENTATION = {
-    "\\".join(parts): hashlib.sha256(_PACKAGE.joinpath(*parts).read_bytes()).hexdigest()
+    "/".join(parts): hashlib.sha256(
+        _PACKAGE.joinpath(*parts).read_bytes().replace(b"\r\n", b"\n")
+    ).hexdigest()
     for parts in (
         ("runtime", "agent.py"),
         ("runtime", "checkpointer.py"),

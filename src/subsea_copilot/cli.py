@@ -86,8 +86,8 @@ def build_parser() -> argparse.ArgumentParser:
     serve = subparsers.add_parser(
         "serve", help="Run the supported console and specialist investigation workers"
     )
-    serve.add_argument("--host", default="127.0.0.1")
-    serve.add_argument("--port", type=int, default=8086)
+    serve.add_argument("--host", default=None)
+    serve.add_argument("--port", type=int, default=None)
     recorded = subparsers.add_parser(
         "serve-recorded", help="Read-only, no-worker QA console for an explicit recorded tenant"
     )
@@ -212,15 +212,22 @@ def _run_product(args: argparse.Namespace, parser: argparse.ArgumentParser) -> N
             "Independent PostgreSQL schema, scoped roles and investigation checkpoints are ready."
         )
     elif args.command == "serve":
+        from dataclasses import replace
+
         import uvicorn
 
         from .api import create_app
 
-        if args.host not in ("127.0.0.1", "localhost", "::1"):
+        settings = Settings.from_env()
+        host = args.host or getattr(settings, "host", "127.0.0.1")
+        port = args.port if args.port is not None else getattr(settings, "port", 8086)
+        if host not in ("127.0.0.1", "localhost", "::1"):
             parser.error("This installation may bind only to loopback")
+        if isinstance(settings, Settings):
+            settings = replace(settings, host=host, port=port)
         build_console()
-        print(f"Read-only pressure-monitoring console: http://{args.host}:{args.port}")
-        uvicorn.run(create_app(Settings.from_env()), host=args.host, port=args.port)
+        print(f"Read-only pressure-monitoring console: http://{host}:{port}")
+        uvicorn.run(create_app(settings), host=host, port=port)
     elif args.command == "ingest":
         import uuid
 
